@@ -1,0 +1,201 @@
+"""rclone configuration files, command lines and storage output."""
+
+import stat
+from pathlib import Path, PurePosixPath
+
+import pytest
+
+from cloudsync_gui.domain.models import AccountId
+from cloudsync_gui.infrastructure.providers.google_drive import (
+    FORBIDDEN_OPTIONS,
+    FORBIDDEN_SUBCOMMANDS,
+    DriveScope,
+    DriveSettings,
+    GoogleDriveCommandBuilder,
+    RcloneConfigStore,
+    default_config_root,
+    default_state_root,
+    parse_about_json,
+    remote_spec,
+)
+
+TOKEN = '{"access_token":"ya29.a%2Fb","refresh_token":"1//x"}'
+
+
+@pytest.fixture
+def store(tmp_path: Path) -> RcloneConfigStore:
+    return RcloneConfigStore(tmp_path / "config", tmp_path / "state")
+
+
+def add_token(store: RcloneConfigStore, account: AccountId) -> None:
+    path = store.config_file(account)
+    path.write_text(path.read_text().rstrip() + f"\ntoken = {TOKEN}\n")
+
+
+class TestConfigStore:
+    def test_one_private_file_per_account(
+        self, store: RcloneConfigStore, tmp_path: Path
+    ) -> None:
+        path = store.write(AccountId("work"), DriveSettings())
+
+        assert path == tmp_path / "config" / "work" / "rclone.conf"
+        assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        assert path.read_text().splitlines()[:3] == [
+            "[gdrive]",
+            "type = drive",
+            "scope = drive",
+        ]
+        assert store.config_file(AccountId("home")) != path
+
+    def test_workdir_lives_in_state_not_cache(
+        self, store: RcloneConfigStore, tmp_path: Path
+    ) -> None:
+        assert (
+            store.workdir(AccountId("work")) == tmp_path / "state" / "work" / "bisync"
+        )
+
+    def test_rewrite_keeps_token_and_unknown_options(
+        self, store: RcloneConfigStore
+    ) -> None:
+        account = AccountId("work")
+        store.write(account, DriveSettings())
+        add_token(store, account)
+        path = store.config_file(account)
+        path.write_text(path.read_text() + "root_folder_id = abc\n")
+
+        store.write(
+            account,
+            DriveSettings(client_id="id.apps.googleusercontent.com", client_secret="s"),
+        )
+        text = path.read_text()
+        assert f"token = {TOKEN}" in text  # "%" kept intact
+        assert "root_folder_id = abc" in text
+        assert "client_id = id.apps.googleusercontent.com" in text
+
+        store.write(account, DriveSettings(scope=DriveScope.READ_ONLY))
+        text = path.read_text()
+        assert "client_id" not in text
+        assert "scope = drive.readonly" in text
+        assert store.has_token(account)
+
+    def test_has_token(self, store: RcloneConfigStore) -> None:
+        account = AccountId("work")
+        assert not store.has_token(account)  # no file at all
+        store.write(account, DriveSettings())
+        assert not store.has_token(account)
+        add_token(store, account)
+        assert store.has_token(account)
+
+    @pytest.mark.parametrize("account_id", ["../escape", "a/b", ""])
+    def test_rejects_unsafe_account_ids(
+        self, store: RcloneConfigStore, account_id: str
+    ) -> None:
+        with pytest.raises(ValueError):
+            store.config_file(AccountId(account_id))
+
+    @pytest.mark.parametrize(
+        "options",
+        [
+            {"client_id": "only-id"},
+            {"client_secret": "only-secret"},
+            {"client_id": "a\nb", "client_secret": "s"},
+            {"client_id": " ", "client_secret": "s"},
+        ],
+    )
+    def test_rejects_invalid_client(self, options: dict[str, str]) -> None:
+        with pytest.raises(ValueError):
+            DriveSettings(**options)  # type: ignore[arg-type]
+
+    def test_default_roots_follow_xdg(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "c"))
+        monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "s"))
+        assert default_config_root() == tmp_path / "c" / "cloudsync-gui" / "rclone"
+        assert default_state_root() == tmp_path / "s" / "cloudsync-gui" / "rclone"
+
+    def test_default_root_is_never_rclones_own(self) -> None:
+        assert default_config_root() != Path.home() / ".config" / "rclone"
+
+
+class TestCommands:
+    CONFIG = Path("/home/u/.config/cloudsync-gui/rclone/work/rclone.conf")
+
+    @pytest.fixture
+    def builder(self) -> GoogleDriveCommandBuilder:
+        return GoogleDriveCommandBuilder(Path("/usr/bin/rclone"))
+
+    def test_about(self, builder: GoogleDriveCommandBuilder) -> None:
+        assert list(builder.about(self.CONFIG).arguments) == [
+            "--config",
+            str(self.CONFIG),
+            "--ask-password=false",
+            "about",
+            "gdrive:",
+            "--json",
+        ]
+
+    def test_list_folders_keeps_spaces_in_one_argument(
+        self, builder: GoogleDriveCommandBuilder
+    ) -> None:
+        arguments = builder.list_folders(
+            self.CONFIG, PurePosixPath("/My Docs")
+        ).arguments
+        assert "gdrive:/My Docs" in arguments
+        assert "--dirs-only" in arguments
+
+    def test_no_command_is_destructive(
+        self, builder: GoogleDriveCommandBuilder
+    ) -> None:
+        for spec in (
+            builder.about(self.CONFIG),
+            builder.list_folders(self.CONFIG, PurePosixPath("/")),
+        ):
+            assert not FORBIDDEN_SUBCOMMANDS.intersection(spec.arguments)
+            assert not FORBIDDEN_OPTIONS.intersection(spec.arguments)
+
+    @pytest.mark.parametrize("path", ["Docs", "/a/../../etc"])
+    def test_remote_path_must_be_safe(self, path: str) -> None:
+        with pytest.raises(ValueError):
+            remote_spec(PurePosixPath(path))
+
+    def test_rejects_relative_files(self, builder: GoogleDriveCommandBuilder) -> None:
+        with pytest.raises(ValueError):
+            GoogleDriveCommandBuilder(Path("rclone"))
+        with pytest.raises(ValueError):
+            builder.about(Path("rclone.conf"))
+
+
+class TestAboutParsing:
+    def test_reads_all_fields(self) -> None:
+        usage = parse_about_json(
+            '{"total": 100, "used": 25, "free": 75, "trashed": 1, "other": 4}'
+        )
+        assert (usage.total, usage.used, usage.free, usage.trashed, usage.other) == (
+            100,
+            25,
+            75,
+            1,
+            4,
+        )
+
+    def test_missing_fields_are_none(self) -> None:
+        usage = parse_about_json('{"used": 25}')
+        assert usage.total is None
+        assert usage.used == 25
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "not json",
+            "[1, 2]",
+            '{"used": "5"}',
+            '{"used": true}',
+            '{"used": 1.5}',
+            '{"used": -1}',
+        ],
+    )
+    def test_rejects_bad_output(self, text: str) -> None:
+        with pytest.raises(ValueError):
+            parse_about_json(text)
