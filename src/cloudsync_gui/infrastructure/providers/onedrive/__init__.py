@@ -1,5 +1,9 @@
 """OneDrive support through the abraunegg OneDrive Client for Linux."""
 
+from cloudsync_gui.infrastructure.providers.onedrive.commands import (
+    FORBIDDEN_OPTIONS,
+    OneDriveCommandBuilder,
+)
 from cloudsync_gui.infrastructure.providers.onedrive.config import (
     ConfigWriteResult,
     OneDriveConfig,
@@ -21,10 +25,12 @@ from cloudsync_gui.infrastructure.providers.onedrive.versions import (
 )
 
 __all__ = [
+    "FORBIDDEN_OPTIONS",
     "MINIMUM_SUPPORTED_VERSION",
     "ONEDRIVE_EXECUTABLE",
     "ClientDetection",
     "ConfigWriteResult",
+    "OneDriveCommandBuilder",
     "OneDriveConfig",
     "OneDriveConfigStore",
     "default_config_root",
