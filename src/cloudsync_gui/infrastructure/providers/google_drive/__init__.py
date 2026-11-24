@@ -30,6 +30,10 @@ from cloudsync_gui.infrastructure.providers.google_drive.provider import (
     GoogleDriveProvider,
     settings_for,
 )
+from cloudsync_gui.infrastructure.providers.google_drive.storage import (
+    StorageResult,
+    parse_about_json,
+)
 
 __all__ = [
     "FORBIDDEN_OPTIONS",
@@ -46,9 +50,11 @@ __all__ = [
     "RcloneCapabilities",
     "RcloneConfigStore",
     "RcloneDetection",
+    "StorageResult",
     "default_config_root",
     "default_state_root",
     "detect_rclone",
+    "parse_about_json",
     "probe_capabilities",
     "remote_spec",
     "settings_for",

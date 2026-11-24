@@ -1,0 +1,34 @@
+"""How much space a cloud account has and uses (FR-05)."""
+
+from dataclasses import dataclass
+
+from cloudsync_gui.domain.errors import DomainValidationError
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class StorageUsage:
+    """Space figures in bytes, as reported by the service.
+
+    Services do not all report every figure, and an unlimited quota has no
+    total, so every field may be None. The interface shows only what is known.
+    """
+
+    total: int | None = None
+    used: int | None = None
+    free: int | None = None
+    trashed: int | None = None
+    other: int | None = None
+    """Space used by other services sharing the quota, e.g. Gmail and Photos."""
+
+    def __post_init__(self) -> None:
+        for name in ("total", "used", "free", "trashed", "other"):
+            value = getattr(self, name)
+            if value is not None and value < 0:
+                raise DomainValidationError(f"{name} must not be negative")
+
+    @property
+    def used_fraction(self) -> float | None:
+        """Share of the total quota in use, from 0.0 to 1.0, if both are known."""
+        if self.total is None or self.used is None or self.total == 0:
+            return None
+        return min(1.0, self.used / self.total)

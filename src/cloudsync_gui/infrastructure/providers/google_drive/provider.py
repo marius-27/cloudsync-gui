@@ -12,7 +12,15 @@ from cloudsync_gui.domain.models import (
     SyncState,
     SyncStatus,
 )
-from cloudsync_gui.infrastructure.processes import ProcessRunner
+from cloudsync_gui.infrastructure.processes import (
+    OutputLine,
+    OutputStream,
+    ProcessResult,
+    ProcessRunner,
+)
+from cloudsync_gui.infrastructure.providers.google_drive.commands import (
+    GoogleDriveCommandBuilder,
+)
 from cloudsync_gui.infrastructure.providers.google_drive.config import (
     DriveScope,
     DriveSettings,
@@ -22,9 +30,14 @@ from cloudsync_gui.infrastructure.providers.google_drive.detection import (
     RcloneDetection,
     detect_rclone,
 )
+from cloudsync_gui.infrastructure.providers.google_drive.storage import (
+    StorageResult,
+    parse_about_json,
+)
 
 type Detector = Callable[[], RcloneDetection]
 type StatusListener = Callable[[SyncStatus], None]
+type StorageCallback = Callable[[StorageResult], None]
 
 SYNC_NOT_AVAILABLE = (
     "Google Drive synchronization is not available in this version yet."
@@ -113,6 +126,42 @@ class GoogleDriveProvider(CloudProvider):
             return
 
         self._fail(account.id, SYNC_NOT_AVAILABLE)
+
+    def fetch_storage(self, account: CloudAccount, on_result: StorageCallback) -> None:
+        """Ask Google how much space the account has; answer through ``on_result``.
+
+        Runs ``rclone about`` without blocking. ``on_result`` is called exactly
+        once, with the usage or with an explanation of what went wrong.
+        """
+        detection = self._detection_result()
+        if detection.executable is None or not detection.info.usable:
+            on_result(StorageResult(None, "rclone is missing or unsupported."))
+            return
+        if not self._config_store.has_token(account.id):
+            on_result(StorageResult(None, "This account is not signed in yet."))
+            return
+
+        stdout: list[str] = []
+
+        def collect(line: OutputLine) -> None:
+            if line.stream is OutputStream.STDOUT:
+                stdout.append(line.text)
+
+        def finished(result: ProcessResult) -> None:
+            if not result.succeeded:
+                details = result.error_output[-1] if result.error_output else ""
+                message = f"Could not read the storage usage. {details}".strip()
+                on_result(StorageResult(None, message))
+                return
+            try:
+                on_result(StorageResult(parse_about_json("\n".join(stdout))))
+            except ValueError as error:
+                on_result(StorageResult(None, str(error)))
+
+        spec = GoogleDriveCommandBuilder(detection.executable).about(
+            self._config_store.config_file(account.id)
+        )
+        self._runner.start(spec, on_output=collect, on_finished=finished)
 
     def stop_sync(self, account: CloudAccount) -> None:
         """Nothing runs continuously yet, so there is nothing to stop."""

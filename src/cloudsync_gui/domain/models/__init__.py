@@ -3,6 +3,7 @@
 from cloudsync_gui.domain.models.account import AccountId, CloudAccount
 from cloudsync_gui.domain.models.engine import EngineInfo
 from cloudsync_gui.domain.models.provider import ProviderType
+from cloudsync_gui.domain.models.storage import StorageUsage
 from cloudsync_gui.domain.models.sync_status import SyncState, SyncStatus
 from cloudsync_gui.domain.models.sync_target import SyncDirection, SyncTarget
 
@@ -11,6 +12,7 @@ __all__ = [
     "CloudAccount",
     "EngineInfo",
     "ProviderType",
+    "StorageUsage",
     "SyncDirection",
     "SyncState",
     "SyncStatus",
