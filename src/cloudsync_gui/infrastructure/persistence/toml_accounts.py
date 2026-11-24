@@ -1,0 +1,191 @@
+"""Account profiles stored in a human-readable TOML file.
+
+The file lists only what the application needs to remember: names, folders
+and preferences. Login tokens never go here; they stay in each engine's own
+private configuration directory.
+"""
+
+import os
+import tomllib
+from datetime import datetime
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+import tomli_w
+
+from cloudsync_gui.domain.contracts import AccountRepository
+from cloudsync_gui.domain.errors import DomainError
+from cloudsync_gui.domain.models import (
+    AccountId,
+    AccountProfile,
+    CloudAccount,
+    ProviderType,
+    SyncDirection,
+    SyncTarget,
+)
+
+ACCOUNTS_FILE_VERSION = 1
+"""Increased whenever the file layout changes, so old files can be migrated."""
+
+
+class AccountStorageError(Exception):
+    """The accounts file cannot be read or written safely."""
+
+
+def default_accounts_file() -> Path:
+    """``$XDG_CONFIG_HOME/cloudsync-gui/accounts.toml``."""
+    xdg = os.environ.get("XDG_CONFIG_HOME", "")
+    base = Path(xdg) if xdg and Path(xdg).is_absolute() else Path.home() / ".config"
+    return base / "cloudsync-gui" / "accounts.toml"
+
+
+def profile_to_record(profile: AccountProfile) -> dict[str, Any]:
+    """One profile as a TOML table."""
+    target = profile.account.sync_target
+    record: dict[str, Any] = {
+        "id": profile.id,
+        "display_name": profile.display_name,
+        "provider": profile.provider.value,
+        "local_path": str(target.local_path),
+        "remote_path": str(target.remote_path),
+        "direction": target.direction.value,
+        "created_at": profile.created_at,
+        "start_automatically": profile.start_automatically,
+    }
+    if profile.remote_identity is not None:
+        record["remote_identity"] = profile.remote_identity
+    return record
+
+
+def record_to_profile(record: dict[str, Any]) -> AccountProfile:
+    """Rebuild a profile, letting the domain validate every value.
+
+    Raises:
+        AccountStorageError: A field is missing, has the wrong type, or is
+            rejected by the domain rules.
+    """
+    try:
+        created_at = record["created_at"]
+        if not isinstance(created_at, datetime):
+            raise TypeError("created_at must be a date and time")
+        account = CloudAccount(
+            id=AccountId(_text(record, "id")),
+            display_name=_text(record, "display_name"),
+            provider=ProviderType(_text(record, "provider")),
+            sync_target=SyncTarget(
+                local_path=Path(_text(record, "local_path")),
+                remote_path=PurePosixPath(_text(record, "remote_path")),
+                direction=SyncDirection(_text(record, "direction")),
+            ),
+        )
+        start = record.get("start_automatically", True)
+        if not isinstance(start, bool):
+            raise TypeError("start_automatically must be true or false")
+        identity = record.get("remote_identity")
+        if identity is not None and not isinstance(identity, str):
+            raise TypeError("remote_identity must be text")
+        return AccountProfile(
+            account=account,
+            created_at=created_at,
+            remote_identity=identity,
+            start_automatically=start,
+        )
+    except (KeyError, TypeError, ValueError, DomainError) as error:
+        name = record.get("display_name", record.get("id", "?"))
+        raise AccountStorageError(f"Invalid account '{name}': {error}") from error
+
+
+def _text(record: dict[str, Any], key: str) -> str:
+    value = record[key]
+    if not isinstance(value, str):
+        raise TypeError(f"{key} must be text")
+    return value
+
+
+class TomlAccountRepository(AccountRepository):
+    """Keeps all profiles in one TOML file, rewritten atomically on change."""
+
+    def __init__(self, path: Path | None = None) -> None:
+        self._path = path or default_accounts_file()
+        self._profiles: dict[AccountId, AccountProfile] | None = None
+
+    @property
+    def path(self) -> Path:
+        return self._path
+
+    def list_all(self) -> list[AccountProfile]:
+        return list(self._load().values())
+
+    def get(self, account_id: AccountId) -> AccountProfile | None:
+        return self._load().get(account_id)
+
+    def save(self, profile: AccountProfile) -> None:
+        profiles = dict(self._load())
+        profiles[profile.id] = profile
+        self._write(profiles)
+
+    def remove(self, account_id: AccountId) -> None:
+        profiles = dict(self._load())
+        if profiles.pop(account_id, None) is not None:
+            self._write(profiles)
+
+    def _load(self) -> dict[AccountId, AccountProfile]:
+        if self._profiles is None:
+            self._profiles = self._read()
+        return self._profiles
+
+    def _read(self) -> dict[AccountId, AccountProfile]:
+        if not self._path.exists():
+            return {}
+        try:
+            data = tomllib.loads(self._path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+            raise AccountStorageError(
+                f"Cannot read {self._path}: {error}. The file was left unchanged."
+            ) from error
+
+        version = data.get("version")
+        if version != ACCOUNTS_FILE_VERSION:
+            raise AccountStorageError(
+                f"{self._path} has format version {version!r}; this application "
+                f"reads version {ACCOUNTS_FILE_VERSION}. It may come from a newer "
+                "release. The file was left unchanged."
+            )
+        records = data.get("accounts", [])
+        if not isinstance(records, list):
+            raise AccountStorageError(f"{self._path}: 'accounts' must be a list")
+
+        profiles: dict[AccountId, AccountProfile] = {}
+        for record in records:
+            if not isinstance(record, dict):
+                raise AccountStorageError(
+                    f"{self._path}: every account must be a table"
+                )
+            profile = record_to_profile(record)
+            if profile.id in profiles:
+                raise AccountStorageError(
+                    f"{self._path}: duplicate account id {profile.id}"
+                )
+            profiles[profile.id] = profile
+        return profiles
+
+    def _write(self, profiles: dict[AccountId, AccountProfile]) -> None:
+        document = {
+            "version": ACCOUNTS_FILE_VERSION,
+            "accounts": [profile_to_record(p) for p in profiles.values()],
+        }
+        text = tomli_w.dumps(document)
+        self._path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        temporary = self._path.with_name(f".{self._path.name}.tmp")
+        try:
+            descriptor = os.open(
+                temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600
+            )
+            with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+                file.write(text)
+                file.flush()
+                os.fsync(file.fileno())
+            os.replace(temporary, self._path)
+        except OSError as error:
+            raise AccountStorageError(f"Cannot save {self._path}: {error}") from error
+        self._profiles = profiles
