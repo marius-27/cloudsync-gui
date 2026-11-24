@@ -1,0 +1,84 @@
+"""SyncService use cases, run against fake providers."""
+
+import pytest
+
+from cloudsync_gui.application.errors import (
+    ApplicationError,
+    EngineNotInstalledError,
+    SyncAlreadyRunningError,
+)
+from cloudsync_gui.application.synchronization import SyncService
+from cloudsync_gui.domain.models import CloudAccount, ProviderType, SyncState
+from tests.fakes import FakeProvider
+
+
+@pytest.fixture
+def onedrive() -> FakeProvider:
+    return FakeProvider(ProviderType.ONEDRIVE)
+
+
+@pytest.fixture
+def google_drive() -> FakeProvider:
+    return FakeProvider(ProviderType.GOOGLE_DRIVE, engine_installed=False)
+
+
+@pytest.fixture
+def service(onedrive: FakeProvider, google_drive: FakeProvider) -> SyncService:
+    providers = {
+        ProviderType.ONEDRIVE: onedrive,
+        ProviderType.GOOGLE_DRIVE: google_drive,
+    }
+    return SyncService(providers.__getitem__)
+
+
+def test_start_delegates_to_the_account_provider(
+    service: SyncService, onedrive: FakeProvider, onedrive_account: CloudAccount
+) -> None:
+    service.start(onedrive_account)
+
+    assert onedrive.calls == [("start", onedrive_account.id)]
+    assert service.status(onedrive_account).state is SyncState.STARTING
+
+
+def test_start_twice_is_rejected(
+    service: SyncService, onedrive: FakeProvider, onedrive_account: CloudAccount
+) -> None:
+    service.start(onedrive_account)
+
+    with pytest.raises(SyncAlreadyRunningError):
+        service.start(onedrive_account)
+    assert onedrive.calls == [("start", onedrive_account.id)]
+
+
+def test_start_without_engine_is_rejected(
+    service: SyncService, google_drive: FakeProvider, google_account: CloudAccount
+) -> None:
+    with pytest.raises(EngineNotInstalledError, match="not installed"):
+        service.start(google_account)
+    assert google_drive.calls == []
+
+
+def test_stop_is_idempotent(
+    service: SyncService, onedrive: FakeProvider, onedrive_account: CloudAccount
+) -> None:
+    service.start(onedrive_account)
+    service.stop(onedrive_account)
+    service.stop(onedrive_account)
+
+    assert onedrive.calls == [
+        ("start", onedrive_account.id),
+        ("stop", onedrive_account.id),
+    ]
+    assert not service.status(onedrive_account).is_active
+
+
+def test_stop_inactive_account_does_nothing(
+    service: SyncService, onedrive: FakeProvider, onedrive_account: CloudAccount
+) -> None:
+    service.stop(onedrive_account)
+    assert onedrive.calls == []
+
+
+def test_application_errors_share_a_base_class() -> None:
+    assert issubclass(EngineNotInstalledError, ApplicationError)
+    assert issubclass(SyncAlreadyRunningError, ApplicationError)
