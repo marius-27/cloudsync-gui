@@ -62,6 +62,25 @@ class ExitStatus(StrEnum):
     """It never ran, for example because the program is missing."""
 
 
+class OutputStream(StrEnum):
+    """Which output channel a line came from."""
+
+    STDOUT = "stdout"
+    STDERR = "stderr"
+
+
+@dataclass(frozen=True, slots=True)
+class OutputLine:
+    """One complete line written by a process, without the line ending."""
+
+    stream: OutputStream
+    text: str
+
+
+ERROR_TAIL_LINES = 20
+"""How many of the last stderr lines a ProcessResult keeps."""
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ProcessResult:
     """The outcome of a finished process."""
@@ -69,6 +88,8 @@ class ProcessResult:
     exit_status: ExitStatus
     exit_code: int | None = None
     error_message: str | None = None
+    error_output: tuple[str, ...] = ()
+    """The last lines the process wrote to stderr, to explain a failure."""
 
     @property
     def succeeded(self) -> bool:
@@ -78,6 +99,9 @@ class ProcessResult:
 
 type FinishedCallback = Callable[[ProcessResult], None]
 """Called once, when the process has ended or failed to start."""
+
+type OutputCallback = Callable[[OutputLine], None]
+"""Called for every complete line the process writes, in order."""
 
 
 class ProcessHandle(ABC):
@@ -99,11 +123,17 @@ class ProcessRunner(ABC):
 
     @abstractmethod
     def start(
-        self, spec: ProcessSpec, *, on_finished: FinishedCallback
+        self,
+        spec: ProcessSpec,
+        *,
+        on_finished: FinishedCallback,
+        on_output: OutputCallback | None = None,
     ) -> ProcessHandle:
         """Start ``spec`` and return immediately.
 
-        ``on_finished`` is called later, from the event loop, exactly once.
-        A program that cannot be started is reported through ``on_finished``
-        with ``ExitStatus.FAILED_TO_START``, not by raising.
+        ``on_output`` receives each line of stdout and stderr as it arrives.
+        ``on_finished`` is called later, from the event loop, exactly once,
+        after every line has been delivered. A program that cannot be started
+        is reported through ``on_finished`` with ``ExitStatus.FAILED_TO_START``,
+        not by raising.
         """

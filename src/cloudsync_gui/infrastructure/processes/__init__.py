@@ -3,12 +3,16 @@
 from cloudsync_gui.infrastructure.processes.contract import (
     ExitStatus,
     FinishedCallback,
+    OutputCallback,
+    OutputLine,
+    OutputStream,
     ProcessHandle,
     ProcessResult,
     ProcessRunner,
     ProcessSpec,
 )
 from cloudsync_gui.infrastructure.processes.qt_runner import (
+    LineSplitter,
     QtProcessHandle,
     QtProcessRunner,
 )
@@ -16,6 +20,10 @@ from cloudsync_gui.infrastructure.processes.qt_runner import (
 __all__ = [
     "ExitStatus",
     "FinishedCallback",
+    "LineSplitter",
+    "OutputCallback",
+    "OutputLine",
+    "OutputStream",
     "ProcessHandle",
     "ProcessResult",
     "ProcessRunner",
