@@ -1,5 +1,10 @@
 """OneDrive support through the abraunegg OneDrive Client for Linux."""
 
+from cloudsync_gui.infrastructure.processes.versions import (
+    format_version,
+    parse_version,
+    read_version_output,
+)
 from cloudsync_gui.infrastructure.providers.onedrive.commands import (
     FORBIDDEN_OPTIONS,
     OneDriveCommandBuilder,
@@ -15,7 +20,6 @@ from cloudsync_gui.infrastructure.providers.onedrive.detection import (
     ONEDRIVE_EXECUTABLE,
     ClientDetection,
     detect_onedrive_client,
-    read_version_output,
 )
 from cloudsync_gui.infrastructure.providers.onedrive.output import (
     OneDriveEvent,
@@ -27,9 +31,7 @@ from cloudsync_gui.infrastructure.providers.onedrive.provider import (
 )
 from cloudsync_gui.infrastructure.providers.onedrive.versions import (
     MINIMUM_SUPPORTED_VERSION,
-    format_version,
     is_supported,
-    parse_version,
 )
 
 __all__ = [

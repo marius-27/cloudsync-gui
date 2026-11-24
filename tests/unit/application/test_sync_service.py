@@ -83,6 +83,24 @@ def test_start_with_unsupported_engine_is_rejected(
     assert provider.calls == []
 
 
+def test_unsupported_engine_reason_is_shown_as_is(
+    onedrive_account: CloudAccount,
+) -> None:
+    class NoDrive(FakeProvider):
+        def check_engine(self) -> EngineInfo:
+            return EngineInfo(
+                name="rclone",
+                installed=True,
+                version="v1.76.0",
+                supported=False,
+                unsupported_reason="This rclone build has no Google Drive backend.",
+            )
+
+    with pytest.raises(UnsupportedEngineVersionError) as raised:
+        SyncService(lambda _type: NoDrive()).start(onedrive_account)
+    assert str(raised.value) == "This rclone build has no Google Drive backend."
+
+
 def test_stop_is_idempotent(
     service: SyncService, onedrive: FakeProvider, onedrive_account: CloudAccount
 ) -> None:
