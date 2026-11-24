@@ -17,6 +17,10 @@ from cloudsync_gui.infrastructure.providers.onedrive.detection import (
     detect_onedrive_client,
     read_version_output,
 )
+from cloudsync_gui.infrastructure.providers.onedrive.provider import (
+    TOKEN_FILE_NAME,
+    OneDriveProvider,
+)
 from cloudsync_gui.infrastructure.providers.onedrive.versions import (
     MINIMUM_SUPPORTED_VERSION,
     format_version,
@@ -28,11 +32,13 @@ __all__ = [
     "FORBIDDEN_OPTIONS",
     "MINIMUM_SUPPORTED_VERSION",
     "ONEDRIVE_EXECUTABLE",
+    "TOKEN_FILE_NAME",
     "ClientDetection",
     "ConfigWriteResult",
     "OneDriveCommandBuilder",
     "OneDriveConfig",
     "OneDriveConfigStore",
+    "OneDriveProvider",
     "default_config_root",
     "detect_onedrive_client",
     "format_version",
