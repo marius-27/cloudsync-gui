@@ -5,6 +5,7 @@ from collections.abc import Callable
 from cloudsync_gui.application.errors import (
     EngineNotInstalledError,
     SyncAlreadyRunningError,
+    UnsupportedEngineVersionError,
 )
 from cloudsync_gui.domain.contracts import CloudProvider
 from cloudsync_gui.domain.models import CloudAccount, ProviderType, SyncStatus
@@ -29,6 +30,8 @@ class SyncService:
 
         Raises:
             EngineNotInstalledError: The account's engine is missing.
+            UnsupportedEngineVersionError: The engine's version is too old
+                or could not be determined.
             SyncAlreadyRunningError: The account is already synchronizing.
         """
         provider = self._resolve_provider(account.provider)
@@ -38,6 +41,13 @@ class SyncService:
             raise EngineNotInstalledError(
                 f"{engine.name} is not installed; it is required for "
                 f"'{account.display_name}'"
+            )
+        if not engine.supported:
+            installed = engine.version or "an unknown version"
+            required = engine.minimum_version or "a newer version"
+            raise UnsupportedEngineVersionError(
+                f"{engine.name} {installed} is not supported; "
+                f"{required} or newer is required"
             )
 
         if provider.get_status(account).is_active:

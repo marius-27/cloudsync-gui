@@ -9,6 +9,12 @@ from pathlib import Path
 
 from cloudsync_gui.domain.models import EngineInfo
 from cloudsync_gui.infrastructure.processes import find_executable
+from cloudsync_gui.infrastructure.providers.onedrive.versions import (
+    MINIMUM_SUPPORTED_VERSION,
+    format_version,
+    is_supported,
+    parse_version,
+)
 
 ONEDRIVE_EXECUTABLE = "onedrive"
 """Program name of the abraunegg OneDrive Client for Linux."""
@@ -67,7 +73,7 @@ def detect_onedrive_client(
     locate: Locator = find_executable,
     read_version: VersionReader = read_version_output,
 ) -> ClientDetection:
-    """Look for the OneDrive client and ask it for its version.
+    """Look for the OneDrive client, ask for its version and check it.
 
     ``locate`` and ``read_version`` can be replaced in tests, so detection
     can be checked without the real client installed.
@@ -80,13 +86,14 @@ def detect_onedrive_client(
         )
 
     output = read_version(executable)
-    # The client prints e.g. "onedrive v2.5.12"; keep only the version part.
-    version = (
-        output.removeprefix(f"{ONEDRIVE_EXECUTABLE} ").strip() or None
-        if output
-        else None
-    )
+    version = parse_version(output) if output else None
     return ClientDetection(
-        info=EngineInfo(name=ONEDRIVE_EXECUTABLE, installed=True, version=version),
+        info=EngineInfo(
+            name=ONEDRIVE_EXECUTABLE,
+            installed=True,
+            version=format_version(version) if version else None,
+            supported=is_supported(version),
+            minimum_version=format_version(MINIMUM_SUPPORTED_VERSION),
+        ),
         executable=executable,
     )
