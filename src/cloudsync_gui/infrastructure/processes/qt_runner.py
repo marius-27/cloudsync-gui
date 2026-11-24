@@ -55,7 +55,7 @@ class QtProcessHandle(ProcessHandle):
 
     def __init__(self, spec: ProcessSpec, process: QProcess) -> None:
         self._spec = spec
-        self._process = process
+        self._process: QProcess | None = process
         self.stop_requested = False
 
     @property
@@ -64,15 +64,18 @@ class QtProcessHandle(ProcessHandle):
 
     @property
     def is_running(self) -> bool:
-        return self._process.state() is not QProcess.ProcessState.NotRunning
+        return (
+            self._process is not None
+            and self._process.state() is not QProcess.ProcessState.NotRunning
+        )
 
     @property
     def process_id(self) -> int:
         """The operating system's id for the process, or 0 if not running."""
-        return self._process.processId()
+        return self._process.processId() if self._process is not None else 0
 
     def stop(self, *, grace_period: float = DEFAULT_GRACE_PERIOD) -> None:
-        if not self.is_running or self.stop_requested:
+        if self._process is None or not self.is_running or self.stop_requested:
             return
         self.stop_requested = True
         self._process.terminate()
@@ -84,8 +87,16 @@ class QtProcessHandle(ProcessHandle):
         kill_timer.timeout.connect(self._kill_if_running)
         kill_timer.start(round(grace_period * 1000))
 
+    def release(self) -> None:
+        """Forget the QProcess once it has ended and is about to be deleted.
+
+        Qt deletes the QProcess later; touching it after that would raise
+        ``RuntimeError: Internal C++ object already deleted``.
+        """
+        self._process = None
+
     def _kill_if_running(self) -> None:
-        if self.is_running:
+        if self._process is not None and self.is_running:
             self._process.kill()
 
 
@@ -154,6 +165,7 @@ class QtProcessRunner(ProcessRunner):
             read_stderr()
             for stream, splitter in splitters.items():
                 deliver(stream, splitter.flush())
+            handle.release()
             process.deleteLater()
             on_finished(replace(result, error_output=tuple(error_tail)))
 
