@@ -1,5 +1,12 @@
 """Shared fixtures."""
 
+import os
+from collections.abc import Iterator
+
+# Run Qt without a display, so GUI tests also work in CI and over SSH.
+# Must be set before Qt is first imported.
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -38,3 +45,17 @@ def google_account(sync_target: SyncTarget) -> CloudAccount:
         provider=ProviderType.GOOGLE_DRIVE,
         sync_target=sync_target,
     )
+
+
+@pytest.fixture(autouse=True)
+def _reset_theme(request: pytest.FixtureRequest) -> Iterator[None]:
+    """Undo theme changes after each GUI test, since QApplication is shared."""
+    yield
+    if "qapp" in request.fixturenames:
+        from PySide6.QtWidgets import QApplication
+
+        from cloudsync_gui.presentation.themes import Theme, apply_theme
+
+        app = QApplication.instance()
+        if isinstance(app, QApplication):
+            apply_theme(app, Theme.SYSTEM)
