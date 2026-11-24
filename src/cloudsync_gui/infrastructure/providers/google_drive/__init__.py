@@ -6,6 +6,14 @@ from cloudsync_gui.infrastructure.providers.google_drive.capabilities import (
     RcloneCapabilities,
     probe_capabilities,
 )
+from cloudsync_gui.infrastructure.providers.google_drive.config import (
+    REMOTE_NAME,
+    DriveScope,
+    DriveSettings,
+    RcloneConfigStore,
+    default_config_root,
+    default_state_root,
+)
 from cloudsync_gui.infrastructure.providers.google_drive.detection import (
     RCLONE_EXECUTABLE,
     RcloneDetection,
@@ -15,9 +23,15 @@ from cloudsync_gui.infrastructure.providers.google_drive.detection import (
 __all__ = [
     "MINIMUM_SUPPORTED_VERSION",
     "RCLONE_EXECUTABLE",
+    "REMOTE_NAME",
     "REQUIRED_BISYNC_OPTIONS",
+    "DriveScope",
+    "DriveSettings",
     "RcloneCapabilities",
+    "RcloneConfigStore",
     "RcloneDetection",
+    "default_config_root",
+    "default_state_root",
     "detect_rclone",
     "probe_capabilities",
 ]
