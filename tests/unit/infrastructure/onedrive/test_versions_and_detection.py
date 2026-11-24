@@ -5,10 +5,10 @@ from pathlib import Path
 
 import pytest
 
+from cloudsync_gui.infrastructure.processes import versions
 from cloudsync_gui.infrastructure.providers.onedrive import (
     MINIMUM_SUPPORTED_VERSION,
     detect_onedrive_client,
-    detection,
     format_version,
     is_supported,
     parse_version,
@@ -108,7 +108,7 @@ class TestReadVersionOutput:
     def test_hanging_program_is_killed_with_its_children(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(detection, "VERSION_TIMEOUT_SECONDS", 0.3)
+        monkeypatch.setattr(versions, "VERSION_TIMEOUT_SECONDS", 0.3)
         marker = tmp_path / "child.pid"
         script = make_script(tmp_path, "hangs", f"sleep 30 & echo $! > {marker}; wait")
 
