@@ -1,0 +1,144 @@
+"""The wizard that describes a new account."""
+
+from datetime import UTC, datetime
+from pathlib import Path, PurePosixPath
+
+import pytest
+from pytestqt.qtbot import QtBot
+
+from cloudsync_gui.domain.models import (
+    AccountId,
+    AccountProfile,
+    CloudAccount,
+    ProviderType,
+    SyncDirection,
+    SyncTarget,
+)
+from cloudsync_gui.presentation.dialogs import AccountWizard
+from cloudsync_gui.presentation.dialogs.account_wizard import (
+    suggest_folder,
+    unique_name,
+)
+
+NOW = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
+
+
+def existing_profile(name: str, folder: Path) -> AccountProfile:
+    return AccountProfile(
+        account=CloudAccount(
+            id=AccountId("onedrive-existing"),
+            display_name=name,
+            provider=ProviderType.ONEDRIVE,
+            sync_target=SyncTarget(local_path=folder, remote_path=PurePosixPath("/")),
+        ),
+        created_at=NOW,
+    )
+
+
+def make_wizard(
+    qtbot: QtBot,
+    home: Path,
+    provider: ProviderType = ProviderType.ONEDRIVE,
+    existing: tuple[AccountProfile, ...] = (),
+) -> AccountWizard:
+    wizard = AccountWizard(provider, existing, home=home, clock=lambda: NOW)
+    qtbot.addWidget(wizard)
+    return wizard
+
+
+def test_unique_name() -> None:
+    assert unique_name("OneDrive", set()) == "OneDrive"
+    assert unique_name("OneDrive", {"onedrive", "OneDrive 2"}) == "OneDrive 3"
+
+
+def test_suggest_folder(tmp_path: Path) -> None:
+    assert suggest_folder(ProviderType.GOOGLE_DRIVE, tmp_path, set()) == (
+        tmp_path / "GoogleDrive"
+    )
+    assert suggest_folder(ProviderType.ONEDRIVE, tmp_path, {tmp_path / "OneDrive"}) == (
+        tmp_path / "OneDrive 2"
+    )
+
+
+def test_defaults_build_a_valid_profile(qtbot: QtBot, tmp_path: Path) -> None:
+    wizard = make_wizard(qtbot, tmp_path)
+    assert wizard.details_page.isComplete()
+
+    profile = wizard.profile()
+    assert profile is not None
+    assert profile.display_name == "OneDrive"
+    assert profile.account.sync_target.local_path == tmp_path / "OneDrive"
+    assert profile.account.sync_target.direction is SyncDirection.BIDIRECTIONAL
+    assert profile.created_at == NOW
+    assert profile.id.startswith("onedrive-")
+
+
+def test_second_account_gets_distinct_suggestions(qtbot: QtBot, tmp_path: Path) -> None:
+    existing = existing_profile("OneDrive", tmp_path / "OneDrive")
+    wizard = make_wizard(qtbot, tmp_path, existing=(existing,))
+    assert wizard.details_page.name_edit.text() == "OneDrive 2"
+    assert wizard.details_page.folder_edit.text() == str(tmp_path / "OneDrive 2")
+
+
+def test_user_choices_are_used(qtbot: QtBot, tmp_path: Path) -> None:
+    wizard = make_wizard(qtbot, tmp_path, ProviderType.GOOGLE_DRIVE)
+    page = wizard.details_page
+    page.name_edit.setText("  Work Drive  ")
+    page.folder_edit.setText(str(tmp_path / "Work"))
+    page.direction_combo.setCurrentIndex(
+        page.direction_combo.findData(SyncDirection.DOWNLOAD_ONLY.value)
+    )
+
+    profile = wizard.profile()
+    assert profile is not None
+    assert profile.display_name == "Work Drive"
+    assert profile.account.sync_target.local_path == tmp_path / "Work"
+    assert profile.account.sync_target.direction is SyncDirection.DOWNLOAD_ONLY
+
+
+def test_tilde_is_expanded(qtbot: QtBot, tmp_path: Path) -> None:
+    wizard = make_wizard(qtbot, tmp_path)
+    wizard.details_page.folder_edit.setText("~/CloudSyncTestFolder")
+    assert wizard.details_page.folder == Path.home() / "CloudSyncTestFolder"
+
+
+@pytest.mark.parametrize(
+    ("name", "folder", "message"),
+    [
+        ("", "OneDrive", "Enter a name"),
+        ("onedrive", "Elsewhere", "already has this name"),
+        ("New", "relative/path", "full folder path"),
+        ("New", "OneDrive", "already uses this folder"),
+        ("New", "a-file", "is a file"),
+    ],
+)
+def test_invalid_details_block_the_wizard(
+    qtbot: QtBot, tmp_path: Path, name: str, folder: str, message: str
+) -> None:
+    (tmp_path / "a-file").write_text("x")
+    existing = existing_profile("OneDrive", tmp_path / "OneDrive")
+    wizard = make_wizard(qtbot, tmp_path, existing=(existing,))
+    page = wizard.details_page
+    page.name_edit.setText(name)
+    page.folder_edit.setText(
+        folder if folder.startswith("relative") else str(tmp_path / folder)
+    )
+
+    assert not page.isComplete()
+    assert message in page.error_label.text()
+    assert wizard.profile() is None
+
+
+def test_summary_tells_nothing_syncs_yet(qtbot: QtBot, tmp_path: Path) -> None:
+    wizard = make_wizard(qtbot, tmp_path)
+    wizard.show()
+    wizard.next()
+    text = wizard.summary_page.summary_label.text()
+    assert "OneDrive" in text
+    assert "Nothing is synchronized yet" in text
+
+
+def test_wizard_creates_no_folder(qtbot: QtBot, tmp_path: Path) -> None:
+    wizard = make_wizard(qtbot, tmp_path)
+    assert wizard.profile() is not None
+    assert not (tmp_path / "OneDrive").exists()

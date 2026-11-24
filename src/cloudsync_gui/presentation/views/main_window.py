@@ -1,9 +1,12 @@
 """The application's main window."""
 
+from collections.abc import Callable
+
 from PySide6.QtCore import QSize, Signal
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
+    QDialog,
     QHBoxLayout,
     QListWidget,
     QListWidgetItem,
@@ -13,9 +16,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from cloudsync_gui.domain.models import ProviderType
-from cloudsync_gui.presentation.dialogs import ProviderSelectionDialog
-from cloudsync_gui.presentation.labels import provider_label
+from cloudsync_gui.domain.models import AccountProfile, ProviderType
+from cloudsync_gui.presentation.dialogs import AccountWizard, ProviderSelectionDialog
 from cloudsync_gui.presentation.themes import Theme, apply_theme
 from cloudsync_gui.presentation.views.pages import Page, PlaceholderPage
 
@@ -28,13 +30,19 @@ SIDEBAR_ITEM_HEIGHT = 36
 class MainWindow(QMainWindow):
     """Hosts the menu bar, the navigation sidebar, the pages and the status bar."""
 
-    add_account_requested = Signal(str)
-    """Emitted with the chosen ProviderType value after the user picks a service."""
+    account_created = Signal(object)
+    """Emitted with the new AccountProfile when the user finishes the wizard."""
     theme_changed = Signal(str)
     """Emitted with the Theme value after the user picks a theme."""
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        *,
+        list_accounts: Callable[[], list[AccountProfile]] = list,
+    ) -> None:
         super().__init__(parent)
+        self._list_accounts = list_accounts
         self.setObjectName("mainWindow")
         self.setMinimumSize(MINIMUM_SIZE)
         self.resize(DEFAULT_SIZE)
@@ -61,26 +69,26 @@ class MainWindow(QMainWindow):
         """Show ``page`` and select it in the sidebar."""
         self.sidebar.setCurrentRow(page)
 
-    def choose_provider(self) -> None:
-        """Ask which cloud service to connect, then announce the choice."""
-        dialog = ProviderSelectionDialog(list(ProviderType), self)
-        if dialog.exec() != ProviderSelectionDialog.DialogCode.Accepted:
-            return
-        provider = dialog.selected_provider
-        if provider is None:
+    def add_account(self) -> None:
+        """Ask for the service, then for the account's details."""
+        chooser = ProviderSelectionDialog(list(ProviderType), self)
+        accepted = chooser.exec() == ProviderSelectionDialog.DialogCode.Accepted
+        provider = chooser.selected_provider
+        _discard(chooser)
+        if not accepted or provider is None:
             return
 
-        self.add_account_requested.emit(provider)
-        self.statusBar().showMessage(
-            self.tr("Connecting {provider} accounts is not available yet.").format(
-                provider=provider_label(provider)
-            )
-        )
+        wizard = AccountWizard(provider, self._list_accounts(), parent=self)
+        accepted = wizard.exec() == AccountWizard.DialogCode.Accepted
+        profile = wizard.profile() if accepted else None
+        _discard(wizard)
+        if profile is not None:
+            self.account_created.emit(profile)
 
     def _create_add_account_action(self) -> QAction:
         action = QAction(self.tr("&Add Account…"), self)
         action.setShortcut(QKeySequence.StandardKey.New)
-        action.triggered.connect(self.choose_provider)
+        action.triggered.connect(self.add_account)
         return action
 
     def set_theme(self, theme: Theme) -> None:
@@ -176,3 +184,14 @@ class MainWindow(QMainWindow):
                 "Licensed under the GPL-3.0."
             ).format(version=QApplication.applicationVersion()),
         )
+
+
+def _discard(dialog: QDialog) -> None:
+    """Destroy a finished dialog now.
+
+    A dialog opened with this window as parent would otherwise stay alive,
+    hidden, until the window closes: one more for every use. Detaching it
+    hands ownership back to Python, which frees it as soon as the caller's
+    last reference goes away.
+    """
+    dialog.setParent(None)
