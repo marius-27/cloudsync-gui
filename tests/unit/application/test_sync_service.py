@@ -6,9 +6,15 @@ from cloudsync_gui.application.errors import (
     ApplicationError,
     EngineNotInstalledError,
     SyncAlreadyRunningError,
+    UnsupportedEngineVersionError,
 )
 from cloudsync_gui.application.synchronization import SyncService
-from cloudsync_gui.domain.models import CloudAccount, ProviderType, SyncState
+from cloudsync_gui.domain.models import (
+    CloudAccount,
+    EngineInfo,
+    ProviderType,
+    SyncState,
+)
 from tests.fakes import FakeProvider
 
 
@@ -58,6 +64,43 @@ def test_start_without_engine_is_rejected(
     assert google_drive.calls == []
 
 
+def test_start_with_unsupported_engine_is_rejected(
+    onedrive_account: CloudAccount,
+) -> None:
+    class OldEngine(FakeProvider):
+        def check_engine(self) -> EngineInfo:
+            return EngineInfo(
+                name="onedrive",
+                installed=True,
+                version="v2.4.25",
+                supported=False,
+                minimum_version="v2.5.0",
+            )
+
+    provider = OldEngine()
+    with pytest.raises(UnsupportedEngineVersionError, match=r"v2\.5\.0 or newer"):
+        SyncService(lambda _type: provider).start(onedrive_account)
+    assert provider.calls == []
+
+
+def test_unsupported_engine_reason_is_shown_as_is(
+    onedrive_account: CloudAccount,
+) -> None:
+    class NoDrive(FakeProvider):
+        def check_engine(self) -> EngineInfo:
+            return EngineInfo(
+                name="rclone",
+                installed=True,
+                version="v1.76.0",
+                supported=False,
+                unsupported_reason="This rclone build has no Google Drive backend.",
+            )
+
+    with pytest.raises(UnsupportedEngineVersionError) as raised:
+        SyncService(lambda _type: NoDrive()).start(onedrive_account)
+    assert str(raised.value) == "This rclone build has no Google Drive backend."
+
+
 def test_stop_is_idempotent(
     service: SyncService, onedrive: FakeProvider, onedrive_account: CloudAccount
 ) -> None:
@@ -82,3 +125,4 @@ def test_stop_inactive_account_does_nothing(
 def test_application_errors_share_a_base_class() -> None:
     assert issubclass(EngineNotInstalledError, ApplicationError)
     assert issubclass(SyncAlreadyRunningError, ApplicationError)
+    assert issubclass(UnsupportedEngineVersionError, ApplicationError)
