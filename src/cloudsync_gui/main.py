@@ -2,10 +2,10 @@
 
 import sys
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QLabel
+from PySide6.QtWidgets import QApplication
 
 from cloudsync_gui.presentation.application import configure_application
+from cloudsync_gui.presentation.views import MainWindow
 
 
 def main() -> int:
@@ -13,10 +13,7 @@ def main() -> int:
     app = QApplication(sys.argv)
     configure_application(app)
 
-    # Temporary placeholder; the main window replaces it in the next commit.
-    window = QLabel("CloudSync GUI")
-    window.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    window.resize(480, 320)
+    window = MainWindow()
     window.show()
 
     return app.exec()
