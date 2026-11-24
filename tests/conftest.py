@@ -1,5 +1,11 @@
 """Shared fixtures."""
 
+import os
+
+# Run Qt without a display, so GUI tests also work in CI and over SSH.
+# Must be set before Qt is first imported.
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
 from pathlib import Path, PurePosixPath
 
 import pytest
