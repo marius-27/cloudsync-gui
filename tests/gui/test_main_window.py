@@ -3,10 +3,13 @@
 from unittest.mock import patch
 
 import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from pytestqt.qtbot import QtBot
 
 from cloudsync_gui.presentation.views import MainWindow
 from cloudsync_gui.presentation.views.main_window import DEFAULT_SIZE, MINIMUM_SIZE
+from cloudsync_gui.presentation.views.pages import Page, PlaceholderPage
 
 
 @pytest.fixture
@@ -26,10 +29,38 @@ def test_has_file_and_help_menus(window: MainWindow) -> None:
     assert titles == ["&File", "&Help"]
 
 
-def test_shows_empty_state(window: MainWindow) -> None:
-    central = window.centralWidget()
-    assert central is not None
-    assert central.objectName() == "emptyStateLabel"
+def test_starts_on_dashboard(window: MainWindow) -> None:
+    assert window.current_page is Page.DASHBOARD
+    assert window.sidebar.currentRow() == Page.DASHBOARD
+
+
+def test_sidebar_lists_every_page_in_order(window: MainWindow) -> None:
+    titles = [window.sidebar.item(row).text() for row in range(window.sidebar.count())]
+    assert titles == ["Dashboard", "Activity", "Settings"]
+    assert window.pages.count() == len(Page)
+
+
+@pytest.mark.parametrize("page", list(Page))
+def test_navigate_to_shows_page(window: MainWindow, page: Page) -> None:
+    window.navigate_to(page)
+    assert window.current_page is page
+    assert window.sidebar.currentRow() == page
+
+
+def test_clicking_sidebar_switches_page(window: MainWindow) -> None:
+    window.show()
+    item = window.sidebar.item(Page.SETTINGS)
+    rect = window.sidebar.visualItemRect(item)
+    QTest.mouseClick(
+        window.sidebar.viewport(), Qt.MouseButton.LeftButton, pos=rect.center()
+    )
+    assert window.current_page is Page.SETTINGS
+
+
+def test_dashboard_shows_empty_state(window: MainWindow) -> None:
+    page = window.pages.widget(Page.DASHBOARD)
+    assert isinstance(page, PlaceholderPage)
+    assert page.message == "No cloud accounts connected yet."
 
 
 def test_status_bar_says_ready(window: MainWindow) -> None:
