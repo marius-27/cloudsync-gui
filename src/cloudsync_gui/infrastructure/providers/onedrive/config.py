@@ -1,0 +1,165 @@
+"""Writes the OneDrive client's configuration for each account.
+
+Every account gets its own configuration directory, passed to the client
+with ``--confdir``. The client keeps its login (``refresh_token``) and its
+sync database there, so accounts never share state. The user's own
+``~/.config/onedrive`` is never read or written.
+"""
+
+import os
+import re
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+
+from cloudsync_gui.domain.models import AccountId, CloudAccount, SyncDirection
+
+CONFIG_FILE_NAME = "config"
+DATABASE_FILE_NAME = "items.sqlite3"
+"""The client's sync database inside a configuration directory."""
+
+MINIMUM_MONITOR_INTERVAL = 300
+"""Seconds; the client enforces this minimum in monitor mode."""
+
+DEFAULT_BIG_DELETE_THRESHOLD = 1000
+"""The client's own default for classify_as_big_delete."""
+
+_SAFE_ACCOUNT_ID = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def default_config_root() -> Path:
+    """``$XDG_CONFIG_HOME/cloudsync-gui/onedrive``, usually ``~/.config/...``."""
+    xdg = os.environ.get("XDG_CONFIG_HOME", "")
+    base = Path(xdg) if xdg and Path(xdg).is_absolute() else Path.home() / ".config"
+    return base / "cloudsync-gui" / "onedrive"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OneDriveConfig:
+    """The settings this application writes to an account's ``config`` file."""
+
+    sync_dir: Path
+    direction: SyncDirection = SyncDirection.BIDIRECTIONAL
+    monitor_interval: int = MINIMUM_MONITOR_INTERVAL
+    classify_as_big_delete: int = DEFAULT_BIG_DELETE_THRESHOLD
+
+    def __post_init__(self) -> None:
+        if not self.sync_dir.is_absolute():
+            raise ValueError(f"sync_dir must be absolute: {self.sync_dir}")
+        if any(character in str(self.sync_dir) for character in '"\n\r\\'):
+            raise ValueError(
+                "sync_dir must not contain quotes, backslashes or newlines"
+            )
+        if self.monitor_interval < MINIMUM_MONITOR_INTERVAL:
+            raise ValueError(
+                f"monitor_interval must be at least {MINIMUM_MONITOR_INTERVAL} seconds"
+            )
+        if self.classify_as_big_delete < 1:
+            raise ValueError("classify_as_big_delete must be at least 1")
+
+    @classmethod
+    def for_account(cls, account: CloudAccount) -> OneDriveConfig:
+        """Build the configuration for ``account``'s sync target.
+
+        Raises:
+            ValueError: The account syncs a remote sub-folder. Choosing a
+                OneDrive folder needs selective sync, which comes later.
+        """
+        target = account.sync_target
+        if target.remote_path != PurePosixPath("/"):
+            raise ValueError(
+                "Syncing a OneDrive sub-folder is not supported yet; "
+                "the remote path must be '/'"
+            )
+        return cls(sync_dir=target.local_path, direction=target.direction)
+
+    def render(self) -> str:
+        """The ``config`` file contents, in the client's ``key = "value"`` format."""
+        settings: dict[str, str] = {
+            "sync_dir": str(self.sync_dir),
+            "monitor_interval": str(self.monitor_interval),
+            "classify_as_big_delete": str(self.classify_as_big_delete),
+        }
+        if self.direction is SyncDirection.DOWNLOAD_ONLY:
+            # Never add cleanup_local_files: it deletes local data.
+            settings["download_only"] = "true"
+        elif self.direction is SyncDirection.UPLOAD_ONLY:
+            settings["upload_only"] = "true"
+            # Local deletions are not propagated: OneDrive stays a full copy.
+            settings["no_remote_delete"] = "true"
+
+        lines = [
+            "# Written by CloudSync GUI. Changes made here will be overwritten.",
+            *(f'{key} = "{value}"' for key, value in settings.items()),
+        ]
+        return "\n".join(lines) + "\n"
+
+
+def parse_config(text: str) -> dict[str, str]:
+    """Read ``key = "value"`` lines, ignoring comments and blank lines."""
+    values: dict[str, str] = {}
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = (part.strip() for part in line.split("=", 1))
+        values[key] = value.removeprefix('"').removesuffix('"')
+    return values
+
+
+@dataclass(frozen=True, slots=True)
+class ConfigWriteResult:
+    """Where a configuration was written, and what the change implies."""
+
+    config_dir: Path
+    resync_required: bool
+    """True when sync_dir changed for an account that has already synced.
+
+    The client then needs ``--resync`` (documented behaviour), which must
+    never be run without the user's explicit approval.
+    """
+
+
+class OneDriveConfigStore:
+    """Creates and updates per-account configuration directories."""
+
+    def __init__(self, root: Path | None = None) -> None:
+        self._root = root if root is not None else default_config_root()
+        if not self._root.is_absolute():
+            raise ValueError(f"Configuration root must be absolute: {self._root}")
+
+    def config_dir(self, account_id: AccountId) -> Path:
+        """The directory passed to the client as ``--confdir``.
+
+        Raises:
+            ValueError: The id could escape the root, e.g. ``../x`` or ``a/b``.
+        """
+        if not _SAFE_ACCOUNT_ID.fullmatch(account_id):
+            raise ValueError("Account id may only contain letters, digits, '-' and '_'")
+        return self._root / account_id
+
+    def write(self, account_id: AccountId, config: OneDriveConfig) -> ConfigWriteResult:
+        """Write ``config`` for the account, creating its directory if needed.
+
+        The directory is readable only by the user (0700) because the client
+        stores the account's login token in it, and the file is replaced
+        atomically so the client never reads a half-written configuration.
+        """
+        directory = self.config_dir(account_id)
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        directory.chmod(0o700)
+
+        config_file = directory / CONFIG_FILE_NAME
+        previous = parse_config(config_file.read_text()) if config_file.exists() else {}
+        has_synced = (directory / DATABASE_FILE_NAME).exists()
+        sync_dir_changed = previous.get("sync_dir") not in (None, str(config.sync_dir))
+
+        temporary = directory / f".{CONFIG_FILE_NAME}.tmp"
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(descriptor, "w") as file:
+            file.write(config.render())
+        os.replace(temporary, config_file)
+
+        return ConfigWriteResult(
+            config_dir=directory,
+            resync_required=has_synced and sync_dir_changed,
+        )
