@@ -2,7 +2,12 @@
 
 from abc import ABC, abstractmethod
 
-from cloudsync_gui.domain.models import CloudAccount, EngineInfo, ProviderType
+from cloudsync_gui.domain.models import (
+    CloudAccount,
+    EngineInfo,
+    ProviderType,
+    SyncStatus,
+)
 
 
 class CloudProvider(ABC):
@@ -35,3 +40,7 @@ class CloudProvider(ABC):
     @abstractmethod
     def stop_sync(self, account: CloudAccount) -> None:
         """Stop the account's synchronization, if one is running."""
+
+    @abstractmethod
+    def get_status(self, account: CloudAccount) -> SyncStatus:
+        """Return the current synchronization status of the account."""
