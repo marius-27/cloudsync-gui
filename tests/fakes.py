@@ -1,4 +1,6 @@
-"""Test doubles that stand in for real sync engines."""
+"""Test doubles that stand in for real sync engines and processes."""
+
+from dataclasses import dataclass, field
 
 from cloudsync_gui.domain.contracts import CloudProvider
 from cloudsync_gui.domain.models import (
@@ -9,6 +11,18 @@ from cloudsync_gui.domain.models import (
     SyncState,
     SyncStatus,
 )
+from cloudsync_gui.infrastructure.processes import (
+    ExitStatus,
+    FinishedCallback,
+    OutputCallback,
+    OutputLine,
+    OutputStream,
+    ProcessHandle,
+    ProcessResult,
+    ProcessRunner,
+    ProcessSpec,
+)
+from cloudsync_gui.infrastructure.processes.contract import DEFAULT_GRACE_PERIOD
 
 
 class FakeProvider(CloudProvider):
@@ -48,3 +62,70 @@ class FakeProvider(CloudProvider):
 
     def get_status(self, account: CloudAccount) -> SyncStatus:
         return self._statuses.get(account.id, SyncStatus(account_id=account.id))
+
+
+class FakeProcessHandle(ProcessHandle):
+    """A process that only exists in memory."""
+
+    def __init__(self, spec: ProcessSpec) -> None:
+        self._spec = spec
+        self.running = True
+        self.stop_requests: list[float] = []
+
+    @property
+    def spec(self) -> ProcessSpec:
+        return self._spec
+
+    @property
+    def is_running(self) -> bool:
+        return self.running
+
+    def stop(self, *, grace_period: float = DEFAULT_GRACE_PERIOD) -> None:
+        self.stop_requests.append(grace_period)
+
+
+@dataclass
+class FakeRun:
+    """One started fake process; the test decides what it prints and when it ends."""
+
+    spec: ProcessSpec
+    handle: FakeProcessHandle
+    on_finished: FinishedCallback
+    on_output: OutputCallback | None
+    results: list[ProcessResult] = field(default_factory=list)
+
+    def emit(self, text: str, stream: OutputStream = OutputStream.STDOUT) -> None:
+        if self.on_output is not None:
+            self.on_output(OutputLine(stream, text))
+
+    def finish(self, result: ProcessResult) -> None:
+        self.handle.running = False
+        self.results.append(result)
+        self.on_finished(result)
+
+
+class FakeProcessRunner(ProcessRunner):
+    """Records what would have been started, without starting anything."""
+
+    def __init__(self) -> None:
+        self.runs: list[FakeRun] = []
+
+    @property
+    def last(self) -> FakeRun:
+        return self.runs[-1]
+
+    def start(
+        self,
+        spec: ProcessSpec,
+        *,
+        on_finished: FinishedCallback,
+        on_output: OutputCallback | None = None,
+    ) -> ProcessHandle:
+        run = FakeRun(spec, FakeProcessHandle(spec), on_finished, on_output)
+        self.runs.append(run)
+        return run.handle
+
+    def shutdown(self, *, grace_period: float = DEFAULT_GRACE_PERIOD) -> None:
+        for run in self.runs:
+            if run.handle.running:
+                run.finish(ProcessResult(exit_status=ExitStatus.STOPPED))

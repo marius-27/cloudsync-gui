@@ -55,7 +55,8 @@ def is_alive(pid: int) -> bool:
     """Whether ``pid`` exists and is not a zombie."""
     try:
         state = Path(f"/proc/{pid}/stat").read_text().split()[2]
-    except FileNotFoundError:
+    except FileNotFoundError, ProcessLookupError:
+        # The process ended, possibly while its /proc entry was being read.
         return False
     return state != "Z"
 
