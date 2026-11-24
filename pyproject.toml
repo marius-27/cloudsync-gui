@@ -1,6 +1,6 @@
 [project]
 name = "cloudsync-gui"
-version = "0.2.0"
+version = "0.3.0.dev0"
 description = "Linux desktop application for syncing OneDrive and Google Drive."
 readme = "README.md"
 authors = [
