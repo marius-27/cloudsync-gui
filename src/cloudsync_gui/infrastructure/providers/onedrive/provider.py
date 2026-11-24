@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import replace
+from datetime import UTC, datetime
 
 from cloudsync_gui.domain.contracts import CloudProvider
 from cloudsync_gui.domain.models import (
@@ -14,6 +15,7 @@ from cloudsync_gui.domain.models import (
 )
 from cloudsync_gui.infrastructure.processes import (
     ExitStatus,
+    OutputLine,
     ProcessHandle,
     ProcessResult,
     ProcessRunner,
@@ -29,11 +31,22 @@ from cloudsync_gui.infrastructure.providers.onedrive.detection import (
     ClientDetection,
     detect_onedrive_client,
 )
+from cloudsync_gui.infrastructure.providers.onedrive.output import (
+    OneDriveEvent,
+    classify_line,
+)
 
 TOKEN_FILE_NAME = "refresh_token"
 """Written by the client into the config directory after a successful login."""
 
 type Detector = Callable[[], ClientDetection]
+type Clock = Callable[[], datetime]
+type StatusListener = Callable[[SyncStatus], None]
+
+
+def utc_now() -> datetime:
+    """The current time, timezone-aware as the domain requires."""
+    return datetime.now(UTC)
 
 
 class OneDriveProvider(CloudProvider):
@@ -49,10 +62,14 @@ class OneDriveProvider(CloudProvider):
         config_store: OneDriveConfigStore,
         *,
         detect: Detector = detect_onedrive_client,
+        clock: Clock = utc_now,
+        on_status_changed: StatusListener | None = None,
     ) -> None:
         self._runner = runner
         self._config_store = config_store
         self._detect = detect
+        self._clock = clock
+        self._on_status_changed = on_status_changed
         self._detection: ClientDetection | None = None
         self._statuses: dict[AccountId, SyncStatus] = {}
         self._processes: dict[AccountId, ProcessHandle] = {}
@@ -113,6 +130,7 @@ class OneDriveProvider(CloudProvider):
         spec = OneDriveCommandBuilder(detection.executable).monitor(written.config_dir)
         self._processes[account.id] = self._runner.start(
             spec,
+            on_output=lambda line: self._on_output(account.id, line),
             on_finished=lambda result: self._on_finished(account.id, result),
         )
 
@@ -123,6 +141,25 @@ class OneDriveProvider(CloudProvider):
             return
         self._set(status.transition_to(SyncState.STOPPING))
         handle.stop()
+
+    def _on_output(self, account_id: AccountId, line: OutputLine) -> None:
+        """Follow the client's progress messages to keep the status current."""
+        event = classify_line(line.text)
+        status = self._statuses.get(account_id)
+        if event is None or status is None:
+            return
+
+        if event is OneDriveEvent.SYNC_STARTED and status.can_transition_to(
+            SyncState.SYNCING
+        ):
+            self._set(status.transition_to(SyncState.SYNCING))
+        elif event is OneDriveEvent.SYNC_COMPLETED:
+            if status.state is SyncState.SYNCING:
+                self._set(status.finish_sync(self._clock()))
+            elif status.state is SyncState.STARTING:
+                # The start message can be missed; the completion still counts.
+                syncing = status.transition_to(SyncState.SYNCING)
+                self._set(syncing.finish_sync(self._clock()))
 
     def _on_finished(self, account_id: AccountId, result: ProcessResult) -> None:
         self._processes.pop(account_id, None)
@@ -153,7 +190,10 @@ class OneDriveProvider(CloudProvider):
         self._set(self._statuses[account_id].fail(message))
 
     def _set(self, status: SyncStatus) -> None:
+        previous = self._statuses.get(status.account_id)
         self._statuses[status.account_id] = status
+        if status != previous and self._on_status_changed is not None:
+            self._on_status_changed(status)
 
     def _detection_result(self) -> ClientDetection:
         if self._detection is None:

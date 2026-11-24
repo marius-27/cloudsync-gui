@@ -17,6 +17,10 @@ from cloudsync_gui.infrastructure.providers.onedrive.detection import (
     detect_onedrive_client,
     read_version_output,
 )
+from cloudsync_gui.infrastructure.providers.onedrive.output import (
+    OneDriveEvent,
+    classify_line,
+)
 from cloudsync_gui.infrastructure.providers.onedrive.provider import (
     TOKEN_FILE_NAME,
     OneDriveProvider,
@@ -38,7 +42,9 @@ __all__ = [
     "OneDriveCommandBuilder",
     "OneDriveConfig",
     "OneDriveConfigStore",
+    "OneDriveEvent",
     "OneDriveProvider",
+    "classify_line",
     "default_config_root",
     "detect_onedrive_client",
     "format_version",
