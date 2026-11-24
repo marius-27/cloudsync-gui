@@ -25,6 +25,11 @@ from cloudsync_gui.infrastructure.providers.google_drive.detection import (
     RcloneDetection,
     detect_rclone,
 )
+from cloudsync_gui.infrastructure.providers.google_drive.provider import (
+    SYNC_NOT_AVAILABLE,
+    GoogleDriveProvider,
+    settings_for,
+)
 
 __all__ = [
     "FORBIDDEN_OPTIONS",
@@ -33,9 +38,11 @@ __all__ = [
     "RCLONE_EXECUTABLE",
     "REMOTE_NAME",
     "REQUIRED_BISYNC_OPTIONS",
+    "SYNC_NOT_AVAILABLE",
     "DriveScope",
     "DriveSettings",
     "GoogleDriveCommandBuilder",
+    "GoogleDriveProvider",
     "RcloneCapabilities",
     "RcloneConfigStore",
     "RcloneDetection",
@@ -44,4 +51,5 @@ __all__ = [
     "detect_rclone",
     "probe_capabilities",
     "remote_spec",
+    "settings_for",
 ]
