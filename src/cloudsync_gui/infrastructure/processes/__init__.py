@@ -8,6 +8,10 @@ from cloudsync_gui.infrastructure.processes.contract import (
     ProcessRunner,
     ProcessSpec,
 )
+from cloudsync_gui.infrastructure.processes.qt_runner import (
+    QtProcessHandle,
+    QtProcessRunner,
+)
 
 __all__ = [
     "ExitStatus",
@@ -16,4 +20,6 @@ __all__ = [
     "ProcessResult",
     "ProcessRunner",
     "ProcessSpec",
+    "QtProcessHandle",
+    "QtProcessRunner",
 ]
