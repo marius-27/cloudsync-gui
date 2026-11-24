@@ -18,6 +18,8 @@ class EngineInfo:
     supported: bool = True
     minimum_version: str | None = None
     """The oldest version the application supports, for error messages."""
+    unsupported_reason: str | None = None
+    """Why an installed engine cannot be used, when it is not just its age."""
 
     @property
     def usable(self) -> bool:

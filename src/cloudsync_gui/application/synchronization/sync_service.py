@@ -43,6 +43,8 @@ class SyncService:
                 f"'{account.display_name}'"
             )
         if not engine.supported:
+            if engine.unsupported_reason:
+                raise UnsupportedEngineVersionError(engine.unsupported_reason)
             installed = engine.version or "an unknown version"
             required = engine.minimum_version or "a newer version"
             raise UnsupportedEngineVersionError(

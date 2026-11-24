@@ -33,20 +33,25 @@ def format_version(version: Version) -> str:
     return "v" + ".".join(str(part) for part in version)
 
 
-def read_version_output(program: Path) -> str | None:
-    """Run ``program --version`` and return its first output line.
+def read_program_output(
+    program: Path,
+    *arguments: str,
+    timeout: float | None = None,
+) -> str | None:
+    """Run a short informational command and return its standard output.
 
-    This is one of the few places that waits for a process: ``--version``
-    returns within milliseconds, and the result is needed before anything
-    else can happen. Long-running sync processes go through the
-    non-blocking ``ProcessRunner`` instead. Arguments are still passed as a
-    list, never through a shell.
+    Meant for commands that answer within milliseconds, such as
+    ``--version`` or ``--help``; long-running work goes through the
+    non-blocking ``ProcessRunner`` instead. Arguments are passed as a list,
+    never through a shell. A program that hangs is killed together with any
+    child it started.
 
-    Returns None if the program cannot be run, fails, hangs, or prints nothing.
+    Returns None if the program cannot be run, fails, or does not finish in
+    time.
     """
     try:
         process = subprocess.Popen(
-            [str(program), "--version"],
+            [str(program), *arguments],
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
@@ -57,12 +62,23 @@ def read_version_output(program: Path) -> str | None:
     except OSError:
         return None
     try:
-        stdout, _ = process.communicate(timeout=VERSION_TIMEOUT_SECONDS)
+        stdout, _ = process.communicate(
+            timeout=VERSION_TIMEOUT_SECONDS if timeout is None else timeout
+        )
     except subprocess.TimeoutExpired:
         os.killpg(process.pid, signal.SIGKILL)
         process.communicate()
         return None
     if process.returncode != 0:
         return None
-    lines = stdout.strip().splitlines()
+    return stdout
+
+
+def read_version_output(program: Path) -> str | None:
+    """Run ``program --version`` and return its first output line.
+
+    Returns None if the program cannot be run, fails, hangs, or prints nothing.
+    """
+    output = read_program_output(program, "--version")
+    lines = output.strip().splitlines() if output else []
     return lines[0].strip() if lines else None
