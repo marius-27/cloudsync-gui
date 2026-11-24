@@ -57,7 +57,9 @@ class ExitStatus(StrEnum):
     NORMAL = "normal"
     """It exited by itself and returned an exit code."""
     CRASHED = "crashed"
-    """It was killed by a signal or crashed."""
+    """It was killed by a signal or crashed, without being asked to stop."""
+    STOPPED = "stopped"
+    """It ended after the application asked it to stop, cleanly or killed."""
     FAILED_TO_START = "failed_to_start"
     """It never ran, for example because the program is missing."""
 
@@ -76,6 +78,9 @@ class OutputLine:
     stream: OutputStream
     text: str
 
+
+DEFAULT_GRACE_PERIOD = 10.0
+"""Seconds a process gets to exit cleanly before it is killed."""
 
 ERROR_TAIL_LINES = 20
 """How many of the last stderr lines a ProcessResult keeps."""
@@ -117,6 +122,17 @@ class ProcessHandle(ABC):
     def is_running(self) -> bool:
         """Whether the process is still running."""
 
+    @abstractmethod
+    def stop(self, *, grace_period: float = DEFAULT_GRACE_PERIOD) -> None:
+        """Ask the process to exit, and kill it if it is still running later.
+
+        First the process is asked politely (SIGTERM), so an engine can finish
+        the file it is writing and save its state. After ``grace_period``
+        seconds it is killed (SIGKILL). Returns immediately; the end is
+        reported through ``on_finished`` with ``ExitStatus.STOPPED``.
+        Stopping a process that already ended does nothing.
+        """
+
 
 class ProcessRunner(ABC):
     """Starts external programs without blocking the caller."""
@@ -136,4 +152,13 @@ class ProcessRunner(ABC):
         after every line has been delivered. A program that cannot be started
         is reported through ``on_finished`` with ``ExitStatus.FAILED_TO_START``,
         not by raising.
+        """
+
+    @abstractmethod
+    def shutdown(self, *, grace_period: float = DEFAULT_GRACE_PERIOD) -> None:
+        """Stop every running process and wait until all of them have ended.
+
+        Meant for application exit, so that no engine keeps running orphaned
+        in the background. Unlike :meth:`ProcessHandle.stop` this blocks, for
+        at most about ``grace_period`` seconds plus the time to kill.
         """

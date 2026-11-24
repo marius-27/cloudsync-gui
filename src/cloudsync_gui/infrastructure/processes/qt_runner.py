@@ -1,11 +1,13 @@
 """Runs external programs with QProcess, without blocking the event loop."""
 
+import time
 from collections import deque
 from dataclasses import replace
 
-from PySide6.QtCore import QObject, QProcess, QProcessEnvironment
+from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer
 
 from cloudsync_gui.infrastructure.processes.contract import (
+    DEFAULT_GRACE_PERIOD,
     ERROR_TAIL_LINES,
     ExitStatus,
     FinishedCallback,
@@ -17,6 +19,9 @@ from cloudsync_gui.infrastructure.processes.contract import (
     ProcessRunner,
     ProcessSpec,
 )
+
+KILL_WAIT_MS = 1000
+"""How long to wait for the system to remove a killed process."""
 
 
 class LineSplitter:
@@ -51,6 +56,7 @@ class QtProcessHandle(ProcessHandle):
     def __init__(self, spec: ProcessSpec, process: QProcess) -> None:
         self._spec = spec
         self._process = process
+        self.stop_requested = False
 
     @property
     def spec(self) -> ProcessSpec:
@@ -59,6 +65,28 @@ class QtProcessHandle(ProcessHandle):
     @property
     def is_running(self) -> bool:
         return self._process.state() is not QProcess.ProcessState.NotRunning
+
+    @property
+    def process_id(self) -> int:
+        """The operating system's id for the process, or 0 if not running."""
+        return self._process.processId()
+
+    def stop(self, *, grace_period: float = DEFAULT_GRACE_PERIOD) -> None:
+        if not self.is_running or self.stop_requested:
+            return
+        self.stop_requested = True
+        self._process.terminate()
+
+        # The timer belongs to the QProcess, so it is destroyed together with
+        # it and can never fire for a process that has already been cleaned up.
+        kill_timer = QTimer(self._process)
+        kill_timer.setSingleShot(True)
+        kill_timer.timeout.connect(self._kill_if_running)
+        kill_timer.start(round(grace_period * 1000))
+
+    def _kill_if_running(self) -> None:
+        if self.is_running:
+            self._process.kill()
 
 
 class QtProcessRunner(ProcessRunner):
@@ -130,7 +158,17 @@ class QtProcessRunner(ProcessRunner):
             on_finished(replace(result, error_output=tuple(error_tail)))
 
         def on_process_finished(exit_code: int, status: QProcess.ExitStatus) -> None:
-            if status is QProcess.ExitStatus.NormalExit:
+            if handle.stop_requested:
+                # Whether it exited cleanly on SIGTERM or had to be killed, it
+                # ended because we asked; keep the exit code if there is one.
+                normal = status is QProcess.ExitStatus.NormalExit
+                report(
+                    ProcessResult(
+                        exit_status=ExitStatus.STOPPED,
+                        exit_code=exit_code if normal else None,
+                    )
+                )
+            elif status is QProcess.ExitStatus.NormalExit:
                 report(
                     ProcessResult(exit_status=ExitStatus.NORMAL, exit_code=exit_code)
                 )
@@ -164,3 +202,17 @@ class QtProcessRunner(ProcessRunner):
         for name, value in spec.environment.items():
             environment.insert(name, value)
         return environment
+
+    def shutdown(self, *, grace_period: float = DEFAULT_GRACE_PERIOD) -> None:
+        processes = list(self._active.items())
+        for _, handle in processes:
+            handle.stop(grace_period=grace_period)
+
+        # All processes got the request at the same time, so they share one
+        # deadline: a process that exits quickly gives the others no less time.
+        deadline = time.monotonic() + grace_period
+        for process, _ in processes:
+            remaining_ms = max(0, round((deadline - time.monotonic()) * 1000))
+            if not process.waitForFinished(remaining_ms):
+                process.kill()
+                process.waitForFinished(KILL_WAIT_MS)
