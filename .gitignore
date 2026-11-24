@@ -25,4 +25,5 @@ dist/
 .env.local
 
 # Local project planning
-/docs/
+/docs/PROGRES.txt
+/docs/CloudSync_GUI_Project_Roadmap.pdf
