@@ -1,0 +1,102 @@
+"""The state of an account's synchronization and the moves allowed between states."""
+
+from dataclasses import dataclass, replace
+from datetime import datetime
+from enum import StrEnum
+from typing import Self
+
+from cloudsync_gui.domain.errors import (
+    DomainValidationError,
+    InvalidStateTransitionError,
+)
+from cloudsync_gui.domain.models.account import AccountId
+
+
+class SyncState(StrEnum):
+    """Lifecycle of an account's synchronization."""
+
+    STOPPED = "stopped"
+    """No engine process is running for the account."""
+    STARTING = "starting"
+    """The engine is being launched."""
+    IDLE = "idle"
+    """Active, waiting for changes or for the next scheduled run."""
+    SYNCING = "syncing"
+    """Files are being compared or transferred."""
+    STOPPING = "stopping"
+    """The engine has been asked to stop."""
+    ERROR = "error"
+    """The synchronization failed and needs attention."""
+
+
+ALLOWED_TRANSITIONS: dict[SyncState, frozenset[SyncState]] = {
+    SyncState.STOPPED: frozenset({SyncState.STARTING}),
+    SyncState.STARTING: frozenset(
+        {SyncState.IDLE, SyncState.SYNCING, SyncState.STOPPING, SyncState.ERROR}
+    ),
+    SyncState.IDLE: frozenset({SyncState.SYNCING, SyncState.STOPPING, SyncState.ERROR}),
+    SyncState.SYNCING: frozenset({SyncState.IDLE, SyncState.STOPPING, SyncState.ERROR}),
+    SyncState.STOPPING: frozenset({SyncState.STOPPED, SyncState.ERROR}),
+    SyncState.ERROR: frozenset({SyncState.STARTING, SyncState.STOPPED}),
+}
+"""For each state, the states it may move to next."""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SyncStatus:
+    """A snapshot of one account's synchronization.
+
+    Instances never change: every transition returns a new ``SyncStatus``.
+    """
+
+    account_id: AccountId
+    state: SyncState = SyncState.STOPPED
+    last_sync_at: datetime | None = None
+    error_message: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.last_sync_at is not None and self.last_sync_at.tzinfo is None:
+            raise DomainValidationError("last_sync_at must be timezone-aware")
+        if self.state is SyncState.ERROR and not self.error_message:
+            raise DomainValidationError("An error state needs an error message")
+        if self.state is not SyncState.ERROR and self.error_message is not None:
+            raise DomainValidationError("Only an error state has an error message")
+
+    @property
+    def is_active(self) -> bool:
+        """Whether an engine process is running or about to run."""
+        return self.state not in {SyncState.STOPPED, SyncState.ERROR}
+
+    def can_transition_to(self, state: SyncState) -> bool:
+        """Whether moving to ``state`` is allowed from the current state."""
+        return state in ALLOWED_TRANSITIONS[self.state]
+
+    def transition_to(self, state: SyncState) -> Self:
+        """Return the status after moving to ``state`` (not to ERROR).
+
+        Use :meth:`fail` to enter the error state and :meth:`finish_sync`
+        to complete a synchronization.
+        """
+        if state is SyncState.ERROR:
+            raise InvalidStateTransitionError("Use fail() to enter the error state")
+        self._check_transition(state)
+        return replace(self, state=state, error_message=None)
+
+    def finish_sync(self, finished_at: datetime) -> Self:
+        """Return the status after a successful synchronization."""
+        if self.state is not SyncState.SYNCING:
+            raise InvalidStateTransitionError(
+                f"Only a running sync can finish, not one in state {self.state}"
+            )
+        return replace(self, state=SyncState.IDLE, last_sync_at=finished_at)
+
+    def fail(self, message: str) -> Self:
+        """Return the status after a failure described by ``message``."""
+        self._check_transition(SyncState.ERROR)
+        return replace(self, state=SyncState.ERROR, error_message=message)
+
+    def _check_transition(self, state: SyncState) -> None:
+        if not self.can_transition_to(state):
+            raise InvalidStateTransitionError(
+                f"Cannot move from {self.state} to {state}"
+            )

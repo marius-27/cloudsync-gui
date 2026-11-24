@@ -1,0 +1,58 @@
+"""Coordinates synchronizations without knowing which engine runs them."""
+
+from collections.abc import Callable
+
+from cloudsync_gui.application.errors import (
+    EngineNotInstalledError,
+    SyncAlreadyRunningError,
+)
+from cloudsync_gui.domain.contracts import CloudProvider
+from cloudsync_gui.domain.models import CloudAccount, ProviderType, SyncStatus
+
+type ProviderResolver = Callable[[ProviderType], CloudProvider]
+"""Returns the provider that handles a given cloud service."""
+
+
+class SyncService:
+    """Starts, stops and reports synchronizations for any cloud account.
+
+    The service receives a ``ProviderResolver`` instead of creating providers
+    itself (Dependency Injection), so tests can pass fake providers and new
+    cloud services need no change here.
+    """
+
+    def __init__(self, resolve_provider: ProviderResolver) -> None:
+        self._resolve_provider = resolve_provider
+
+    def start(self, account: CloudAccount) -> None:
+        """Start synchronizing ``account``.
+
+        Raises:
+            EngineNotInstalledError: The account's engine is missing.
+            SyncAlreadyRunningError: The account is already synchronizing.
+        """
+        provider = self._resolve_provider(account.provider)
+
+        engine = provider.check_engine()
+        if not engine.installed:
+            raise EngineNotInstalledError(
+                f"{engine.name} is not installed; it is required for "
+                f"'{account.display_name}'"
+            )
+
+        if provider.get_status(account).is_active:
+            raise SyncAlreadyRunningError(
+                f"'{account.display_name}' is already synchronizing"
+            )
+
+        provider.start_sync(account)
+
+    def stop(self, account: CloudAccount) -> None:
+        """Stop synchronizing ``account``. Does nothing if it is not active."""
+        provider = self._resolve_provider(account.provider)
+        if provider.get_status(account).is_active:
+            provider.stop_sync(account)
+
+    def status(self, account: CloudAccount) -> SyncStatus:
+        """Return the current synchronization status of ``account``."""
+        return self._resolve_provider(account.provider).get_status(account)

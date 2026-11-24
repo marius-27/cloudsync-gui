@@ -1,0 +1,82 @@
+"""Validation rules of the core domain models."""
+
+import dataclasses
+from pathlib import Path, PurePosixPath
+
+import pytest
+
+from cloudsync_gui.domain.errors import DomainError, DomainValidationError
+from cloudsync_gui.domain.models import (
+    AccountId,
+    CloudAccount,
+    ProviderType,
+    SyncDirection,
+    SyncTarget,
+)
+
+
+class TestSyncTarget:
+    def test_defaults_to_bidirectional(self, sync_target: SyncTarget) -> None:
+        assert sync_target.direction is SyncDirection.BIDIRECTIONAL
+
+    def test_rejects_relative_local_path(self) -> None:
+        with pytest.raises(DomainValidationError, match="Local path"):
+            SyncTarget(local_path=Path("OneDrive"), remote_path=PurePosixPath("/"))
+
+    def test_rejects_relative_remote_path(self) -> None:
+        with pytest.raises(DomainValidationError, match="Remote path"):
+            SyncTarget(local_path=Path("/home/u"), remote_path=PurePosixPath("Docs"))
+
+    def test_is_immutable(self, sync_target: SyncTarget) -> None:
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            sync_target.direction = SyncDirection.UPLOAD_ONLY  # type: ignore[misc]
+
+
+class TestCloudAccount:
+    @pytest.mark.parametrize("account_id", ["", "   "])
+    def test_rejects_blank_id(self, account_id: str, sync_target: SyncTarget) -> None:
+        with pytest.raises(DomainValidationError, match="id"):
+            CloudAccount(
+                id=AccountId(account_id),
+                display_name="Personal",
+                provider=ProviderType.ONEDRIVE,
+                sync_target=sync_target,
+            )
+
+    @pytest.mark.parametrize("name", ["", "   "])
+    def test_rejects_blank_display_name(
+        self, name: str, sync_target: SyncTarget
+    ) -> None:
+        with pytest.raises(DomainValidationError, match="display name"):
+            CloudAccount(
+                id=AccountId("a1"),
+                display_name=name,
+                provider=ProviderType.ONEDRIVE,
+                sync_target=sync_target,
+            )
+
+    def test_accounts_with_same_data_are_equal(
+        self, onedrive_account: CloudAccount
+    ) -> None:
+        assert dataclasses.replace(onedrive_account) == onedrive_account
+
+
+def test_validation_error_is_a_domain_error_and_a_value_error() -> None:
+    assert issubclass(DomainValidationError, DomainError)
+    assert issubclass(DomainValidationError, ValueError)
+
+
+@pytest.mark.parametrize(
+    ("member", "value"),
+    [
+        (ProviderType.ONEDRIVE, "onedrive"),
+        (ProviderType.GOOGLE_DRIVE, "google_drive"),
+        (SyncDirection.BIDIRECTIONAL, "bidirectional"),
+        (SyncDirection.DOWNLOAD_ONLY, "download_only"),
+        (SyncDirection.UPLOAD_ONLY, "upload_only"),
+    ],
+)
+def test_stored_enum_values_never_change(
+    member: ProviderType | SyncDirection, value: str
+) -> None:
+    assert member.value == value
