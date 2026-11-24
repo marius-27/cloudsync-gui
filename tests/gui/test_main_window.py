@@ -5,8 +5,11 @@ from unittest.mock import patch
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QDialog
 from pytestqt.qtbot import QtBot
 
+from cloudsync_gui.domain.models import ProviderType
+from cloudsync_gui.presentation.dialogs import ProviderSelectionDialog
 from cloudsync_gui.presentation.views import MainWindow
 from cloudsync_gui.presentation.views.main_window import DEFAULT_SIZE, MINIMUM_SIZE
 from cloudsync_gui.presentation.views.pages import Page, PlaceholderPage
@@ -22,6 +25,32 @@ def window(qtbot: QtBot) -> MainWindow:
 def test_has_default_and_minimum_size(window: MainWindow) -> None:
     assert window.size() == DEFAULT_SIZE
     assert window.minimumSize() == MINIMUM_SIZE
+
+
+def test_add_account_emits_chosen_provider(qtbot: QtBot, window: MainWindow) -> None:
+    def pick_google(dialog: ProviderSelectionDialog) -> QDialog.DialogCode:
+        dialog.radio_buttons[ProviderType.GOOGLE_DRIVE].click()
+        return QDialog.DialogCode.Accepted
+
+    with (
+        patch.object(ProviderSelectionDialog, "exec", pick_google),
+        qtbot.waitSignal(window.add_account_requested) as blocker,
+    ):
+        window.add_account_action.trigger()
+
+    assert blocker.args == [ProviderType.GOOGLE_DRIVE]
+    assert "Google Drive" in window.statusBar().currentMessage()
+
+
+def test_cancelled_add_account_emits_nothing(qtbot: QtBot, window: MainWindow) -> None:
+    with (
+        patch.object(
+            ProviderSelectionDialog, "exec", return_value=QDialog.DialogCode.Rejected
+        ),
+        qtbot.assertNotEmitted(window.add_account_requested),
+    ):
+        window.add_account_action.trigger()
+    assert window.statusBar().currentMessage() == "Ready"
 
 
 def test_has_file_and_help_menus(window: MainWindow) -> None:

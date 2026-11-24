@@ -1,6 +1,6 @@
 """The application's main window."""
 
-from PySide6.QtCore import QSize
+from PySide6.QtCore import QSize, Signal
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
@@ -13,6 +13,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from cloudsync_gui.domain.models import ProviderType
+from cloudsync_gui.presentation.dialogs import ProviderSelectionDialog
+from cloudsync_gui.presentation.labels import provider_label
 from cloudsync_gui.presentation.views.pages import Page, PlaceholderPage
 
 DEFAULT_SIZE = QSize(960, 640)
@@ -23,12 +26,16 @@ SIDEBAR_WIDTH = 180
 class MainWindow(QMainWindow):
     """Hosts the menu bar, the navigation sidebar, the pages and the status bar."""
 
+    add_account_requested = Signal(str)
+    """Emitted with the chosen ProviderType value after the user picks a service."""
+
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("mainWindow")
         self.setMinimumSize(MINIMUM_SIZE)
         self.resize(DEFAULT_SIZE)
 
+        self.add_account_action = self._create_add_account_action()
         self.quit_action = self._create_quit_action()
         self.about_action = self._create_about_action()
         self._build_menus()
@@ -49,6 +56,28 @@ class MainWindow(QMainWindow):
         """Show ``page`` and select it in the sidebar."""
         self.sidebar.setCurrentRow(page)
 
+    def choose_provider(self) -> None:
+        """Ask which cloud service to connect, then announce the choice."""
+        dialog = ProviderSelectionDialog(list(ProviderType), self)
+        if dialog.exec() != ProviderSelectionDialog.DialogCode.Accepted:
+            return
+        provider = dialog.selected_provider
+        if provider is None:
+            return
+
+        self.add_account_requested.emit(provider)
+        self.statusBar().showMessage(
+            self.tr("Connecting {provider} accounts is not available yet.").format(
+                provider=provider_label(provider)
+            )
+        )
+
+    def _create_add_account_action(self) -> QAction:
+        action = QAction(self.tr("&Add Account…"), self)
+        action.setShortcut(QKeySequence.StandardKey.New)
+        action.triggered.connect(self.choose_provider)
+        return action
+
     def _create_quit_action(self) -> QAction:
         action = QAction(self.tr("&Quit"), self)
         action.setShortcut(QKeySequence.StandardKey.Quit)
@@ -62,6 +91,8 @@ class MainWindow(QMainWindow):
 
     def _build_menus(self) -> None:
         file_menu = self.menuBar().addMenu(self.tr("&File"))
+        file_menu.addAction(self.add_account_action)
+        file_menu.addSeparator()
         file_menu.addAction(self.quit_action)
 
         help_menu = self.menuBar().addMenu(self.tr("&Help"))

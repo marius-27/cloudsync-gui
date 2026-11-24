@@ -16,6 +16,20 @@ def provider_label(provider: ProviderType) -> str:
     return names[provider]
 
 
+def provider_description(provider: ProviderType) -> str:
+    """One line explaining what connecting this service involves."""
+    texts = {
+        ProviderType.ONEDRIVE: QCoreApplication.translate(
+            _CONTEXT,
+            "Personal and work Microsoft accounts. Uses the onedrive client.",
+        ),
+        ProviderType.GOOGLE_DRIVE: QCoreApplication.translate(
+            _CONTEXT, "Google accounts. Uses rclone."
+        ),
+    }
+    return texts[provider]
+
+
 def state_label(state: SyncState) -> str:
     """A short, translatable description of a synchronization state."""
     texts = {
