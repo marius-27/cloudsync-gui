@@ -1,0 +1,109 @@
+"""What it means to run an external program, independent of how it is done.
+
+Provider adapters depend on these abstractions, not on QProcess, so they can
+be tested with a fake runner and no real sync engine installed.
+"""
+
+import shlex
+from abc import ABC, abstractmethod
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from enum import StrEnum
+from pathlib import Path
+from types import MappingProxyType
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ProcessSpec:
+    """A program and the exact arguments to run it with.
+
+    Arguments are passed to the program one by one and never through a
+    shell, so a file name such as ``a; rm -rf ~`` stays a plain argument
+    instead of becoming a second command.
+    """
+
+    program: Path
+    arguments: tuple[str, ...] = ()
+    working_directory: Path | None = None
+    environment: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    """Extra variables added to the inherited environment."""
+
+    def __post_init__(self) -> None:
+        if not self.program.is_absolute():
+            raise ValueError(f"Program path must be absolute: {self.program}")
+        if not isinstance(self.arguments, tuple):
+            raise TypeError("Arguments must be a tuple of strings")
+        if any("\0" in argument for argument in self.arguments):
+            raise ValueError("Arguments must not contain NUL characters")
+        if (
+            self.working_directory is not None
+            and not self.working_directory.is_absolute()
+        ):
+            raise ValueError(
+                f"Working directory must be absolute: {self.working_directory}"
+            )
+        object.__setattr__(
+            self, "environment", MappingProxyType(dict(self.environment))
+        )
+
+    def display_command(self) -> str:
+        """The command as a shell-quoted string, for logs only. Never executed."""
+        return shlex.join([str(self.program), *self.arguments])
+
+
+class ExitStatus(StrEnum):
+    """How a process ended."""
+
+    NORMAL = "normal"
+    """It exited by itself and returned an exit code."""
+    CRASHED = "crashed"
+    """It was killed by a signal or crashed."""
+    FAILED_TO_START = "failed_to_start"
+    """It never ran, for example because the program is missing."""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ProcessResult:
+    """The outcome of a finished process."""
+
+    exit_status: ExitStatus
+    exit_code: int | None = None
+    error_message: str | None = None
+
+    @property
+    def succeeded(self) -> bool:
+        """True only for a normal exit with code 0."""
+        return self.exit_status is ExitStatus.NORMAL and self.exit_code == 0
+
+
+type FinishedCallback = Callable[[ProcessResult], None]
+"""Called once, when the process has ended or failed to start."""
+
+
+class ProcessHandle(ABC):
+    """A process that has been started."""
+
+    @property
+    @abstractmethod
+    def spec(self) -> ProcessSpec:
+        """What was started."""
+
+    @property
+    @abstractmethod
+    def is_running(self) -> bool:
+        """Whether the process is still running."""
+
+
+class ProcessRunner(ABC):
+    """Starts external programs without blocking the caller."""
+
+    @abstractmethod
+    def start(
+        self, spec: ProcessSpec, *, on_finished: FinishedCallback
+    ) -> ProcessHandle:
+        """Start ``spec`` and return immediately.
+
+        ``on_finished`` is called later, from the event loop, exactly once.
+        A program that cannot be started is reported through ``on_finished``
+        with ``ExitStatus.FAILED_TO_START``, not by raising.
+        """
