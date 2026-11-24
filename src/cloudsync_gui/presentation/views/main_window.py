@@ -1,7 +1,7 @@
 """The application's main window."""
 
 from PySide6.QtCore import QSize, Signal
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -16,11 +16,13 @@ from PySide6.QtWidgets import (
 from cloudsync_gui.domain.models import ProviderType
 from cloudsync_gui.presentation.dialogs import ProviderSelectionDialog
 from cloudsync_gui.presentation.labels import provider_label
+from cloudsync_gui.presentation.themes import Theme, apply_theme
 from cloudsync_gui.presentation.views.pages import Page, PlaceholderPage
 
 DEFAULT_SIZE = QSize(960, 640)
 MINIMUM_SIZE = QSize(720, 480)
 SIDEBAR_WIDTH = 180
+SIDEBAR_ITEM_HEIGHT = 36
 
 
 class MainWindow(QMainWindow):
@@ -28,6 +30,8 @@ class MainWindow(QMainWindow):
 
     add_account_requested = Signal(str)
     """Emitted with the chosen ProviderType value after the user picks a service."""
+    theme_changed = Signal(str)
+    """Emitted with the Theme value after the user picks a theme."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -38,6 +42,7 @@ class MainWindow(QMainWindow):
         self.add_account_action = self._create_add_account_action()
         self.quit_action = self._create_quit_action()
         self.about_action = self._create_about_action()
+        self.theme_actions = self._create_theme_actions()
         self._build_menus()
 
         self.sidebar = QListWidget()
@@ -78,6 +83,31 @@ class MainWindow(QMainWindow):
         action.triggered.connect(self.choose_provider)
         return action
 
+    def set_theme(self, theme: Theme) -> None:
+        """Apply ``theme`` to the application and tick it in the menu."""
+        app = QApplication.instance()
+        if isinstance(app, QApplication):
+            apply_theme(app, theme)
+        self.theme_actions[theme].setChecked(True)
+        self.theme_changed.emit(theme)
+
+    def _create_theme_actions(self) -> dict[Theme, QAction]:
+        names = {
+            Theme.SYSTEM: self.tr("&System"),
+            Theme.LIGHT: self.tr("&Light"),
+            Theme.DARK: self.tr("&Dark"),
+        }
+        group = QActionGroup(self)
+        group.setExclusive(True)
+        actions: dict[Theme, QAction] = {}
+        for theme in Theme:
+            action = QAction(names[theme], group)
+            action.setCheckable(True)
+            action.triggered.connect(lambda _checked, t=theme: self.set_theme(t))
+            actions[theme] = action
+        actions[Theme.SYSTEM].setChecked(True)
+        return actions
+
     def _create_quit_action(self) -> QAction:
         action = QAction(self.tr("&Quit"), self)
         action.setShortcut(QKeySequence.StandardKey.Quit)
@@ -94,6 +124,11 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.add_account_action)
         file_menu.addSeparator()
         file_menu.addAction(self.quit_action)
+
+        view_menu = self.menuBar().addMenu(self.tr("&View"))
+        theme_menu = view_menu.addMenu(self.tr("&Theme"))
+        for action in self.theme_actions.values():
+            theme_menu.addAction(action)
 
         help_menu = self.menuBar().addMenu(self.tr("&Help"))
         help_menu.addAction(self.about_action)
@@ -115,7 +150,8 @@ class MainWindow(QMainWindow):
         }
         for page in Page:
             title, message = entries[page]
-            QListWidgetItem(title, self.sidebar)
+            item = QListWidgetItem(title, self.sidebar)
+            item.setSizeHint(QSize(0, SIDEBAR_ITEM_HEIGHT))
             self.pages.addWidget(PlaceholderPage(message))
 
         self.sidebar.setObjectName("navigationSidebar")

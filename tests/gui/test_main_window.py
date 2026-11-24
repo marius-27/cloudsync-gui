@@ -5,11 +5,12 @@ from unittest.mock import patch
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QDialog
+from PySide6.QtWidgets import QApplication, QDialog
 from pytestqt.qtbot import QtBot
 
 from cloudsync_gui.domain.models import ProviderType
 from cloudsync_gui.presentation.dialogs import ProviderSelectionDialog
+from cloudsync_gui.presentation.themes import Theme
 from cloudsync_gui.presentation.views import MainWindow
 from cloudsync_gui.presentation.views.main_window import DEFAULT_SIZE, MINIMUM_SIZE
 from cloudsync_gui.presentation.views.pages import Page, PlaceholderPage
@@ -53,9 +54,9 @@ def test_cancelled_add_account_emits_nothing(qtbot: QtBot, window: MainWindow) -
     assert window.statusBar().currentMessage() == "Ready"
 
 
-def test_has_file_and_help_menus(window: MainWindow) -> None:
+def test_has_file_view_and_help_menus(window: MainWindow) -> None:
     titles = [action.text() for action in window.menuBar().actions()]
-    assert titles == ["&File", "&Help"]
+    assert titles == ["&File", "&View", "&Help"]
 
 
 def test_starts_on_dashboard(window: MainWindow) -> None:
@@ -110,3 +111,19 @@ def test_about_action_opens_about_box(window: MainWindow) -> None:
         window.about_action.trigger()
     about.assert_called_once()
     assert "CloudSync GUI" in about.call_args.args[2]
+
+
+def test_system_theme_is_checked_at_start(window: MainWindow) -> None:
+    assert window.theme_actions[Theme.SYSTEM].isChecked()
+
+
+def test_theme_menu_switches_palette(
+    qtbot: QtBot, qapp: QApplication, window: MainWindow
+) -> None:
+    with qtbot.waitSignal(window.theme_changed) as blocker:
+        window.theme_actions[Theme.DARK].trigger()
+
+    assert blocker.args == [Theme.DARK]
+    assert window.theme_actions[Theme.DARK].isChecked()
+    assert not window.theme_actions[Theme.SYSTEM].isChecked()
+    assert qapp.palette().window().color().lightness() < 100
