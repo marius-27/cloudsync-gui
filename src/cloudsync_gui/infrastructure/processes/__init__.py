@@ -11,6 +11,7 @@ from cloudsync_gui.infrastructure.processes.contract import (
     ProcessRunner,
     ProcessSpec,
 )
+from cloudsync_gui.infrastructure.processes.discovery import find_executable
 from cloudsync_gui.infrastructure.processes.qt_runner import (
     LineSplitter,
     QtProcessHandle,
@@ -30,4 +31,5 @@ __all__ = [
     "ProcessSpec",
     "QtProcessHandle",
     "QtProcessRunner",
+    "find_executable",
 ]
