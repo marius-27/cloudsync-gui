@@ -39,6 +39,11 @@ from cloudsync_gui.infrastructure.providers.onedrive.detection import (
 from cloudsync_gui.infrastructure.providers.onedrive.output import (
     OneDriveEvent,
     classify_line,
+    is_authentication_failure,
+)
+
+SIGN_IN_EXPIRED = (
+    "The sign-in of this account has expired or was revoked. Sign in again."
 )
 
 TOKEN_FILE_NAME = "refresh_token"
@@ -84,6 +89,7 @@ class OneDriveProvider(CloudProvider):
         self._detection: ClientDetection | None = None
         self._statuses: dict[AccountId, SyncStatus] = {}
         self._processes: dict[AccountId, ProcessHandle] = {}
+        self._sign_in_lost: set[AccountId] = set()
 
     @property
     def provider_type(self) -> ProviderType:
@@ -147,10 +153,13 @@ class OneDriveProvider(CloudProvider):
         if not (written.config_dir / TOKEN_FILE_NAME).exists():
             # Starting the client now would make it wait for an interactive
             # login on a terminal the user cannot see.
-            self._fail(account.id, "This account is not signed in yet.")
+            self._fail(
+                account.id, "This account is not signed in yet.", sign_in_required=True
+            )
             return
 
         spec = OneDriveCommandBuilder(detection.executable).monitor(written.config_dir)
+        self._sign_in_lost.discard(account.id)
         self._processes[account.id] = self._runner.start(
             spec,
             on_output=lambda line: self._on_output(account.id, line),
@@ -167,6 +176,9 @@ class OneDriveProvider(CloudProvider):
 
     def _on_output(self, account_id: AccountId, line: OutputLine) -> None:
         """Follow the client's progress messages to keep the status current."""
+        if is_authentication_failure(line.text):
+            # Remembered: the client may print more lines before it exits.
+            self._sign_in_lost.add(account_id)
         event = classify_line(line.text)
         status = self._statuses.get(account_id)
         if event is None or status is None:
@@ -204,13 +216,27 @@ class OneDriveProvider(CloudProvider):
             f"The OneDrive client exited with code {result.exit_code}.",
         )
         message = f"{reason} {details}" if details else reason
+        sign_in_required = account_id in self._sign_in_lost
+        if sign_in_required:
+            message = SIGN_IN_EXPIRED
         if status.is_active:
-            self._set(status.fail(message))
+            self._set(status.fail(message, sign_in_required=sign_in_required))
         else:
-            self._set(replace(status, state=SyncState.ERROR, error_message=message))
+            self._set(
+                replace(
+                    status,
+                    state=SyncState.ERROR,
+                    error_message=message,
+                    sign_in_required=sign_in_required,
+                )
+            )
 
-    def _fail(self, account_id: AccountId, message: str) -> None:
-        self._set(self._statuses[account_id].fail(message))
+    def _fail(
+        self, account_id: AccountId, message: str, *, sign_in_required: bool = False
+    ) -> None:
+        self._set(
+            self._statuses[account_id].fail(message, sign_in_required=sign_in_required)
+        )
 
     def _set(self, status: SyncStatus) -> None:
         previous = self._statuses.get(status.account_id)

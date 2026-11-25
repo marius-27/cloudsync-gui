@@ -15,7 +15,7 @@ from cloudsync_gui.domain.models import (
     ProviderType,
     SyncTarget,
 )
-from cloudsync_gui.presentation.dialogs import RemoveAccountDialog
+from cloudsync_gui.presentation.dialogs import RemoveAccountDialog, SelectAccountDialog
 from cloudsync_gui.presentation.views import MainWindow
 
 NOW = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
@@ -150,3 +150,50 @@ def test_without_accounts_explains_and_emits_nothing(qtbot: QtBot) -> None:
     ):
         window.remove_account_action.trigger()
     information.assert_called_once()
+
+
+# --- signing in again ------------------------------------------------------------
+
+
+def test_sign_in_again_emits_the_chosen_account(qtbot: QtBot) -> None:
+    window = make_window(qtbot, PROFILES)
+
+    def choose_second(self: SelectAccountDialog) -> int:
+        self.account_combo.setCurrentIndex(1)
+        return QDialog.DialogCode.Accepted.value
+
+    with (
+        patch.object(SelectAccountDialog, "exec", choose_second),
+        qtbot.waitSignal(window.reauthentication_requested) as blocker,
+    ):
+        window.sign_in_again_action.trigger()
+    assert blocker.args == [PROFILES[1]]
+
+
+def test_sign_in_again_cancelled_or_without_accounts(qtbot: QtBot) -> None:
+    window = make_window(qtbot, PROFILES)
+    with (
+        patch.object(
+            SelectAccountDialog, "exec", return_value=QDialog.DialogCode.Rejected
+        ),
+        qtbot.assertNotEmitted(window.reauthentication_requested),
+    ):
+        window.sign_in_again_action.trigger()
+
+    empty = make_window(qtbot, [])
+    with (
+        patch.object(QMessageBox, "information") as information,
+        qtbot.assertNotEmitted(empty.reauthentication_requested),
+    ):
+        empty.sign_in_again_action.trigger()
+    information.assert_called_once()
+
+
+def test_select_account_dialog(qtbot: QtBot) -> None:
+    dialog = SelectAccountDialog(PROFILES, title="T", prompt="Choose", action="Sign In")
+    qtbot.addWidget(dialog)
+    assert dialog.account_combo.count() == 2
+    assert dialog.selected_profile is PROFILES[0]
+    assert dialog.action_button.text() == "Sign In"
+    with pytest.raises(ValueError):
+        SelectAccountDialog([], title="T", prompt="P", action="A")

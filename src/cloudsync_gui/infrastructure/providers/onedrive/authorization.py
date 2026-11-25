@@ -15,6 +15,7 @@ The user's password never passes through this application.
 """
 
 import logging
+import os
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -46,6 +47,9 @@ from cloudsync_gui.infrastructure.providers.onedrive.config import (
 from cloudsync_gui.infrastructure.providers.onedrive.provider import TOKEN_FILE_NAME
 
 _log = logging.getLogger(__name__)
+
+PREVIOUS_TOKEN_FILE_NAME = ".refresh_token.previous"
+"""Where a renewed sign-in keeps the old token until the new one exists."""
 
 SIGN_IN_DIR_NAME = ".sign-in"
 """Inside the account's config directory, so it shares its 0700 protection."""
@@ -118,8 +122,13 @@ class OneDriveAuthorization(AuthorizationSession):
         runner: ProcessRunner,
         config_store: OneDriveConfigStore,
         executable: Path,
+        renew: bool = False,
     ) -> None:
+        """With ``renew``, sign in again even if a token exists, e.g. one the
+        client reported as expired. The old token is set aside, not deleted,
+        and comes back if the new sign-in does not succeed."""
         self._account = account
+        self._renew = renew
         self._runner = runner
         self._config_store = config_store
         self._builder = OneDriveCommandBuilder(executable)
@@ -151,9 +160,13 @@ class OneDriveAuthorization(AuthorizationSession):
             written = self._config_store.write(
                 self._account.id, OneDriveConfig.for_account(self._account)
             )
-            if (written.config_dir / TOKEN_FILE_NAME).exists():
+            self._restore_previous_token()
+            token = written.config_dir / TOKEN_FILE_NAME
+            if token.exists() and not self._renew:
                 on_finished(AuthorizationResult.success())
                 return
+            if token.exists():
+                os.replace(token, self._previous_token)
             self._prepare_sign_in_dir()
             spec = self._builder.authorize(
                 written.config_dir,
@@ -161,6 +174,7 @@ class OneDriveAuthorization(AuthorizationSession):
                 self.sign_in_dir / RESPONSE_FILE_NAME,
             )
         except (OSError, ValueError) as error:
+            self._restore_previous_token()
             on_finished(
                 AuthorizationResult.failure(f"Could not prepare the sign-in: {error}")
             )
@@ -184,6 +198,19 @@ class OneDriveAuthorization(AuthorizationSession):
         if self._handle is not None:
             self._cancelled = True
             self._handle.stop(grace_period=CANCEL_GRACE_PERIOD)
+
+    @property
+    def _previous_token(self) -> Path:
+        directory = self._config_store.config_dir(self._account.id)
+        return directory / PREVIOUS_TOKEN_FILE_NAME
+
+    def _restore_previous_token(self) -> None:
+        """Put a set-aside token back, unless a new one replaced it."""
+        token = self._previous_token.with_name(TOKEN_FILE_NAME)
+        if self._previous_token.exists() and not token.exists():
+            os.replace(self._previous_token, token)
+        else:
+            self._previous_token.unlink(missing_ok=True)
 
     def _prepare_sign_in_dir(self) -> None:
         directory = self.sign_in_dir
@@ -228,6 +255,7 @@ class OneDriveAuthorization(AuthorizationSession):
 
         token = self._config_store.config_dir(self._account.id) / TOKEN_FILE_NAME
         if token.exists():
+            self._previous_token.unlink(missing_ok=True)
             outcome = AuthorizationResult.success()
         elif self._cancelled and self._url_shown:
             outcome = AuthorizationResult.failure("Sign-in was cancelled.")
@@ -238,6 +266,11 @@ class OneDriveAuthorization(AuthorizationSession):
         else:
             outcome = AuthorizationResult.failure(explain_failure(self._messages))
 
+        if not outcome.signed_in:
+            try:
+                self._restore_previous_token()
+            except OSError:
+                _log.warning("Could not restore the previous OneDrive sign-in")
         _log.info(
             "OneDrive sign-in for %s: %s",
             self._account.id,

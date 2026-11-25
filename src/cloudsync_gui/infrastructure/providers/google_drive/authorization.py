@@ -107,8 +107,12 @@ class GoogleDriveAuthorization(AuthorizationSession):
         runner: ProcessRunner,
         config_store: RcloneConfigStore,
         executable: Path,
+        renew: bool = False,
     ) -> None:
+        """With ``renew``, sign in again even if a token exists. The old token
+        stays in place until a new one has been obtained."""
         self._account = account
+        self._renew = renew
         self._runner = runner
         self._config_store = config_store
         self._builder = GoogleDriveCommandBuilder(executable)
@@ -139,7 +143,7 @@ class GoogleDriveAuthorization(AuthorizationSession):
                 self._account, self._config_store.client(self._account.id)
             )
             self._config_store.write(self._account.id, settings)
-            if self._config_store.has_token(self._account.id):
+            if not self._renew and self._config_store.has_token(self._account.id):
                 on_finished(AuthorizationResult.success())
                 return
             spec = self._builder.authorize(
