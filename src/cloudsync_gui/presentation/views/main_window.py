@@ -1,6 +1,6 @@
 """The application's main window."""
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Signal
@@ -25,6 +25,7 @@ from cloudsync_gui.domain.models import AccountProfile, ProviderType
 from cloudsync_gui.presentation.dialogs import (
     AccountWizard,
     ProviderSelectionDialog,
+    RemoveAccountDialog,
     SignInDialog,
 )
 from cloudsync_gui.presentation.labels import provider_label
@@ -44,6 +45,9 @@ class MainWindow(QMainWindow):
     """Emitted when the user finishes the wizard, with the new AccountProfile
     and the user's own OAuthClient (or None). The client is passed apart
     because, unlike the profile, its secret must not be saved with it."""
+    account_removal_requested = Signal(object, bool)
+    """Emitted with the AccountProfile the user confirmed to remove, and
+    whether to also revoke the service's access."""
     theme_changed = Signal(str)
     """Emitted with the Theme value after the user picks a theme."""
 
@@ -53,15 +57,20 @@ class MainWindow(QMainWindow):
         *,
         list_accounts: Callable[[], list[AccountProfile]] = list,
         protected_folders: Sequence[Path] = (),
+        can_revoke: Callable[[ProviderType], bool] = lambda _: False,
+        manage_access_urls: Mapping[ProviderType, str] | None = None,
     ) -> None:
         super().__init__(parent)
         self._list_accounts = list_accounts
         self._protected_folders = tuple(protected_folders)
+        self._can_revoke = can_revoke
+        self._manage_access_urls = dict(manage_access_urls or {})
         self.setObjectName("mainWindow")
         self.setMinimumSize(MINIMUM_SIZE)
         self.resize(DEFAULT_SIZE)
 
         self.add_account_action = self._create_add_account_action()
+        self.remove_account_action = self._create_remove_account_action()
         self.quit_action = self._create_quit_action()
         self.about_action = self._create_about_action()
         self.theme_actions = self._create_theme_actions()
@@ -105,6 +114,28 @@ class MainWindow(QMainWindow):
         if profile is not None:
             self.account_created.emit(profile, client)
 
+    def remove_account(self) -> None:
+        """Ask which account to remove and confirm what that means."""
+        profiles = self._list_accounts()
+        if not profiles:
+            QMessageBox.information(
+                self,
+                self.tr("Remove Account"),
+                self.tr("There is no account to remove."),
+            )
+            return
+        dialog = RemoveAccountDialog(
+            profiles,
+            can_revoke=self._can_revoke,
+            manage_access_urls=self._manage_access_urls,
+            parent=self,
+        )
+        accepted = dialog.exec() == RemoveAccountDialog.DialogCode.Accepted
+        profile, revoke = dialog.selected_profile, dialog.revoke_access
+        _discard(dialog)
+        if accepted:
+            self.account_removal_requested.emit(profile, revoke)
+
     def sign_in(
         self,
         profile: AccountProfile,
@@ -124,6 +155,11 @@ class MainWindow(QMainWindow):
         result = dialog.result_of_sign_in
         _discard(dialog)
         return result or AuthorizationResult.failure(self.tr("Sign-in was cancelled."))
+
+    def _create_remove_account_action(self) -> QAction:
+        action = QAction(self.tr("&Remove Account…"), self)
+        action.triggered.connect(self.remove_account)
+        return action
 
     def _create_add_account_action(self) -> QAction:
         action = QAction(self.tr("&Add Account…"), self)
@@ -170,6 +206,7 @@ class MainWindow(QMainWindow):
     def _build_menus(self) -> None:
         file_menu = self.menuBar().addMenu(self.tr("&File"))
         file_menu.addAction(self.add_account_action)
+        file_menu.addAction(self.remove_account_action)
         file_menu.addSeparator()
         file_menu.addAction(self.quit_action)
 

@@ -9,6 +9,7 @@ read or written: every command passes ``--config`` with these files.
 
 import configparser
 import io
+import json
 import os
 import re
 from dataclasses import dataclass
@@ -17,6 +18,7 @@ from pathlib import Path
 
 from cloudsync_gui.domain.errors import DomainError
 from cloudsync_gui.domain.models import AccountId, OAuthClient
+from cloudsync_gui.infrastructure.locations import remove_account_directory
 
 REMOTE_NAME = "gdrive"
 """The remote's name inside each account's file, e.g. ``gdrive:/Documents``."""
@@ -235,6 +237,26 @@ class RcloneConfigStore:
             return OAuthClient(client_id=client_id, client_secret=client_secret)
         except DomainError:
             return None
+
+    def refresh_token(self, account_id: AccountId) -> str | None:
+        """The OAuth refresh token rclone stored, if it can be read."""
+        parser = self._read(self.config_file(account_id))
+        try:
+            token = json.loads(parser.get(REMOTE_NAME, TOKEN_KEY, fallback=""))
+        except json.JSONDecodeError:
+            return None
+        value = token.get("refresh_token") if isinstance(token, dict) else None
+        return value if isinstance(value, str) and value else None
+
+    def remove(self, account_id: AccountId) -> None:
+        """Delete the account's rclone.conf, cache and bisync state.
+
+        Each lives in its own ``<root>/<account id>`` directory. Local and
+        online files are never touched.
+        """
+        checked = self._checked(account_id)
+        for root in (self._config_root, self._cache_root, self._state_root):
+            remove_account_directory(root, checked)
 
     def has_token(self, account_id: AccountId) -> bool:
         """Whether the account has signed in, i.e. rclone stored a token."""

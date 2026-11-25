@@ -1,6 +1,8 @@
 """Where private data lives on this computer, so it is never synchronized."""
 
 import os
+import re
+import shutil
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -37,3 +39,31 @@ def touches_private_data(folder: Path, protected: Iterable[Path]) -> bool:
     """
     real_folder = folder.resolve()
     return any(paths_overlap(real_folder, root.resolve()) for root in protected)
+
+
+_SAFE_ACCOUNT_ID = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def remove_account_directory(root: Path, account_id: str) -> None:
+    """Delete ``root/account_id`` and everything in it, and nothing else.
+
+    Only an id made of letters, digits, ``-`` and ``_`` is accepted, so the
+    target is always a direct child of ``root``. If that entry is a
+    symbolic link, only the link is removed, never what it points to (for
+    example a sync folder); links inside the directory are removed the same
+    way, as ``shutil.rmtree`` does not follow them. A missing directory is
+    not an error, so a removal interrupted half-way can simply be repeated.
+
+    Raises:
+        ValueError: The id or the root is unsafe.
+        OSError: Something could not be deleted.
+    """
+    if not _SAFE_ACCOUNT_ID.fullmatch(account_id):
+        raise ValueError("Account id may only contain letters, digits, '-' and '_'")
+    if not root.is_absolute() or root == Path(root.anchor):
+        raise ValueError(f"Refusing to remove data under {root}")
+    target = root / account_id
+    if target.is_symlink() or target.is_file():
+        target.unlink()
+    elif target.is_dir():
+        shutil.rmtree(target)

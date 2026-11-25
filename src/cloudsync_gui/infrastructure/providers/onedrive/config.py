@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from cloudsync_gui.domain.models import AccountId, CloudAccount, SyncDirection
+from cloudsync_gui.infrastructure.locations import remove_account_directory
 
 CONFIG_FILE_NAME = "config"
 DATABASE_FILE_NAME = "items.sqlite3"
@@ -163,3 +164,12 @@ class OneDriveConfigStore:
             config_dir=directory,
             resync_required=has_synced and sync_dir_changed,
         )
+
+    def remove(self, account_id: AccountId) -> None:
+        """Delete the account's whole configuration directory.
+
+        That is its login token, configuration and sync database. The
+        account's sync folder is elsewhere and is never touched.
+        """
+        self.config_dir(account_id)  # validates the id
+        remove_account_directory(self._root, account_id)

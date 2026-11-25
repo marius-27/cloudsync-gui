@@ -26,6 +26,10 @@ from cloudsync_gui.infrastructure.providers.onedrive.detection import (
     ClientDetection,
     detect_onedrive_client,
 )
+from cloudsync_gui.infrastructure.providers.onedrive.disconnection import (
+    MANAGE_ACCESS_URL,
+    OneDriveAccountCleanup,
+)
 from cloudsync_gui.infrastructure.providers.onedrive.output import (
     OneDriveEvent,
     classify_line,
@@ -41,12 +45,14 @@ from cloudsync_gui.infrastructure.providers.onedrive.versions import (
 
 __all__ = [
     "FORBIDDEN_OPTIONS",
+    "MANAGE_ACCESS_URL",
     "MINIMUM_SUPPORTED_VERSION",
     "ONEDRIVE_EXECUTABLE",
     "REDIRECT_URI",
     "TOKEN_FILE_NAME",
     "ClientDetection",
     "ConfigWriteResult",
+    "OneDriveAccountCleanup",
     "OneDriveAuthorization",
     "OneDriveCommandBuilder",
     "OneDriveConfig",

@@ -8,7 +8,13 @@ import sys
 
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from cloudsync_gui.application.accounts import AuthorizationSession
+from cloudsync_gui.application.accounts import (
+    AccountDisconnection,
+    AuthorizationSession,
+    RevocationResult,
+)
+from cloudsync_gui.application.errors import ApplicationError
+from cloudsync_gui.application.synchronization import SyncService
 from cloudsync_gui.domain.models import AccountProfile, OAuthClient, ProviderType
 from cloudsync_gui.infrastructure.locations import private_data_roots
 from cloudsync_gui.infrastructure.persistence import (
@@ -16,16 +22,25 @@ from cloudsync_gui.infrastructure.persistence import (
     TomlAccountRepository,
 )
 from cloudsync_gui.infrastructure.processes import QtProcessRunner
+from cloudsync_gui.infrastructure.providers import ProviderFactory
 from cloudsync_gui.infrastructure.providers.google_drive import (
+    GoogleAccessRevoker,
+    GoogleDriveAccountCleanup,
     GoogleDriveAuthorization,
+    GoogleDriveProvider,
     RcloneConfigStore,
     detect_rclone,
     settings_for,
 )
 from cloudsync_gui.infrastructure.providers.onedrive import (
+    MANAGE_ACCESS_URL as MICROSOFT_ACCESS_URL,
+)
+from cloudsync_gui.infrastructure.providers.onedrive import (
     REDIRECT_URI,
+    OneDriveAccountCleanup,
     OneDriveAuthorization,
     OneDriveConfigStore,
+    OneDriveProvider,
     detect_onedrive_client,
 )
 from cloudsync_gui.presentation.application import configure_application
@@ -52,8 +67,30 @@ def main() -> int:
         except AccountStorageError:
             return []
 
+    providers = ProviderFactory()
+    providers.register(
+        ProviderType.ONEDRIVE, lambda: OneDriveProvider(runner, onedrive_configs)
+    )
+    providers.register(
+        ProviderType.GOOGLE_DRIVE,
+        lambda: GoogleDriveProvider(runner, rclone_configs),
+    )
+    sync = SyncService(providers.get)
+    disconnection = AccountDisconnection(
+        repository=accounts,
+        status_of=sync.status,
+        cleanups={
+            ProviderType.ONEDRIVE: OneDriveAccountCleanup(onedrive_configs),
+            ProviderType.GOOGLE_DRIVE: GoogleDriveAccountCleanup(rclone_configs),
+        },
+        revokers={ProviderType.GOOGLE_DRIVE: GoogleAccessRevoker(rclone_configs)},
+    )
+
     window = MainWindow(
-        list_accounts=list_accounts, protected_folders=private_data_roots()
+        list_accounts=list_accounts,
+        protected_folders=private_data_roots(),
+        can_revoke=disconnection.can_revoke,
+        manage_access_urls={ProviderType.ONEDRIVE: MICROSOFT_ACCESS_URL},
     )
 
     def save_account(profile: AccountProfile, client: OAuthClient | None) -> None:
@@ -126,7 +163,26 @@ def main() -> int:
         )
         window.statusBar().showMessage(message.format(name=name))
 
+    def remove_account(profile: AccountProfile, revoke: bool) -> None:
+        def revoked(result: RevocationResult) -> None:
+            window.statusBar().showMessage(result.message)
+
+        try:
+            disconnection.disconnect(profile, revoke_access=revoke, on_revoked=revoked)
+        except (ApplicationError, AccountStorageError) as error:
+            QMessageBox.warning(window, window.tr("Account not removed"), str(error))
+            return
+        window.statusBar().showMessage(
+            window.tr(
+                "Account '{name}' removed. Its files were kept in {folder}."
+            ).format(
+                name=profile.display_name,
+                folder=profile.account.sync_target.local_path,
+            )
+        )
+
     window.account_created.connect(save_account)
+    window.account_removal_requested.connect(remove_account)
     window.show()
 
     try:

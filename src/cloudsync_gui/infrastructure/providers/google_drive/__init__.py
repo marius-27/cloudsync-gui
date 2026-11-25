@@ -33,6 +33,11 @@ from cloudsync_gui.infrastructure.providers.google_drive.detection import (
     RcloneDetection,
     detect_rclone,
 )
+from cloudsync_gui.infrastructure.providers.google_drive.disconnection import (
+    REVOKE_URL,
+    GoogleAccessRevoker,
+    GoogleDriveAccountCleanup,
+)
 from cloudsync_gui.infrastructure.providers.google_drive.provider import (
     SYNC_NOT_AVAILABLE,
     GoogleDriveProvider,
@@ -51,9 +56,12 @@ __all__ = [
     "RCLONE_EXECUTABLE",
     "REMOTE_NAME",
     "REQUIRED_BISYNC_OPTIONS",
+    "REVOKE_URL",
     "SYNC_NOT_AVAILABLE",
     "DriveScope",
     "DriveSettings",
+    "GoogleAccessRevoker",
+    "GoogleDriveAccountCleanup",
     "GoogleDriveAuthorization",
     "GoogleDriveCommandBuilder",
     "GoogleDriveProvider",
