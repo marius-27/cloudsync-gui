@@ -16,6 +16,11 @@ _SAFE_ACCOUNT_ID = re.compile(r"[A-Za-z0-9_-]+")
 so it can never contain "/", ".." or anything else that leaves them."""
 
 
+def is_safe_account_id(value: str) -> bool:
+    """Whether ``value`` may be used as an account id (and folder name)."""
+    return _SAFE_ACCOUNT_ID.fullmatch(value) is not None
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class CloudAccount:
     """One account of one cloud service, with what it synchronizes (FR-01)."""
@@ -26,7 +31,7 @@ class CloudAccount:
     sync_target: SyncTarget
 
     def __post_init__(self) -> None:
-        if not _SAFE_ACCOUNT_ID.fullmatch(self.id):
+        if not is_safe_account_id(self.id):
             raise DomainValidationError(
                 "Account id may only contain letters, digits, '-' and '_'"
             )

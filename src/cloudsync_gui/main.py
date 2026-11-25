@@ -4,8 +4,11 @@ This is the composition root: the only place that creates concrete
 implementations and connects the layers together.
 """
 
+import logging
 import sys
+from collections.abc import Callable
 
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from cloudsync_gui.application.accounts import (
@@ -15,8 +18,23 @@ from cloudsync_gui.application.accounts import (
 )
 from cloudsync_gui.application.errors import ApplicationError
 from cloudsync_gui.application.synchronization import SyncService
-from cloudsync_gui.domain.models import AccountProfile, OAuthClient, ProviderType
-from cloudsync_gui.infrastructure.locations import private_data_roots
+from cloudsync_gui.domain.models import (
+    AccountId,
+    AccountProfile,
+    OAuthClient,
+    ProviderType,
+    SyncStatus,
+)
+from cloudsync_gui.infrastructure.credentials import KeyringCredentialStore
+from cloudsync_gui.infrastructure.locations import (
+    application_directories,
+    private_data_roots,
+)
+from cloudsync_gui.infrastructure.logs import LOGGER_NAME, configure_logging
+from cloudsync_gui.infrastructure.permissions import (
+    InsecureLocationError,
+    enforce_private_trees,
+)
 from cloudsync_gui.infrastructure.persistence import (
     AccountStorageError,
     TomlAccountRepository,
@@ -52,12 +70,33 @@ def main() -> int:
     app = QApplication(sys.argv)
     configure_application(app)
 
+    # Before anything is read or written: whatever an engine or an older
+    # version created with looser permissions becomes private again.
+    try:
+        tightened = enforce_private_trees(application_directories())
+        insecure_location = None
+    except InsecureLocationError as error:
+        tightened, insecure_location = [], error
+
+    try:
+        log = configure_logging()
+    except OSError:
+        # Logging is useful, never essential: run on without the file.
+        log = logging.getLogger(LOGGER_NAME)
+    log.info("CloudSync GUI %s starting", app.applicationVersion())
+    if tightened:
+        log.info("Made %d settings file(s) private again", len(tightened))
+    if insecure_location is not None:
+        log.warning("Settings are not private: %s", insecure_location)
+
     accounts = TomlAccountRepository()
     runner = QtProcessRunner()
     # No engine may outlive the application.
     app.aboutToQuit.connect(lambda: runner.shutdown())
     onedrive_configs = OneDriveConfigStore()
-    rclone_configs = RcloneConfigStore()
+    # Connects to the Secret Service only when a secret is first needed.
+    credentials = KeyringCredentialStore()
+    rclone_configs = RcloneConfigStore(credentials=credentials)
 
     def list_accounts() -> list[AccountProfile]:
         # An unreadable file was already reported at start-up; offer an empty
@@ -67,13 +106,25 @@ def main() -> int:
         except AccountStorageError:
             return []
 
+    # Set once the window exists; engines report changes only after that.
+    status_listeners: list[Callable[[SyncStatus], None]] = []
+
+    def status_changed(status: SyncStatus) -> None:
+        for listener in status_listeners:
+            listener(status)
+
     providers = ProviderFactory()
     providers.register(
-        ProviderType.ONEDRIVE, lambda: OneDriveProvider(runner, onedrive_configs)
+        ProviderType.ONEDRIVE,
+        lambda: OneDriveProvider(
+            runner, onedrive_configs, on_status_changed=status_changed
+        ),
     )
     providers.register(
         ProviderType.GOOGLE_DRIVE,
-        lambda: GoogleDriveProvider(runner, rclone_configs),
+        lambda: GoogleDriveProvider(
+            runner, rclone_configs, on_status_changed=status_changed
+        ),
     )
     sync = SyncService(providers.get)
     disconnection = AccountDisconnection(
@@ -84,6 +135,7 @@ def main() -> int:
             ProviderType.GOOGLE_DRIVE: GoogleDriveAccountCleanup(rclone_configs),
         },
         revokers={ProviderType.GOOGLE_DRIVE: GoogleAccessRevoker(rclone_configs)},
+        credentials=credentials,
     )
 
     window = MainWindow(
@@ -112,7 +164,7 @@ def main() -> int:
         sign_in(profile)
 
     def authorization_for(
-        profile: AccountProfile,
+        profile: AccountProfile, *, renew: bool
     ) -> tuple[AuthorizationSession, str] | str:
         """The sign-in session and the placeholder for the pasted address,
         or why the account cannot be signed in."""
@@ -125,6 +177,7 @@ def main() -> int:
                 runner=runner,
                 config_store=onedrive_configs,
                 executable=onedrive.executable,
+                renew=renew,
             )
             return session, f"{REDIRECT_URI}?code=…"
 
@@ -138,29 +191,41 @@ def main() -> int:
             runner=runner,
             config_store=rclone_configs,
             executable=rclone.executable,
+            renew=renew,
         )
         return session, ""
 
-    def sign_in(profile: AccountProfile) -> None:
+    def sign_in(profile: AccountProfile, *, renew: bool = False) -> None:
         name = profile.display_name
-        prepared = authorization_for(profile)
+        prepared = authorization_for(profile, renew=renew)
         if isinstance(prepared, str):
             QMessageBox.warning(
                 window,
                 window.tr("Cannot sign in"),
-                window.tr(
-                    "Account '{name}' was added, but it cannot be signed in: {reason}"
-                ).format(name=name, reason=prepared),
+                window.tr("Account '{name}' cannot be signed in: {reason}").format(
+                    name=name, reason=prepared
+                ),
             )
             return
 
         session, placeholder = prepared
         result = window.sign_in(profile, session, response_placeholder=placeholder)
-        message = (
-            window.tr("Account '{name}' is signed in.")
-            if result.signed_in
-            else window.tr("Account '{name}' was added but is not signed in.")
-        )
+        if result.signed_in:
+            message = window.tr("Account '{name}' is signed in.")
+            asked_to_sign_in.discard(profile.id)
+        elif renew:
+            message = window.tr("Account '{name}' was not signed in again.")
+        else:
+            message = window.tr("Account '{name}' was added but is not signed in.")
+        if (
+            result.signed_in
+            and profile.provider is ProviderType.GOOGLE_DRIVE
+            and not rclone_configs.is_encrypted(profile.id)
+        ):
+            message += " " + window.tr(
+                "No system keyring was found, so its sign-in is stored "
+                "unencrypted, readable only by you."
+            )
         window.statusBar().showMessage(message.format(name=name))
 
     def remove_account(profile: AccountProfile, revoke: bool) -> None:
@@ -181,9 +246,52 @@ def main() -> int:
             )
         )
 
+    asked_to_sign_in: set[AccountId] = set()
+
+    def offer_sign_in(status: SyncStatus) -> None:
+        """Ask once per session when an engine reports an unusable sign-in."""
+        if not status.sign_in_required or status.account_id in asked_to_sign_in:
+            return
+        asked_to_sign_in.add(status.account_id)
+        try:
+            profile = accounts.get(status.account_id)
+        except AccountStorageError:
+            return
+        if profile is None:
+            return
+        answer = QMessageBox.question(
+            window,
+            window.tr("Sign in again?"),
+            window.tr(
+                "{error}\n\nSign in to '{name}' now? Nothing is synchronized for "
+                "this account until then."
+            ).format(error=status.error_message, name=profile.display_name),
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            sign_in(profile, renew=True)
+
+    # Engines report from inside process callbacks: ask from the event loop
+    # instead, never from the middle of one.
+    status_listeners.append(
+        lambda status: QTimer.singleShot(0, lambda: offer_sign_in(status))
+    )
+
     window.account_created.connect(save_account)
     window.account_removal_requested.connect(remove_account)
+    window.reauthentication_requested.connect(
+        lambda profile: sign_in(profile, renew=True)
+    )
     window.show()
+
+    if insecure_location is not None:
+        QMessageBox.warning(
+            window,
+            window.tr("Settings are not private"),
+            window.tr(
+                "CloudSync GUI could not make its settings private: {error}\n\n"
+                "Other users of this computer might be able to read them."
+            ).format(error=insecure_location),
+        )
 
     try:
         accounts.list_all()

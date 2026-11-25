@@ -34,3 +34,18 @@ def classify_line(text: str) -> OneDriveEvent | None:
         if marker in text:
             return event
     return None
+
+
+_AUTHENTICATION_MARKERS = ("--reauth", "re-authorise", "invalid_grant")
+"""Every message of client v2.5.12 that requires a new sign-in mentions
+``--reauth`` (checked in the binary), e.g. "ERROR: You will need to issue a
+--reauth and re-authorise this client to obtain a fresh auth token."."""
+
+
+def is_authentication_failure(text: str) -> bool:
+    """Whether a log line says the account's sign-in is no longer valid.
+
+    The routine "OAuth2 Access Token has expired. Must generate a new …"
+    message is not one: the client renews access tokens by itself.
+    """
+    return any(marker in text for marker in _AUTHENTICATION_MARKERS)

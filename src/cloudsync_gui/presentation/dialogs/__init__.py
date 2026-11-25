@@ -7,11 +7,15 @@ from cloudsync_gui.presentation.dialogs.provider_selection_dialog import (
 from cloudsync_gui.presentation.dialogs.remove_account_dialog import (
     RemoveAccountDialog,
 )
+from cloudsync_gui.presentation.dialogs.select_account_dialog import (
+    SelectAccountDialog,
+)
 from cloudsync_gui.presentation.dialogs.sign_in_dialog import SignInDialog
 
 __all__ = [
     "AccountWizard",
     "ProviderSelectionDialog",
     "RemoveAccountDialog",
+    "SelectAccountDialog",
     "SignInDialog",
 ]

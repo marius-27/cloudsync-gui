@@ -254,3 +254,12 @@ class TestAboutParsing:
     def test_rejects_bad_output(self, text: str) -> None:
         with pytest.raises(ValueError):
             parse_about_json(text)
+
+
+def test_settings_never_show_the_client_secret() -> None:
+    settings = DriveSettings(
+        client_id="123-abc.apps.googleusercontent.com", client_secret="s3cr3t-value"
+    )
+    assert "s3cr3t-value" not in repr(settings)
+    assert "s3cr3t-value" not in str(settings)
+    assert "123-abc.apps.googleusercontent.com" in repr(settings)

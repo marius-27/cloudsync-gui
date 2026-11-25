@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import QCoreApplication
 
+from cloudsync_gui.domain.models import Secret
 from cloudsync_gui.infrastructure.processes import (
     OutputLine,
     ProcessResult,
@@ -68,4 +69,29 @@ def test_invalid_prefixes_are_rejected(prefixes: object) -> None:
         ProcessSpec(
             program=Path(sys.executable),
             removed_environment_prefixes=prefixes,  # type: ignore[arg-type]
+        )
+
+
+def test_secret_variables_reach_the_process_but_not_its_description(
+    qapp: QCoreApplication,
+) -> None:
+    lines: list[OutputLine] = []
+    results: list[ProcessResult] = []
+    spec = ProcessSpec(
+        program=Path(sys.executable),
+        arguments=("-c", PRINT_ENVIRONMENT),
+        secret_environment={"RCLONE_CONFIG_PASS": Secret("pw-very-secret")},
+        removed_environment_prefixes=("RCLONE_",),
+    )
+    assert "pw-very-secret" not in repr(spec)
+    QtProcessRunner().start(spec, on_output=lines.append, on_finished=results.append)
+    wait_until(lambda: bool(results))
+    assert json.loads(lines[0].text)["RCLONE_CONFIG_PASS"] == "pw-very-secret"
+
+
+def test_secret_environment_requires_secret_values() -> None:
+    with pytest.raises(TypeError):
+        ProcessSpec(
+            program=Path(sys.executable),
+            secret_environment={"X": "plain"},  # type: ignore[dict-item]
         )

@@ -42,3 +42,5 @@ class StorageResult:
 
     usage: StorageUsage | None
     error: str | None = None
+    sign_in_required: bool = False
+    """The account's Google sign-in is missing, expired or revoked."""

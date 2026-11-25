@@ -4,6 +4,7 @@ import base64
 import json
 from pathlib import Path, PurePosixPath
 
+from cloudsync_gui.domain.models import Secret
 from cloudsync_gui.infrastructure.processes import ProcessSpec
 from cloudsync_gui.infrastructure.providers.google_drive.config import (
     REMOTE_NAME,
@@ -42,6 +43,16 @@ rclone asks for a password on the terminal if a configuration is encrypted;
 from a GUI nobody would see the question and the process would wait forever.
 """
 
+CLIENT_ID_VARIABLE = "RCLONE_DRIVE_CLIENT_ID"
+CLIENT_SECRET_VARIABLE = "RCLONE_DRIVE_CLIENT_SECRET"
+"""The user's own OAuth client reaches ``rclone authorize`` through the
+environment, readable only by the user (verified with v1.76.0: the client
+ID given this way is the one sent to Google)."""
+
+CONFIG_PASSWORD_VARIABLE = "RCLONE_CONFIG_PASS"
+"""How rclone receives the configuration password: through the environment,
+readable only by the user, never on the command line."""
+
 ISOLATED_ENVIRONMENT_PREFIXES = ("RCLONE_",)
 """rclone reads any ``RCLONE_*`` variable as an option, and
 ``RCLONE_CONFIG_GDRIVE_TYPE=local`` would even turn the account's remote
@@ -62,15 +73,14 @@ def remote_spec(remote_path: PurePosixPath) -> str:
 def authorization_blob(settings: DriveSettings) -> str:
     """The options ``rclone authorize`` signs in with, as base64url JSON.
 
-    This is the format ``rclone config`` itself hands to ``authorize``. The
-    scope travels in it, so Google is asked for exactly the access the
-    account will use (read-only for download-only accounts).
+    This is the format ``rclone config`` itself hands to ``authorize``. Only
+    the scope travels in it, so Google is asked for exactly the access the
+    account will use (read-only for download-only accounts). The OAuth
+    client never does: the blob is a command-line argument, which every
+    user of the computer can read in /proc.
     """
-    options = {
-        key: value for key, value in settings.as_options().items() if key != "type"
-    }
-    raw = json.dumps(options, separators=(",", ":")).encode()
-    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+    raw = json.dumps({"scope": settings.scope.value}, separators=(",", ":"))
+    return base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
 
 
 class GoogleDriveCommandBuilder:
@@ -122,6 +132,11 @@ class GoogleDriveCommandBuilder:
         browser is opened by the application, not by rclone, so the user
         sees the link and can copy it if no browser opens.
         """
+        environment: dict[str, str] = {}
+        secrets: dict[str, Secret] = {}
+        if settings.client_id is not None and settings.client_secret is not None:
+            environment[CLIENT_ID_VARIABLE] = settings.client_id
+            secrets[CLIENT_SECRET_VARIABLE] = Secret(settings.client_secret)
         return self._spec(
             files,
             [
@@ -130,9 +145,18 @@ class GoogleDriveCommandBuilder:
                 authorization_blob(settings),
                 "--auth-no-open-browser",
             ],
+            environment=environment,
+            secret_environment=secrets,
         )
 
-    def _spec(self, files: RcloneAccountFiles, arguments: list[str]) -> ProcessSpec:
+    def _spec(
+        self,
+        files: RcloneAccountFiles,
+        arguments: list[str],
+        *,
+        environment: dict[str, str] | None = None,
+        secret_environment: dict[str, Secret] | None = None,
+    ) -> ProcessSpec:
         for path in (files.config_file, files.cache_dir):
             if not path.is_absolute():
                 raise ValueError(f"rclone paths must be absolute: {path}")
@@ -149,8 +173,13 @@ class GoogleDriveCommandBuilder:
             arguments
         ) or FORBIDDEN_OPTIONS.intersection(arguments):
             raise RuntimeError("Refusing to build a destructive rclone command")
+        secrets = dict(secret_environment or {})
+        if files.config_password is not None:
+            secrets[CONFIG_PASSWORD_VARIABLE] = files.config_password
         return ProcessSpec(
             program=self._executable,
             arguments=all_arguments,
+            environment=environment or {},
+            secret_environment=secrets,
             removed_environment_prefixes=ISOLATED_ENVIRONMENT_PREFIXES,
         )

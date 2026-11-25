@@ -1,5 +1,6 @@
 """The "remove account" use case, with in-memory collaborators."""
 
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
@@ -13,15 +14,23 @@ from cloudsync_gui.application.accounts import (
     RevocationCallback,
     RevocationResult,
 )
-from cloudsync_gui.domain.contracts import AccountRepository
+from cloudsync_gui.domain.contracts import (
+    AccountRepository,
+    CredentialAccessDeniedError,
+    CredentialStoreUnavailableError,
+)
 from cloudsync_gui.domain.models import (
     AccountId,
     AccountProfile,
     CloudAccount,
+    CredentialKey,
+    CredentialKind,
     ProviderType,
+    Secret,
     SyncState,
     SyncStatus,
 )
+from tests.fakes import InMemoryCredentialStore
 
 NOW = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
 
@@ -166,3 +175,50 @@ def test_services_without_revocation_are_just_cleaned(
     disconnection.disconnect(profile, revoke_access=True)
     assert log == [f"cleanup {profile.id}"]
     assert repository.list_all() == []
+
+
+# --- secrets in the credential store ----------------------------------------
+
+
+class LockedStore(InMemoryCredentialStore):
+    def __init__(self, error: Exception) -> None:
+        super().__init__()
+        self.error = error
+
+    def delete(self, key: CredentialKey) -> None:
+        raise self.error
+
+
+def with_credentials(
+    profile: AccountProfile, store: InMemoryCredentialStore
+) -> tuple[AccountDisconnection, MemoryRepository]:
+    disconnection, repository, _ = make(profile, [])
+    return replace(disconnection, credentials=store), repository
+
+
+def test_secrets_are_deleted_with_the_account(profile: AccountProfile) -> None:
+    store = InMemoryCredentialStore()
+    mine = CredentialKey(profile.id, CredentialKind.GOOGLE_CLIENT_SECRET)
+    other = CredentialKey(AccountId("google_drive-other"), mine.kind)
+    store.set(mine, Secret("mine"))
+    store.set(other, Secret("other"))
+    disconnection, repository = with_credentials(profile, store)
+    disconnection.disconnect(profile)
+    assert store.get(mine) is None
+    assert store.get(other) == Secret("other")
+    assert repository.list_all() == []
+
+
+def test_missing_keyring_does_not_block_removal(profile: AccountProfile) -> None:
+    store = LockedStore(CredentialStoreUnavailableError("no Secret Service"))
+    disconnection, repository = with_credentials(profile, store)
+    disconnection.disconnect(profile)
+    assert repository.list_all() == []
+
+
+def test_locked_keyring_keeps_the_account(profile: AccountProfile) -> None:
+    store = LockedStore(CredentialAccessDeniedError("locked"))
+    disconnection, repository = with_credentials(profile, store)
+    with pytest.raises(AccountDataRemovalError, match="try again"):
+        disconnection.disconnect(profile)
+    assert repository.list_all() == [profile]

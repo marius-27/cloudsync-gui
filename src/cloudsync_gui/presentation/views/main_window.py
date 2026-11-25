@@ -26,6 +26,7 @@ from cloudsync_gui.presentation.dialogs import (
     AccountWizard,
     ProviderSelectionDialog,
     RemoveAccountDialog,
+    SelectAccountDialog,
     SignInDialog,
 )
 from cloudsync_gui.presentation.labels import provider_label
@@ -45,6 +46,8 @@ class MainWindow(QMainWindow):
     """Emitted when the user finishes the wizard, with the new AccountProfile
     and the user's own OAuthClient (or None). The client is passed apart
     because, unlike the profile, its secret must not be saved with it."""
+    reauthentication_requested = Signal(object)
+    """Emitted with the AccountProfile the user wants to sign in again."""
     account_removal_requested = Signal(object, bool)
     """Emitted with the AccountProfile the user confirmed to remove, and
     whether to also revoke the service's access."""
@@ -70,6 +73,7 @@ class MainWindow(QMainWindow):
         self.resize(DEFAULT_SIZE)
 
         self.add_account_action = self._create_add_account_action()
+        self.sign_in_again_action = self._create_sign_in_again_action()
         self.remove_account_action = self._create_remove_account_action()
         self.quit_action = self._create_quit_action()
         self.about_action = self._create_about_action()
@@ -114,6 +118,32 @@ class MainWindow(QMainWindow):
         if profile is not None:
             self.account_created.emit(profile, client)
 
+    def sign_in_again(self) -> None:
+        """Ask which account to sign in again, e.g. after its sign-in expired."""
+        profiles = self._list_accounts()
+        if not profiles:
+            QMessageBox.information(
+                self,
+                self.tr("Sign In Again"),
+                self.tr("There is no account to sign in."),
+            )
+            return
+        dialog = SelectAccountDialog(
+            profiles,
+            title=self.tr("Sign In Again"),
+            prompt=self.tr(
+                "Choose the account to sign in again. Its current sign-in is kept "
+                "until the new one succeeds."
+            ),
+            action=self.tr("Sign In"),
+            parent=self,
+        )
+        accepted = dialog.exec() == SelectAccountDialog.DialogCode.Accepted
+        profile = dialog.selected_profile
+        _discard(dialog)
+        if accepted:
+            self.reauthentication_requested.emit(profile)
+
     def remove_account(self) -> None:
         """Ask which account to remove and confirm what that means."""
         profiles = self._list_accounts()
@@ -155,6 +185,11 @@ class MainWindow(QMainWindow):
         result = dialog.result_of_sign_in
         _discard(dialog)
         return result or AuthorizationResult.failure(self.tr("Sign-in was cancelled."))
+
+    def _create_sign_in_again_action(self) -> QAction:
+        action = QAction(self.tr("Sign &In Again…"), self)
+        action.triggered.connect(self.sign_in_again)
+        return action
 
     def _create_remove_account_action(self) -> QAction:
         action = QAction(self.tr("&Remove Account…"), self)
@@ -206,6 +241,7 @@ class MainWindow(QMainWindow):
     def _build_menus(self) -> None:
         file_menu = self.menuBar().addMenu(self.tr("&File"))
         file_menu.addAction(self.add_account_action)
+        file_menu.addAction(self.sign_in_again_action)
         file_menu.addAction(self.remove_account_action)
         file_menu.addSeparator()
         file_menu.addAction(self.quit_action)

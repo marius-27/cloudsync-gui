@@ -27,6 +27,9 @@ from cloudsync_gui.infrastructure.providers.google_drive import (
     RcloneDetection,
     StorageResult,
 )
+from cloudsync_gui.infrastructure.providers.google_drive.provider import (
+    SIGN_IN_EXPIRED,
+)
 from tests.fakes import FakeProcessRunner
 
 RCLONE = Path("/usr/bin/rclone")
@@ -192,16 +195,35 @@ class TestFetchStorage:
             ProcessResult(
                 exit_status=ExitStatus.NORMAL,
                 exit_code=1,
-                error_output=("CRITICAL: couldn't fetch token: invalid_grant",),
+                error_output=("CRITICAL: Failed to create file system: no route",),
             )
         )
         assert results == [
             StorageResult(
                 None,
                 "Could not read the storage usage. "
-                "CRITICAL: couldn't fetch token: invalid_grant",
+                "CRITICAL: Failed to create file system: no route",
             )
         ]
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "CRITICAL: couldn't fetch token: invalid_grant",
+            'oauth2: "invalid_grant" "Token has been expired or revoked."',
+            "failed to get token - please run: rclone config reconnect gdrive: - x",
+        ],
+    )
+    def test_expired_sign_in_is_recognised(self, harness: Harness, line: str) -> None:
+        account = harness.account()
+        harness.sign_in(account)
+        results = harness.storage(account)
+        harness.runner.last.finish(
+            ProcessResult(
+                exit_status=ExitStatus.NORMAL, exit_code=1, error_output=(line, "x")
+            )
+        )
+        assert results == [StorageResult(None, SIGN_IN_EXPIRED, sign_in_required=True)]
 
     def test_unreadable_output_is_an_error(self, harness: Harness) -> None:
         account = harness.account()
@@ -216,5 +238,9 @@ class TestFetchStorage:
 
     def test_not_signed_in_runs_nothing(self, harness: Harness) -> None:
         results = harness.storage(harness.account())
-        assert results == [StorageResult(None, "This account is not signed in yet.")]
+        assert results == [
+            StorageResult(
+                None, "This account is not signed in yet.", sign_in_required=True
+            )
+        ]
         assert harness.runner.runs == []

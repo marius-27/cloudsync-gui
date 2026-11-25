@@ -31,6 +31,9 @@ from cloudsync_gui.infrastructure.providers.google_drive.detection import (
     RcloneDetection,
     detect_rclone,
 )
+from cloudsync_gui.infrastructure.providers.google_drive.output import (
+    is_authentication_failure,
+)
 from cloudsync_gui.infrastructure.providers.google_drive.storage import (
     StorageResult,
     parse_about_json,
@@ -39,6 +42,10 @@ from cloudsync_gui.infrastructure.providers.google_drive.storage import (
 type Detector = Callable[[], RcloneDetection]
 type StatusListener = Callable[[SyncStatus], None]
 type StorageCallback = Callable[[StorageResult], None]
+
+SIGN_IN_EXPIRED = (
+    "The Google sign-in of this account has expired or was revoked. Sign in again."
+)
 
 SYNC_NOT_AVAILABLE = (
     "Google Drive synchronization is not available in this version yet."
@@ -121,12 +128,15 @@ class GoogleDriveProvider(CloudProvider):
 
         try:
             self._config_store.write(account.id, settings_for(account))
+            signed_in = self._config_store.has_token(account.id)
         except (OSError, ValueError) as error:
             self._fail(account.id, f"Could not write the configuration: {error}")
             return
 
-        if not self._config_store.has_token(account.id):
-            self._fail(account.id, "This account is not signed in yet.")
+        if not signed_in:
+            self._fail(
+                account.id, "This account is not signed in yet.", sign_in_required=True
+            )
             return
 
         self._fail(account.id, SYNC_NOT_AVAILABLE)
@@ -141,8 +151,20 @@ class GoogleDriveProvider(CloudProvider):
         if detection.executable is None or not detection.info.usable:
             on_result(StorageResult(None, "rclone is missing or unsupported."))
             return
-        if not self._config_store.has_token(account.id):
-            on_result(StorageResult(None, "This account is not signed in yet."))
+        try:
+            if not self._config_store.has_token(account.id):
+                on_result(
+                    StorageResult(
+                        None,
+                        "This account is not signed in yet.",
+                        sign_in_required=True,
+                    )
+                )
+                return
+            files = self._config_store.files(account.id)
+        except OSError as error:
+            # E.g. the keyring holding the configuration password is locked.
+            on_result(StorageResult(None, str(error)))
             return
 
         stdout: list[str] = []
@@ -153,6 +175,11 @@ class GoogleDriveProvider(CloudProvider):
 
         def finished(result: ProcessResult) -> None:
             if not result.succeeded:
+                if any(map(is_authentication_failure, result.error_output)):
+                    on_result(
+                        StorageResult(None, SIGN_IN_EXPIRED, sign_in_required=True)
+                    )
+                    return
                 details = result.error_output[-1] if result.error_output else ""
                 message = f"Could not read the storage usage. {details}".strip()
                 on_result(StorageResult(None, message))
@@ -162,16 +189,18 @@ class GoogleDriveProvider(CloudProvider):
             except ValueError as error:
                 on_result(StorageResult(None, str(error)))
 
-        spec = GoogleDriveCommandBuilder(detection.executable).about(
-            self._config_store.files(account.id)
-        )
+        spec = GoogleDriveCommandBuilder(detection.executable).about(files)
         self._runner.start(spec, on_output=collect, on_finished=finished)
 
     def stop_sync(self, account: CloudAccount) -> None:
         """Nothing runs continuously yet, so there is nothing to stop."""
 
-    def _fail(self, account_id: AccountId, message: str) -> None:
-        self._set(self._statuses[account_id].fail(message))
+    def _fail(
+        self, account_id: AccountId, message: str, *, sign_in_required: bool = False
+    ) -> None:
+        self._set(
+            self._statuses[account_id].fail(message, sign_in_required=sign_in_required)
+        )
 
     def _set(self, status: SyncStatus) -> None:
         previous = self._statuses.get(status.account_id)

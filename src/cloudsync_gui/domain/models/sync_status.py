@@ -53,6 +53,12 @@ class SyncStatus:
     state: SyncState = SyncState.STOPPED
     last_sync_at: datetime | None = None
     error_message: str | None = None
+    sign_in_required: bool = False
+    """The error is an expired, revoked or missing sign-in (FR-01).
+
+    Retrying cannot fix it; the user has to sign in again. Only an error
+    state can require it.
+    """
 
     def __post_init__(self) -> None:
         if self.last_sync_at is not None and self.last_sync_at.tzinfo is None:
@@ -61,6 +67,8 @@ class SyncStatus:
             raise DomainValidationError("An error state needs an error message")
         if self.state is not SyncState.ERROR and self.error_message is not None:
             raise DomainValidationError("Only an error state has an error message")
+        if self.sign_in_required and self.state is not SyncState.ERROR:
+            raise DomainValidationError("Only an error state can require a sign-in")
 
     @property
     def is_active(self) -> bool:
@@ -80,7 +88,7 @@ class SyncStatus:
         if state is SyncState.ERROR:
             raise InvalidStateTransitionError("Use fail() to enter the error state")
         self._check_transition(state)
-        return replace(self, state=state, error_message=None)
+        return replace(self, state=state, error_message=None, sign_in_required=False)
 
     def finish_sync(self, finished_at: datetime) -> Self:
         """Return the status after a successful synchronization."""
@@ -90,10 +98,18 @@ class SyncStatus:
             )
         return replace(self, state=SyncState.IDLE, last_sync_at=finished_at)
 
-    def fail(self, message: str) -> Self:
-        """Return the status after a failure described by ``message``."""
+    def fail(self, message: str, *, sign_in_required: bool = False) -> Self:
+        """Return the status after a failure described by ``message``.
+
+        ``sign_in_required`` marks failures only a new sign-in can fix.
+        """
         self._check_transition(SyncState.ERROR)
-        return replace(self, state=SyncState.ERROR, error_message=message)
+        return replace(
+            self,
+            state=SyncState.ERROR,
+            error_message=message,
+            sign_in_required=sign_in_required,
+        )
 
     def _check_transition(self, state: SyncState) -> None:
         if not self.can_transition_to(state):
