@@ -6,6 +6,7 @@ from pathlib import Path, PurePosixPath
 
 from PySide6.QtCore import QCoreApplication
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QFileDialog,
     QFormLayout,
@@ -21,8 +22,10 @@ from PySide6.QtWidgets import (
 
 from cloudsync_gui.domain.errors import DomainError
 from cloudsync_gui.domain.models import (
+    GOOGLE_CLIENT_ID_SUFFIX,
     AccountProfile,
     CloudAccount,
+    OAuthClient,
     ProviderType,
     SyncDirection,
     SyncTarget,
@@ -36,6 +39,9 @@ DEFAULT_FOLDER_NAMES = {
     ProviderType.GOOGLE_DRIVE: "GoogleDrive",
 }
 """The default local folders proposed in the project specification."""
+
+OWN_CLIENT_GUIDE = "https://rclone.org/drive/#making-your-own-client-id"
+"""Step-by-step guide to creating a Google OAuth client for rclone."""
 
 type Clock = Callable[[], datetime]
 
@@ -158,12 +164,93 @@ class DetailsPage(QWizardPage):
             self.folder_edit.setText(chosen)
 
 
+class GoogleClientPage(QWizardPage):
+    """Optional: the user's own Google OAuth client (FR-09)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setTitle(self.tr("Google access"))
+        self.setSubTitle(self.tr("Choose which OAuth client signs in to Google Drive."))
+        explanation = QLabel(
+            self.tr(
+                "By default rclone's shared client is used. It is rate limited "
+                "and Google is retiring it, so your own free client is "
+                'recommended. <a href="{guide}">How to create one</a> '
+                '(application type "Desktop app").'
+            ).format(guide=OWN_CLIENT_GUIDE)
+        )
+        explanation.setWordWrap(True)
+        explanation.setOpenExternalLinks(True)
+
+        self.use_own_client = QCheckBox(self.tr("Use my own Google OAuth client"))
+        self.client_id_edit = QLineEdit()
+        self.client_id_edit.setPlaceholderText(f"…{GOOGLE_CLIENT_ID_SUFFIX}")
+        self.client_secret_edit = QLineEdit()
+        # Not shown on screen, and never stored in the accounts file.
+        self.client_secret_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.error_label = QLabel()
+        self.error_label.setObjectName("accountError")
+        self.error_label.setWordWrap(True)
+
+        form = QFormLayout()
+        form.addRow(self.tr("Client ID:"), self.client_id_edit)
+        form.addRow(self.tr("Client secret:"), self.client_secret_edit)
+        layout = QVBoxLayout(self)
+        layout.addWidget(explanation)
+        layout.addWidget(self.use_own_client)
+        layout.addLayout(form)
+        layout.addWidget(self.error_label)
+
+        self.use_own_client.toggled.connect(self._update_fields)
+        for edit in (self.client_id_edit, self.client_secret_edit):
+            edit.textChanged.connect(self.completeChanged)
+        self._update_fields()
+
+    def client(self) -> OAuthClient | None:
+        """The entered client, or None when rclone's own is used or invalid."""
+        if not self.use_own_client.isChecked():
+            return None
+        try:
+            return OAuthClient(
+                client_id=self.client_id_edit.text().strip(),
+                client_secret=self.client_secret_edit.text().strip(),
+            )
+        except DomainError:
+            return None
+
+    def problem(self) -> str | None:
+        if not self.use_own_client.isChecked():
+            return None
+        try:
+            OAuthClient(
+                client_id=self.client_id_edit.text().strip(),
+                client_secret=self.client_secret_edit.text().strip(),
+            )
+        except DomainError as error:
+            return str(error) + "."
+        return None
+
+    def isComplete(self) -> bool:  # noqa: N802 - Qt method name
+        problem = self.problem()
+        self.error_label.setText(problem or "")
+        return problem is None
+
+    def _update_fields(self) -> None:
+        enabled = self.use_own_client.isChecked()
+        self.client_id_edit.setEnabled(enabled)
+        self.client_secret_edit.setEnabled(enabled)
+        self.completeChanged.emit()
+
+
 class SummaryPage(QWizardPage):
     """Shows what will be created before the user confirms."""
 
-    def __init__(self, details: DetailsPage) -> None:
+    def __init__(
+        self, details: DetailsPage, google_client: GoogleClientPage | None = None
+    ) -> None:
         super().__init__()
         self._details = details
+        self._google_client = google_client
         self.setTitle(self.tr("Summary"))
         self.summary_label = QLabel()
         self.summary_label.setWordWrap(True)
@@ -172,15 +259,26 @@ class SummaryPage(QWizardPage):
 
     def initializePage(self) -> None:  # noqa: N802 - Qt method name
         details = self._details
+        access = ""
+        if self._google_client is not None:
+            client = self._google_client.client()
+            access = (
+                self.tr("Google access: your own client {id}").format(
+                    id=client.client_id
+                )
+                if client is not None
+                else self.tr("Google access: rclone's shared client")
+            ) + "<br>"
         self.summary_label.setText(
             self.tr(
-                "<b>{name}</b><br>Folder: {folder}<br>{direction}<br><br>"
+                "<b>{name}</b><br>Folder: {folder}<br>{direction}<br>{access}<br>"
                 "Nothing is synchronized yet. Signing in to the account is the "
                 "next step."
             ).format(
                 name=details.name_edit.text().strip(),
                 folder=details.folder,
                 direction=direction_labels()[details.direction],
+                access=access,
             )
         )
 
@@ -210,9 +308,24 @@ class AccountWizard(QWizard):
         self._provider = provider
         self._clock = clock
         self.details_page = DetailsPage(provider, existing, home or Path.home())
-        self.summary_page = SummaryPage(self.details_page)
+        self.google_client_page = (
+            GoogleClientPage() if provider is ProviderType.GOOGLE_DRIVE else None
+        )
+        self.summary_page = SummaryPage(self.details_page, self.google_client_page)
         self.addPage(self.details_page)
+        if self.google_client_page is not None:
+            self.addPage(self.google_client_page)
         self.addPage(self.summary_page)
+
+    def oauth_client(self) -> OAuthClient | None:
+        """The user's own Google OAuth client, if one was entered.
+
+        Kept apart from the profile on purpose: the profile is saved in the
+        accounts file, the secret must not be.
+        """
+        if self.google_client_page is None:
+            return None
+        return self.google_client_page.client()
 
     def profile(self) -> AccountProfile | None:
         """The profile described by the wizard, or None if it is invalid."""

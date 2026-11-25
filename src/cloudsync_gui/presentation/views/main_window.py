@@ -39,8 +39,10 @@ SIDEBAR_ITEM_HEIGHT = 36
 class MainWindow(QMainWindow):
     """Hosts the menu bar, the navigation sidebar, the pages and the status bar."""
 
-    account_created = Signal(object)
-    """Emitted with the new AccountProfile when the user finishes the wizard."""
+    account_created = Signal(object, object)
+    """Emitted when the user finishes the wizard, with the new AccountProfile
+    and the user's own OAuthClient (or None). The client is passed apart
+    because, unlike the profile, its secret must not be saved with it."""
     theme_changed = Signal(str)
     """Emitted with the Theme value after the user picks a theme."""
 
@@ -90,9 +92,10 @@ class MainWindow(QMainWindow):
         wizard = AccountWizard(provider, self._list_accounts(), parent=self)
         accepted = wizard.exec() == AccountWizard.DialogCode.Accepted
         profile = wizard.profile() if accepted else None
+        client = wizard.oauth_client() if accepted else None
         _discard(wizard)
         if profile is not None:
-            self.account_created.emit(profile)
+            self.account_created.emit(profile, client)
 
     def sign_in(
         self,

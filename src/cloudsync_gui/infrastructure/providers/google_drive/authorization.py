@@ -129,8 +129,12 @@ class GoogleDriveAuthorization(AuthorizationSession):
     def start(self, *, on_url: UrlCallback, on_finished: ResultCallback) -> None:
         if self.is_active:
             return
-        settings = settings_for(self._account)
         try:
+            # rclone signs in with the client the account will use, so the
+            # stored one (if any) has to travel in the authorize options.
+            settings = settings_for(
+                self._account, self._config_store.client(self._account.id)
+            )
             config_file = self._config_store.write(self._account.id, settings)
             if self._config_store.has_token(self._account.id):
                 on_finished(AuthorizationResult.success())

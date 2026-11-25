@@ -47,7 +47,8 @@ def test_add_account_emits_new_profile(qtbot: QtBot, window: MainWindow) -> None
     ):
         window.add_account_action.trigger()
 
-    (profile,) = blocker.args
+    profile, client = blocker.args
+    assert client is None
     assert isinstance(profile, AccountProfile)
     assert profile.provider is ProviderType.GOOGLE_DRIVE
     assert profile.display_name == "Google Drive"

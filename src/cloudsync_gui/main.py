@@ -9,7 +9,7 @@ import sys
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from cloudsync_gui.application.accounts import AuthorizationSession
-from cloudsync_gui.domain.models import AccountProfile, ProviderType
+from cloudsync_gui.domain.models import AccountProfile, OAuthClient, ProviderType
 from cloudsync_gui.infrastructure.persistence import (
     AccountStorageError,
     TomlAccountRepository,
@@ -19,6 +19,7 @@ from cloudsync_gui.infrastructure.providers.google_drive import (
     GoogleDriveAuthorization,
     RcloneConfigStore,
     detect_rclone,
+    settings_for,
 )
 from cloudsync_gui.infrastructure.providers.onedrive import (
     REDIRECT_URI,
@@ -52,12 +53,22 @@ def main() -> int:
 
     window = MainWindow(list_accounts=list_accounts)
 
-    def save_account(profile: AccountProfile) -> None:
+    def save_account(profile: AccountProfile, client: OAuthClient | None) -> None:
         try:
             accounts.save(profile)
         except AccountStorageError as error:
             QMessageBox.critical(window, window.tr("Account not saved"), str(error))
             return
+        if client is not None:
+            # Only in the account's private rclone.conf (0600), never in the
+            # accounts file. Written now so a later sign-in still uses it.
+            try:
+                rclone_configs.write(profile.id, settings_for(profile.account, client))
+            except (OSError, ValueError) as error:
+                QMessageBox.critical(
+                    window, window.tr("Google client not saved"), str(error)
+                )
+                return
         sign_in(profile)
 
     def authorization_for(

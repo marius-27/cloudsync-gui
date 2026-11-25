@@ -142,3 +142,87 @@ def test_wizard_creates_no_folder(qtbot: QtBot, tmp_path: Path) -> None:
     wizard = make_wizard(qtbot, tmp_path)
     assert wizard.profile() is not None
     assert not (tmp_path / "OneDrive").exists()
+
+
+# --- the user's own Google OAuth client (FR-09) ---------------------------
+
+CLIENT_ID = "123-abc.apps.googleusercontent.com"
+
+
+def test_onedrive_wizard_has_no_google_page(qtbot: QtBot, tmp_path: Path) -> None:
+    wizard = make_wizard(qtbot, tmp_path)
+    assert wizard.google_client_page is None
+    assert wizard.oauth_client() is None
+
+
+def test_google_wizard_uses_rclone_client_by_default(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
+    wizard = make_wizard(qtbot, tmp_path, ProviderType.GOOGLE_DRIVE)
+    page = wizard.google_client_page
+    assert page is not None
+    assert page.isComplete()
+    assert not page.client_id_edit.isEnabled()
+    assert wizard.oauth_client() is None
+
+
+def test_own_client_must_be_complete_and_valid(qtbot: QtBot, tmp_path: Path) -> None:
+    wizard = make_wizard(qtbot, tmp_path, ProviderType.GOOGLE_DRIVE)
+    page = wizard.google_client_page
+    assert page is not None
+    page.use_own_client.setChecked(True)
+    assert page.client_id_edit.isEnabled()
+    assert not page.isComplete()
+
+    page.client_id_edit.setText("GOCSPX-pasted-in-the-wrong-field")
+    page.client_secret_edit.setText("s")
+    assert not page.isComplete()
+    assert ".apps.googleusercontent.com" in page.error_label.text()
+
+    page.client_id_edit.setText(f"  {CLIENT_ID} ")
+    page.client_secret_edit.setText("GOCSPX-secret")
+    assert page.isComplete()
+    client = wizard.oauth_client()
+    assert client is not None
+    assert client.client_id == CLIENT_ID
+    assert client.client_secret == "GOCSPX-secret"
+
+
+def test_secret_is_hidden_and_not_in_the_profile(qtbot: QtBot, tmp_path: Path) -> None:
+    wizard = make_wizard(qtbot, tmp_path, ProviderType.GOOGLE_DRIVE)
+    page = wizard.google_client_page
+    assert page is not None
+    assert (
+        page.client_secret_edit.echoMode() is page.client_secret_edit.EchoMode.Password
+    )
+    page.use_own_client.setChecked(True)
+    page.client_id_edit.setText(CLIENT_ID)
+    page.client_secret_edit.setText("GOCSPX-secret")
+    assert "GOCSPX-secret" not in repr(wizard.profile())
+
+
+def test_unchecking_goes_back_to_rclone_client(qtbot: QtBot, tmp_path: Path) -> None:
+    wizard = make_wizard(qtbot, tmp_path, ProviderType.GOOGLE_DRIVE)
+    page = wizard.google_client_page
+    assert page is not None
+    page.use_own_client.setChecked(True)
+    page.client_id_edit.setText(CLIENT_ID)
+    page.client_secret_edit.setText("s")
+    page.use_own_client.setChecked(False)
+    assert wizard.oauth_client() is None
+    assert page.isComplete()
+
+
+def test_summary_names_the_google_client(qtbot: QtBot, tmp_path: Path) -> None:
+    wizard = make_wizard(qtbot, tmp_path, ProviderType.GOOGLE_DRIVE)
+    page = wizard.google_client_page
+    assert page is not None
+    wizard.summary_page.initializePage()
+    assert "shared client" in wizard.summary_page.summary_label.text()
+    page.use_own_client.setChecked(True)
+    page.client_id_edit.setText(CLIENT_ID)
+    page.client_secret_edit.setText("GOCSPX-secret")
+    wizard.summary_page.initializePage()
+    text = wizard.summary_page.summary_label.text()
+    assert CLIENT_ID in text
+    assert "GOCSPX-secret" not in text

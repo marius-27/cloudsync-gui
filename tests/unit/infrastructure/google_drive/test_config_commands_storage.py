@@ -5,7 +5,7 @@ from pathlib import Path, PurePosixPath
 
 import pytest
 
-from cloudsync_gui.domain.models import AccountId
+from cloudsync_gui.domain.models import AccountId, OAuthClient
 from cloudsync_gui.infrastructure.providers.google_drive import (
     FORBIDDEN_OPTIONS,
     FORBIDDEN_SUBCOMMANDS,
@@ -20,6 +20,7 @@ from cloudsync_gui.infrastructure.providers.google_drive import (
 )
 
 TOKEN = '{"access_token":"ya29.a%2Fb","refresh_token":"1//x"}'
+CLIENT_ID = "123-abc.apps.googleusercontent.com"
 
 
 @pytest.fixture
@@ -64,20 +65,56 @@ class TestConfigStore:
         path = store.config_file(account)
         path.write_text(path.read_text() + "root_folder_id = abc\n")
 
-        store.write(
-            account,
-            DriveSettings(client_id="id.apps.googleusercontent.com", client_secret="s"),
-        )
+        store.write(account, DriveSettings(scope=DriveScope.READ_ONLY))
         text = path.read_text()
         assert f"token = {TOKEN}" in text  # "%" kept intact
         assert "root_folder_id = abc" in text
-        assert "client_id = id.apps.googleusercontent.com" in text
-
-        store.write(account, DriveSettings(scope=DriveScope.READ_ONLY))
-        text = path.read_text()
-        assert "client_id" not in text
         assert "scope = drive.readonly" in text
+
+    def test_settings_without_client_keep_the_stored_client(
+        self, store: RcloneConfigStore
+    ) -> None:
+        account = AccountId("work")
+        client = OAuthClient(client_id=CLIENT_ID, client_secret="s")
+        store.write(account, DriveSettings.with_client(DriveScope.FULL, client))
+        add_token(store, account)
+
+        # E.g. starting a sync: it knows the account, not the credentials.
+        store.write(account, DriveSettings(scope=DriveScope.FULL))
+        assert store.client(account) == client
         assert store.has_token(account)
+
+    def test_same_client_again_keeps_the_token(self, store: RcloneConfigStore) -> None:
+        account = AccountId("work")
+        client = OAuthClient(client_id=CLIENT_ID, client_secret="s")
+        store.write(account, DriveSettings.with_client(DriveScope.FULL, client))
+        add_token(store, account)
+        store.write(account, DriveSettings.with_client(DriveScope.FULL, client))
+        assert store.has_token(account)
+
+    def test_new_client_drops_the_token_it_cannot_use(
+        self, store: RcloneConfigStore
+    ) -> None:
+        account = AccountId("work")
+        store.write(account, DriveSettings())
+        add_token(store, account)
+        client = OAuthClient(client_id=CLIENT_ID, client_secret="s")
+        store.write(account, DriveSettings.with_client(DriveScope.FULL, client))
+        assert not store.has_token(account)
+        text = store.config_file(account).read_text()
+        assert f"client_id = {CLIENT_ID}" in text
+        assert "client_secret = s" in text
+
+    def test_client_is_none_when_missing_or_damaged(
+        self, store: RcloneConfigStore
+    ) -> None:
+        account = AccountId("work")
+        assert store.client(account) is None
+        store.write(account, DriveSettings())
+        assert store.client(account) is None
+        path = store.config_file(account)
+        path.write_text(path.read_text() + "client_id = not-google\n")
+        assert store.client(account) is None
 
     def test_has_token(self, store: RcloneConfigStore) -> None:
         account = AccountId("work")

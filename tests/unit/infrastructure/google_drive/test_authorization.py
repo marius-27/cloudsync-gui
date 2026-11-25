@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from cloudsync_gui.application.accounts import AuthorizationResult
-from cloudsync_gui.domain.models import CloudAccount, SyncDirection
+from cloudsync_gui.domain.models import CloudAccount, OAuthClient, SyncDirection
 from cloudsync_gui.infrastructure.processes import (
     ExitStatus,
     OutputStream,
@@ -309,3 +309,22 @@ def test_retry_and_no_double_start(
 
 def test_failure_explanation_without_messages() -> None:
     assert explain_failure([]) == "Signing in did not complete."
+
+
+def test_sign_in_uses_the_accounts_own_client(
+    session: GoogleDriveAuthorization,
+    runner: FakeProcessRunner,
+    store: RcloneConfigStore,
+    google_account: CloudAccount,
+) -> None:
+    client = OAuthClient(
+        client_id="123-abc.apps.googleusercontent.com", client_secret="GOCSPX-s"
+    )
+    store.write(google_account.id, DriveSettings.with_client(DriveScope.FULL, client))
+    start(session)
+    assert decode_blob(runner.last.spec.arguments[5]) == {
+        "scope": "drive",
+        "client_id": "123-abc.apps.googleusercontent.com",
+        "client_secret": "GOCSPX-s",
+    }
+    assert store.client(google_account.id) == client

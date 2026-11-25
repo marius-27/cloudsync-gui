@@ -15,13 +15,15 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
-from cloudsync_gui.domain.models import AccountId
+from cloudsync_gui.domain.errors import DomainError
+from cloudsync_gui.domain.models import AccountId, OAuthClient
 
 REMOTE_NAME = "gdrive"
 """The remote's name inside each account's file, e.g. ``gdrive:/Documents``."""
 
 CONFIG_FILE_NAME = "rclone.conf"
 TOKEN_KEY = "token"
+CLIENT_KEYS = ("client_id", "client_secret")
 
 _SAFE_ACCOUNT_ID = re.compile(r"[A-Za-z0-9_-]+")
 _FORBIDDEN_IN_VALUES = re.compile(r"[\r\n]")
@@ -58,6 +60,18 @@ class DriveSettings:
                 raise ValueError(f"{name} must be non-empty and on one line")
         if (self.client_id is None) != (self.client_secret is None):
             raise ValueError("client_id and client_secret go together")
+
+    @classmethod
+    def with_client(
+        cls, scope: DriveScope, client: OAuthClient | None
+    ) -> DriveSettings:
+        if client is None:
+            return cls(scope=scope)
+        return cls(
+            scope=scope,
+            client_id=client.client_id,
+            client_secret=client.client_secret,
+        )
 
     def as_options(self) -> dict[str, str]:
         """The ``key = value`` pairs written to the remote's section."""
@@ -127,6 +141,12 @@ class RcloneConfigStore:
         user or rclone set, are preserved; only the keys this application
         owns are replaced. The file is private (0600) because it holds the
         token, and is replaced atomically.
+
+        Settings without an OAuth client keep the client already stored:
+        callers that only know the account (such as starting a sync) must
+        not silently switch it back to rclone's shared client. A different
+        client removes the token, which only works with the client that
+        issued it, so the account has to sign in again.
         """
         path = self.config_file(account_id)
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -135,8 +155,9 @@ class RcloneConfigStore:
         parser = self._read(path)
         if not parser.has_section(REMOTE_NAME):
             parser.add_section(REMOTE_NAME)
-        for key in ("client_id", "client_secret"):
-            parser.remove_option(REMOTE_NAME, key)
+        previous_id = parser.get(REMOTE_NAME, "client_id", fallback=None)
+        if settings.client_id is not None and settings.client_id != previous_id:
+            parser.remove_option(REMOTE_NAME, TOKEN_KEY)
         for key, value in settings.as_options().items():
             parser.set(REMOTE_NAME, key, value)
 
@@ -168,6 +189,19 @@ class RcloneConfigStore:
         with os.fdopen(descriptor, "w") as file:
             file.write(text.getvalue())
         os.replace(temporary, path)
+
+    def client(self, account_id: AccountId) -> OAuthClient | None:
+        """The account's own OAuth client, or None if it uses rclone's."""
+        parser = self._read(self.config_file(account_id))
+        client_id, client_secret = (
+            parser.get(REMOTE_NAME, key, fallback="") for key in CLIENT_KEYS
+        )
+        if not client_id and not client_secret:
+            return None
+        try:
+            return OAuthClient(client_id=client_id, client_secret=client_secret)
+        except DomainError:
+            return None
 
     def has_token(self, account_id: AccountId) -> bool:
         """Whether the account has signed in, i.e. rclone stored a token."""

@@ -7,6 +7,7 @@ from cloudsync_gui.domain.models import (
     AccountId,
     CloudAccount,
     EngineInfo,
+    OAuthClient,
     ProviderType,
     SyncDirection,
     SyncState,
@@ -44,18 +45,21 @@ SYNC_NOT_AVAILABLE = (
 )
 
 
-def settings_for(account: CloudAccount) -> DriveSettings:
+def settings_for(
+    account: CloudAccount, client: OAuthClient | None = None
+) -> DriveSettings:
     """The rclone remote settings for ``account``.
 
     A download-only account only ever needs to read, so it asks Google for
     read-only access: even a bug could then not change anything online.
+    Without ``client``, the client already stored for the account is kept.
     """
     scope = (
         DriveScope.READ_ONLY
         if account.sync_target.direction is SyncDirection.DOWNLOAD_ONLY
         else DriveScope.FULL
     )
-    return DriveSettings(scope=scope)
+    return DriveSettings.with_client(scope, client)
 
 
 class GoogleDriveProvider(CloudProvider):
