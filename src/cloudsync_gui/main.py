@@ -14,6 +14,8 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from cloudsync_gui.application.accounts import (
     AccountDisconnection,
     AuthorizationSession,
+    DirectionChange,
+    IntervalChange,
     RevocationResult,
 )
 from cloudsync_gui.application.errors import ApplicationError
@@ -23,6 +25,7 @@ from cloudsync_gui.domain.models import (
     AccountProfile,
     OAuthClient,
     ProviderType,
+    SyncDirection,
     SyncStatus,
 )
 from cloudsync_gui.infrastructure.credentials import KeyringCredentialStore
@@ -61,7 +64,12 @@ from cloudsync_gui.infrastructure.providers.onedrive import (
     OneDriveProvider,
     detect_onedrive_client,
 )
+from cloudsync_gui.infrastructure.providers.onedrive.provider import (
+    STOP_GRACE_PERIOD,
+)
 from cloudsync_gui.presentation.application import configure_application
+from cloudsync_gui.presentation.dialogs.account_wizard import direction_labels
+from cloudsync_gui.presentation.labels import status_message
 from cloudsync_gui.presentation.views import MainWindow
 
 
@@ -142,6 +150,7 @@ def main() -> int:
         list_accounts=list_accounts,
         protected_folders=private_data_roots(),
         can_revoke=disconnection.can_revoke,
+        active_accounts=lambda: sync.active(list_accounts()),
         manage_access_urls={ProviderType.ONEDRIVE: MICROSOFT_ACCESS_URL},
     )
 
@@ -246,6 +255,99 @@ def main() -> int:
             )
         )
 
+    def show_status(status: SyncStatus) -> None:
+        try:
+            profile = accounts.get(status.account_id)
+        except AccountStorageError:
+            return
+        name = profile.display_name if profile is not None else status.account_id
+        window.statusBar().showMessage(status_message(name, status))
+
+    def sync_now(profile: AccountProfile) -> None:
+        try:
+            sync.sync_now(profile.account)
+        except ApplicationError as error:
+            QMessageBox.warning(window, window.tr("Cannot synchronize"), str(error))
+
+    def start_sync(profile: AccountProfile) -> None:
+        try:
+            sync.start(profile.account)
+        except ApplicationError as error:
+            QMessageBox.warning(window, window.tr("Cannot synchronize"), str(error))
+
+    direction_change = DirectionChange(repository=accounts, status_of=sync.status)
+
+    def change_direction(
+        profile: AccountProfile, direction: str, confirmed: bool
+    ) -> None:
+        try:
+            updated = direction_change.change(
+                profile, SyncDirection(direction), confirmed=confirmed
+            )
+        except (ApplicationError, AccountStorageError) as error:
+            QMessageBox.warning(window, window.tr("Direction not changed"), str(error))
+            return
+        window.statusBar().showMessage(
+            window.tr("'{name}' now synchronizes: {direction}").format(
+                name=updated.display_name,
+                direction=direction_labels()[updated.account.sync_target.direction],
+            )
+        )
+        if updated.provider is ProviderType.GOOGLE_DRIVE and (
+            SyncDirection.DOWNLOAD_ONLY
+            in (profile.account.sync_target.direction, SyncDirection(direction))
+        ):
+            # The access Google granted no longer matches: sign in for the
+            # new one right away rather than at the next synchronization.
+            sign_in(updated)
+
+    interval_change = IntervalChange(repository=accounts)
+
+    def change_interval(profile: AccountProfile, seconds: int) -> None:
+        try:
+            updated = interval_change.change(profile, seconds)
+        except (ApplicationError, AccountStorageError) as error:
+            QMessageBox.warning(window, window.tr("Interval not changed"), str(error))
+            return
+        message = window.tr("'{name}' now checks the cloud every {minutes} min.")
+        if sync.status(updated.account).is_active:
+            message += " " + window.tr("This applies the next time it starts.")
+        window.statusBar().showMessage(
+            message.format(name=updated.display_name, minutes=seconds // 60)
+        )
+
+    def stop_sync(profile: AccountProfile) -> None:
+        sync.stop(profile.account)
+
+    def quit_gracefully() -> None:
+        """Stop every synchronization cleanly, then quit when all ended."""
+        stopping = sync.stop_all(list_accounts())
+        window.statusBar().showMessage(window.tr("Stopping synchronization…"))
+        log.info("Quitting: stopping %d synchronization(s)", len(stopping))
+
+        def quit_when_done(_: SyncStatus | None = None) -> None:
+            if not sync.active(stopping):
+                app.quit()
+
+        status_listeners.append(quit_when_done)
+        # Engines that ignore the request are killed after their grace
+        # period; this is only the last resort if something never reports.
+        QTimer.singleShot(int((STOP_GRACE_PERIOD + 5) * 1000), app.quit)
+        quit_when_done()
+
+    def start_automatically() -> None:
+        try:
+            profiles = accounts.list_all()
+        except AccountStorageError:
+            return
+        # Only OneDrive has a continuous mode so far; Google Drive's comes
+        # with its scheduler (stages 10 and 11).
+        failures = sync.start_automatically(profiles, providers={ProviderType.ONEDRIVE})
+        for account_id, error in failures.items():
+            log.warning("Account %s did not start: %s", account_id, error)
+
+    status_listeners.append(show_status)
+
     asked_to_sign_in: set[AccountId] = set()
 
     def offer_sign_in(status: SyncStatus) -> None:
@@ -278,6 +380,12 @@ def main() -> int:
 
     window.account_created.connect(save_account)
     window.account_removal_requested.connect(remove_account)
+    window.sync_now_requested.connect(sync_now)
+    window.start_sync_requested.connect(start_sync)
+    window.stop_sync_requested.connect(stop_sync)
+    window.quit_requested.connect(quit_gracefully)
+    window.direction_change_requested.connect(change_direction)
+    window.interval_change_requested.connect(change_interval)
     window.reauthentication_requested.connect(
         lambda profile: sign_in(profile, renew=True)
     )
@@ -300,6 +408,9 @@ def main() -> int:
             window, window.tr("Accounts could not be loaded"), str(error)
         )
 
+    # Background synchronization starts once the window is up and the event
+    # loop runs, so its first status messages have somewhere to appear.
+    QTimer.singleShot(0, start_automatically)
     return app.exec()
 
 

@@ -44,6 +44,10 @@ from cloudsync_gui.infrastructure.providers.onedrive.config import (
     OneDriveConfig,
     OneDriveConfigStore,
 )
+from cloudsync_gui.infrastructure.providers.onedrive.instances import (
+    InstanceFinder,
+    running_instances,
+)
 from cloudsync_gui.infrastructure.providers.onedrive.provider import TOKEN_FILE_NAME
 
 _log = logging.getLogger(__name__)
@@ -123,12 +127,14 @@ class OneDriveAuthorization(AuthorizationSession):
         config_store: OneDriveConfigStore,
         executable: Path,
         renew: bool = False,
+        find_instances: InstanceFinder = running_instances,
     ) -> None:
         """With ``renew``, sign in again even if a token exists, e.g. one the
         client reported as expired. The old token is set aside, not deleted,
         and comes back if the new sign-in does not succeed."""
         self._account = account
         self._renew = renew
+        self._find_instances = find_instances
         self._runner = runner
         self._config_store = config_store
         self._builder = OneDriveCommandBuilder(executable)
@@ -160,6 +166,15 @@ class OneDriveAuthorization(AuthorizationSession):
             written = self._config_store.write(
                 self._account.id, OneDriveConfig.for_account(self._account)
             )
+            own = written.config_dir.resolve()
+            if any(i.config_dir.resolve() == own for i in self._find_instances()):
+                on_finished(
+                    AuthorizationResult.failure(
+                        "A OneDrive client is running for this account. Stop "
+                        "synchronizing it before signing in again."
+                    )
+                )
+                return
             self._restore_previous_token()
             token = written.config_dir / TOKEN_FILE_NAME
             if token.exists() and not self._renew:

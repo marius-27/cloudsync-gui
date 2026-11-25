@@ -1,14 +1,21 @@
 """Coordinates synchronizations without knowing which engine runs them."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Iterable
 
 from cloudsync_gui.application.errors import (
+    ApplicationError,
     EngineNotInstalledError,
     SyncAlreadyRunningError,
     UnsupportedEngineVersionError,
 )
 from cloudsync_gui.domain.contracts import CloudProvider
-from cloudsync_gui.domain.models import CloudAccount, ProviderType, SyncStatus
+from cloudsync_gui.domain.models import (
+    AccountId,
+    AccountProfile,
+    CloudAccount,
+    ProviderType,
+    SyncStatus,
+)
 
 type ProviderResolver = Callable[[ProviderType], CloudProvider]
 """Returns the provider that handles a given cloud service."""
@@ -26,7 +33,7 @@ class SyncService:
         self._resolve_provider = resolve_provider
 
     def start(self, account: CloudAccount) -> None:
-        """Start synchronizing ``account``.
+        """Start synchronizing ``account`` continuously.
 
         Raises:
             EngineNotInstalledError: The account's engine is missing.
@@ -34,6 +41,46 @@ class SyncService:
                 or could not be determined.
             SyncAlreadyRunningError: The account is already synchronizing.
         """
+        self._ready_provider(account).start_sync(account)
+
+    def start_automatically(
+        self,
+        profiles: Iterable[AccountProfile],
+        *,
+        providers: Collection[ProviderType] | None = None,
+    ) -> dict[AccountId, ApplicationError]:
+        """Start every profile marked to start with the application.
+
+        One account that cannot start does not keep the others from doing so:
+        each failure is returned, keyed by account, instead of raised.
+        ``providers`` limits this to services with a continuous mode.
+        """
+        failures: dict[AccountId, ApplicationError] = {}
+        for profile in profiles:
+            if not profile.start_automatically:
+                continue
+            if providers is not None and profile.provider not in providers:
+                continue
+            try:
+                self.start(profile.account)
+            except ApplicationError as error:
+                failures[profile.id] = error
+        return failures
+
+    def sync_now(self, account: CloudAccount) -> None:
+        """Synchronize ``account`` once (a manual synchronization).
+
+        Raises:
+            EngineNotInstalledError: The account's engine is missing.
+            UnsupportedEngineVersionError: The engine's version is too old
+                or could not be determined.
+            SyncAlreadyRunningError: The account is already synchronizing,
+                continuously or once; one engine run per account at a time.
+        """
+        self._ready_provider(account).sync_now(account)
+
+    def _ready_provider(self, account: CloudAccount) -> CloudProvider:
+        """The account's provider, after checking it can run right now."""
         provider = self._resolve_provider(account.provider)
 
         engine = provider.check_engine()
@@ -56,8 +103,22 @@ class SyncService:
             raise SyncAlreadyRunningError(
                 f"'{account.display_name}' is already synchronizing"
             )
+        return provider
 
-        provider.start_sync(account)
+    def active(self, profiles: Iterable[AccountProfile]) -> list[AccountProfile]:
+        """The profiles whose engine is running or about to run."""
+        return [p for p in profiles if self.status(p.account).is_active]
+
+    def stop_all(self, profiles: Iterable[AccountProfile]) -> list[AccountProfile]:
+        """Ask every running synchronization to stop; returns those asked.
+
+        Stopping takes a moment (each engine finishes cleanly first): follow
+        the statuses to know when they have all ended.
+        """
+        running = self.active(profiles)
+        for profile in running:
+            self.stop(profile.account)
+        return running
 
     def stop(self, account: CloudAccount) -> None:
         """Stop synchronizing ``account``. Does nothing if it is not active."""

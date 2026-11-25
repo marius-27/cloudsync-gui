@@ -133,6 +133,9 @@ class QtProcessRunner(ProcessRunner):
         if spec.working_directory is not None:
             process.setWorkingDirectory(str(spec.working_directory))
         process.setProcessEnvironment(self._environment_for(spec))
+        # An engine that asks a question (e.g. "[Y/N]") gets end-of-file at
+        # once instead of waiting forever for an answer nobody can type.
+        process.setStandardInputFile(QProcess.nullDevice())
 
         handle = QtProcessHandle(spec, process)
         # Keep a reference until the end; otherwise Python could delete the

@@ -3,8 +3,8 @@
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Signal
-from PySide6.QtGui import QAction, QActionGroup, QKeySequence
+from PySide6.QtCore import QSize, Signal, SignalInstance
+from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -24,6 +24,8 @@ from cloudsync_gui.application.accounts import (
 from cloudsync_gui.domain.models import AccountProfile, ProviderType
 from cloudsync_gui.presentation.dialogs import (
     AccountWizard,
+    DirectionDialog,
+    IntervalDialog,
     ProviderSelectionDialog,
     RemoveAccountDialog,
     SelectAccountDialog,
@@ -46,6 +48,20 @@ class MainWindow(QMainWindow):
     """Emitted when the user finishes the wizard, with the new AccountProfile
     and the user's own OAuthClient (or None). The client is passed apart
     because, unlike the profile, its secret must not be saved with it."""
+    start_sync_requested = Signal(object)
+    """Emitted with the AccountProfile to synchronize continuously."""
+    stop_sync_requested = Signal(object)
+    """Emitted with the AccountProfile whose synchronization should stop."""
+    quit_requested = Signal()
+    """Emitted when the user confirms quitting while accounts synchronize;
+    the receiver stops them cleanly and then quits."""
+    sync_now_requested = Signal(object)
+    """Emitted with the AccountProfile the user wants to synchronize once."""
+    direction_change_requested = Signal(object, str, bool)
+    """Emitted with the AccountProfile, the new SyncDirection value and
+    whether the user confirmed a change that can lose files."""
+    interval_change_requested = Signal(object, int)
+    """Emitted with the AccountProfile and its new interval in seconds."""
     reauthentication_requested = Signal(object)
     """Emitted with the AccountProfile the user wants to sign in again."""
     account_removal_requested = Signal(object, bool)
@@ -61,18 +77,25 @@ class MainWindow(QMainWindow):
         list_accounts: Callable[[], list[AccountProfile]] = list,
         protected_folders: Sequence[Path] = (),
         can_revoke: Callable[[ProviderType], bool] = lambda _: False,
+        active_accounts: Callable[[], list[AccountProfile]] = list,
         manage_access_urls: Mapping[ProviderType, str] | None = None,
     ) -> None:
         super().__init__(parent)
         self._list_accounts = list_accounts
         self._protected_folders = tuple(protected_folders)
         self._can_revoke = can_revoke
+        self._active_accounts = active_accounts
         self._manage_access_urls = dict(manage_access_urls or {})
         self.setObjectName("mainWindow")
         self.setMinimumSize(MINIMUM_SIZE)
         self.resize(DEFAULT_SIZE)
 
         self.add_account_action = self._create_add_account_action()
+        self.start_sync_action = self._create_start_sync_action()
+        self.sync_now_action = self._create_sync_now_action()
+        self.stop_sync_action = self._create_stop_sync_action()
+        self.direction_action = self._create_direction_action()
+        self.interval_action = self._create_interval_action()
         self.sign_in_again_action = self._create_sign_in_again_action()
         self.remove_account_action = self._create_remove_account_action()
         self.quit_action = self._create_quit_action()
@@ -117,6 +140,192 @@ class MainWindow(QMainWindow):
         _discard(wizard)
         if profile is not None:
             self.account_created.emit(profile, client)
+
+    def start_sync(self) -> None:
+        """Ask which account to keep synchronized continuously."""
+        self._choose_account_for(
+            self.start_sync_requested,
+            title=self.tr("Start Synchronizing"),
+            prompt=self.tr(
+                "Choose the account to keep synchronized. Changes on either side "
+                "are synchronized until you stop it or quit."
+            ),
+            action=self.tr("Start"),
+            empty=self.tr("There is no account to synchronize."),
+        )
+
+    def _choose_account_for(
+        self,
+        signal: SignalInstance,
+        *,
+        title: str,
+        prompt: str,
+        action: str,
+        empty: str,
+    ) -> None:
+        profiles = self._list_accounts()
+        if not profiles:
+            QMessageBox.information(self, title, empty)
+            return
+        dialog = SelectAccountDialog(
+            profiles, title=title, prompt=prompt, action=action, parent=self
+        )
+        accepted = dialog.exec() == SelectAccountDialog.DialogCode.Accepted
+        profile = dialog.selected_profile
+        _discard(dialog)
+        if accepted:
+            signal.emit(profile)
+
+    def stop_sync(self) -> None:
+        """Ask which running synchronization to stop."""
+        title = self.tr("Stop Synchronizing")
+        running = self._active_accounts()
+        if not running:
+            QMessageBox.information(
+                self, title, self.tr("No account is synchronizing.")
+            )
+            return
+        profile = running[0]
+        if len(running) > 1:
+            chooser = SelectAccountDialog(
+                running,
+                title=title,
+                prompt=self.tr("Choose the synchronization to stop."),
+                action=self.tr("Stop"),
+                parent=self,
+            )
+            accepted = chooser.exec() == SelectAccountDialog.DialogCode.Accepted
+            profile = chooser.selected_profile
+            _discard(chooser)
+            if not accepted:
+                return
+        self.stop_sync_requested.emit(profile)
+
+    def request_quit(self) -> bool:
+        """Quit, after confirmation if accounts are still synchronizing.
+
+        Returns whether quitting goes ahead.
+        """
+        running = self._active_accounts()
+        if not running:
+            QApplication.quit()
+            return True
+        answer = QMessageBox.question(
+            self,
+            self.tr("Quit CloudSync GUI?"),
+            self.tr(
+                "{count} account(s) are synchronizing. They will be stopped "
+                "cleanly first, which can take a few seconds."
+            ).format(count=len(running)),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return False
+        self.quit_requested.emit()
+        return True
+
+    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt name
+        if self._active_accounts() and not self.request_quit():
+            event.ignore()
+            return
+        if self._active_accounts():
+            # Quitting is under way; the window closes when it is done.
+            event.ignore()
+            return
+        event.accept()
+
+    def sync_now(self) -> None:
+        """Ask which account to synchronize once, right now."""
+        profiles = self._list_accounts()
+        if not profiles:
+            QMessageBox.information(
+                self,
+                self.tr("Synchronize Now"),
+                self.tr("There is no account to synchronize."),
+            )
+            return
+        dialog = SelectAccountDialog(
+            profiles,
+            title=self.tr("Synchronize Now"),
+            prompt=self.tr(
+                "Choose the account to synchronize once. Progress is shown in "
+                "the status bar."
+            ),
+            action=self.tr("Synchronize"),
+            parent=self,
+        )
+        accepted = dialog.exec() == SelectAccountDialog.DialogCode.Accepted
+        profile = dialog.selected_profile
+        _discard(dialog)
+        if accepted:
+            self.sync_now_requested.emit(profile)
+
+    def change_direction(self) -> None:
+        """Pick an account, then its new direction after seeing the risks."""
+        profiles = self._list_accounts()
+        if not profiles:
+            QMessageBox.information(
+                self,
+                self.tr("Synchronization Direction"),
+                self.tr("There is no account to change."),
+            )
+            return
+        profile = profiles[0]
+        if len(profiles) > 1:
+            chooser = SelectAccountDialog(
+                profiles,
+                title=self.tr("Synchronization Direction"),
+                prompt=self.tr("Choose the account whose direction to change."),
+                action=self.tr("Continue"),
+                parent=self,
+            )
+            accepted = chooser.exec() == SelectAccountDialog.DialogCode.Accepted
+            profile = chooser.selected_profile
+            _discard(chooser)
+            if not accepted:
+                return
+        dialog = DirectionDialog(profile, parent=self)
+        accepted = dialog.exec() == DirectionDialog.DialogCode.Accepted
+        direction, confirmed = dialog.selected_direction, dialog.confirmed
+        _discard(dialog)
+        if accepted:
+            self.direction_change_requested.emit(profile, direction.value, confirmed)
+
+    def change_interval(self) -> None:
+        """Pick an account, then how often it checks the cloud."""
+        profile = self._pick_one(
+            title=self.tr("Synchronization Interval"),
+            prompt=self.tr("Choose the account whose interval to change."),
+        )
+        if profile is None:
+            return
+        dialog = IntervalDialog(profile, parent=self)
+        accepted = dialog.exec() == IntervalDialog.DialogCode.Accepted
+        seconds = dialog.seconds
+        _discard(dialog)
+        if accepted and seconds != profile.account.sync_target.interval_seconds:
+            self.interval_change_requested.emit(profile, seconds)
+
+    def _pick_one(self, *, title: str, prompt: str) -> AccountProfile | None:
+        """The only account, or the one the user picks; None if cancelled."""
+        profiles = self._list_accounts()
+        if not profiles:
+            QMessageBox.information(self, title, self.tr("There is no account yet."))
+            return None
+        if len(profiles) == 1:
+            return profiles[0]
+        chooser = SelectAccountDialog(
+            profiles,
+            title=title,
+            prompt=prompt,
+            action=self.tr("Continue"),
+            parent=self,
+        )
+        accepted = chooser.exec() == SelectAccountDialog.DialogCode.Accepted
+        profile = chooser.selected_profile
+        _discard(chooser)
+        return profile if accepted else None
 
     def sign_in_again(self) -> None:
         """Ask which account to sign in again, e.g. after its sign-in expired."""
@@ -186,6 +395,32 @@ class MainWindow(QMainWindow):
         _discard(dialog)
         return result or AuthorizationResult.failure(self.tr("Sign-in was cancelled."))
 
+    def _create_start_sync_action(self) -> QAction:
+        action = QAction(self.tr("S&tart Synchronizing…"), self)
+        action.triggered.connect(self.start_sync)
+        return action
+
+    def _create_stop_sync_action(self) -> QAction:
+        action = QAction(self.tr("St&op Synchronizing…"), self)
+        action.triggered.connect(self.stop_sync)
+        return action
+
+    def _create_sync_now_action(self) -> QAction:
+        action = QAction(self.tr("&Synchronize Now…"), self)
+        action.setShortcut(QKeySequence.StandardKey.Refresh)
+        action.triggered.connect(self.sync_now)
+        return action
+
+    def _create_direction_action(self) -> QAction:
+        action = QAction(self.tr("Change Synchronization &Direction…"), self)
+        action.triggered.connect(self.change_direction)
+        return action
+
+    def _create_interval_action(self) -> QAction:
+        action = QAction(self.tr("Change Synchronization &Interval…"), self)
+        action.triggered.connect(self.change_interval)
+        return action
+
     def _create_sign_in_again_action(self) -> QAction:
         action = QAction(self.tr("Sign &In Again…"), self)
         action.triggered.connect(self.sign_in_again)
@@ -230,7 +465,7 @@ class MainWindow(QMainWindow):
     def _create_quit_action(self) -> QAction:
         action = QAction(self.tr("&Quit"), self)
         action.setShortcut(QKeySequence.StandardKey.Quit)
-        action.triggered.connect(QApplication.quit)
+        action.triggered.connect(self.request_quit)
         return action
 
     def _create_about_action(self) -> QAction:
@@ -241,6 +476,12 @@ class MainWindow(QMainWindow):
     def _build_menus(self) -> None:
         file_menu = self.menuBar().addMenu(self.tr("&File"))
         file_menu.addAction(self.add_account_action)
+        file_menu.addAction(self.start_sync_action)
+        file_menu.addAction(self.sync_now_action)
+        file_menu.addAction(self.stop_sync_action)
+        file_menu.addSeparator()
+        file_menu.addAction(self.direction_action)
+        file_menu.addAction(self.interval_action)
         file_menu.addAction(self.sign_in_again_action)
         file_menu.addAction(self.remove_account_action)
         file_menu.addSeparator()

@@ -244,3 +244,14 @@ class TestFetchStorage:
             )
         ]
         assert harness.runner.runs == []
+
+
+def test_sync_now_explains_that_it_is_not_available_yet(tmp_path: Path) -> None:
+    harness = Harness(tmp_path)
+    account = harness.account()
+    harness.sign_in(account)
+    harness.provider.sync_now(account)
+    status = harness.provider.get_status(account)
+    assert status.state is SyncState.ERROR
+    assert status.error_message == SYNC_NOT_AVAILABLE
+    assert harness.runner.runs == []

@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 
 from cloudsync_gui.domain.errors import DomainError
 from cloudsync_gui.domain.models import (
+    DEFAULT_SYNC_INTERVAL,
     GOOGLE_CLIENT_ID_SUFFIX,
     AccountProfile,
     CloudAccount,
@@ -33,6 +34,7 @@ from cloudsync_gui.domain.models import (
     paths_overlap,
 )
 from cloudsync_gui.domain.models.profile import MAX_DISPLAY_NAME_LENGTH
+from cloudsync_gui.presentation.dialogs.interval_dialog import interval_spin_box
 from cloudsync_gui.presentation.labels import provider_label
 
 DEFAULT_FOLDER_NAMES = {
@@ -109,6 +111,13 @@ class DetailsPage(QWizardPage):
         self.direction_combo = QComboBox()
         for direction, label in direction_labels().items():
             self.direction_combo.addItem(label, direction.value)
+        self.interval_spin = interval_spin_box(provider, DEFAULT_SYNC_INTERVAL)
+        self.interval_spin.setToolTip(
+            self.tr(
+                "How often the cloud is checked for changes. Changes on this "
+                "computer are sent as soon as they are noticed."
+            )
+        )
         self.error_label = QLabel()
         self.error_label.setObjectName("accountError")
         self.error_label.setWordWrap(True)
@@ -121,6 +130,7 @@ class DetailsPage(QWizardPage):
         form.addRow(self.tr("Name:"), self.name_edit)
         form.addRow(self.tr("Local folder:"), folder_row)
         form.addRow(self.tr("Synchronization:"), self.direction_combo)
+        form.addRow(self.tr("Check the cloud every:"), self.interval_spin)
         layout = QVBoxLayout(self)
         layout.addLayout(form)
         layout.addWidget(self.error_label)
@@ -355,6 +365,7 @@ class AccountWizard(QWizard):
                     local_path=details.folder,
                     remote_path=PurePosixPath("/"),
                     direction=details.direction,
+                    interval_seconds=details.interval_spin.value() * 60,
                 ),
             )
             return AccountProfile(account=account, created_at=self._clock())

@@ -2,7 +2,7 @@
 
 from PySide6.QtCore import QCoreApplication
 
-from cloudsync_gui.domain.models import ProviderType, SyncState
+from cloudsync_gui.domain.models import ProviderType, SyncState, SyncStatus
 
 _CONTEXT = "labels"
 
@@ -41,3 +41,34 @@ def state_label(state: SyncState) -> str:
         SyncState.ERROR: QCoreApplication.translate(_CONTEXT, "Error"),
     }
     return texts[state]
+
+
+def status_message(account_name: str, status: SyncStatus) -> str:
+    """One sentence about an account's synchronization, for the status bar.
+
+    Times are shown in the computer's local time zone.
+    """
+
+    def tr(text: str) -> str:
+        return QCoreApplication.translate(_CONTEXT, text)
+
+    last = (
+        status.last_sync_at.astimezone().strftime("%H:%M")
+        if status.last_sync_at is not None
+        else None
+    )
+    if status.state is SyncState.ERROR:
+        return tr("'{name}': {error}").format(
+            name=account_name, error=status.error_message
+        )
+    if status.state is SyncState.STOPPED and last is not None:
+        return tr("'{name}' was synchronized at {time}.").format(
+            name=account_name, time=last
+        )
+    if status.state is SyncState.IDLE and last is not None:
+        return tr("'{name}' is up to date (synchronized at {time}).").format(
+            name=account_name, time=last
+        )
+    return tr("'{name}': {state}").format(
+        name=account_name, state=state_label(status.state)
+    )

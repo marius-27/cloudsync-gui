@@ -38,6 +38,14 @@ class CloudProvider(ABC):
         """
 
     @abstractmethod
+    def sync_now(self, account: CloudAccount) -> None:
+        """Synchronize the account once, then stop (a manual synchronization).
+
+        Returns as soon as the run has been started; its progress and end
+        are reported through the account's status.
+        """
+
+    @abstractmethod
     def stop_sync(self, account: CloudAccount) -> None:
         """Stop the account's synchronization, if one is running."""
 

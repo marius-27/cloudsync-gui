@@ -5,6 +5,10 @@ from enum import StrEnum
 from pathlib import Path, PurePosixPath
 
 from cloudsync_gui.domain.errors import DomainValidationError
+from cloudsync_gui.domain.models.provider import (
+    DEFAULT_SYNC_INTERVAL,
+    MAXIMUM_SYNC_INTERVAL,
+)
 
 
 class SyncDirection(StrEnum):
@@ -26,6 +30,9 @@ class SyncTarget:
     local_path: Path
     remote_path: PurePosixPath
     direction: SyncDirection = SyncDirection.BIDIRECTIONAL
+    interval_seconds: int = DEFAULT_SYNC_INTERVAL
+    """How often the cloud is checked for changes. Local changes are sent as
+    soon as they are noticed, where the engine can watch the folder."""
 
     def __post_init__(self) -> None:
         if not self.local_path.is_absolute():
@@ -35,6 +42,14 @@ class SyncTarget:
         if not self.remote_path.is_absolute():
             raise DomainValidationError(
                 f"Remote path must start with '/': {self.remote_path}"
+            )
+        if (
+            isinstance(self.interval_seconds, bool)
+            or not isinstance(self.interval_seconds, int)
+            or not 1 <= self.interval_seconds <= MAXIMUM_SYNC_INTERVAL
+        ):
+            raise DomainValidationError(
+                "The interval must be a whole number of seconds, at most one day"
             )
 
 

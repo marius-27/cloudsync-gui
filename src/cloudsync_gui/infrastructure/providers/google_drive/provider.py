@@ -141,6 +141,11 @@ class GoogleDriveProvider(CloudProvider):
 
         self._fail(account.id, SYNC_NOT_AVAILABLE)
 
+    def sync_now(self, account: CloudAccount) -> None:
+        """The same checks as :meth:`start_sync`, and the same honest answer:
+        a Google Drive synchronization (``rclone bisync``) comes later."""
+        self.start_sync(account)
+
     def fetch_storage(self, account: CloudAccount, on_result: StorageCallback) -> None:
         """Ask Google how much space the account has; answer through ``on_result``.
 

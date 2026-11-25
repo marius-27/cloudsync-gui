@@ -68,11 +68,27 @@ class TestConfigStore:
         path = store.config_file(account)
         path.write_text(path.read_text() + "root_folder_id = abc\n")
 
-        store.write(account, DriveSettings(scope=DriveScope.READ_ONLY))
+        store.write(account, DriveSettings())
         text = path.read_text()
         assert f"token = {TOKEN}" in text  # "%" kept intact
         assert "root_folder_id = abc" in text
-        assert "scope = drive.readonly" in text
+
+    @pytest.mark.parametrize(
+        ("before", "after"),
+        [
+            (DriveScope.FULL, DriveScope.READ_ONLY),
+            (DriveScope.READ_ONLY, DriveScope.FULL),
+        ],
+    )
+    def test_new_scope_drops_the_token_granted_for_the_old_one(
+        self, store: RcloneConfigStore, before: DriveScope, after: DriveScope
+    ) -> None:
+        account = AccountId("work")
+        store.write(account, DriveSettings(scope=before))
+        add_token(store, account)
+        store.write(account, DriveSettings(scope=after))
+        assert not store.has_token(account)
+        assert f"scope = {after.value}" in store.config_file(account).read_text()
 
     def test_settings_without_client_keep_the_stored_client(
         self, store: RcloneConfigStore

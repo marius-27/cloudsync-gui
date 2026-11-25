@@ -246,6 +246,9 @@ class RcloneConfigStore:
         owns are replaced. The file is private (0600) because it holds the
         token, and is replaced atomically.
 
+        A different scope removes the token as well: Google granted it for the
+        old scope only.
+
         Settings without an OAuth client keep the client already stored:
         callers that only know the account (such as starting a sync) must
         not silently switch it back to rclone's shared client. A different
@@ -260,6 +263,11 @@ class RcloneConfigStore:
             parser.add_section(REMOTE_NAME)
         previous_id = parser.get(REMOTE_NAME, "client_id", fallback=None)
         if settings.client_id is not None and settings.client_id != previous_id:
+            parser.remove_option(REMOTE_NAME, TOKEN_KEY)
+        previous_scope = parser.get(REMOTE_NAME, "scope", fallback=None)
+        if previous_scope is not None and previous_scope != settings.scope.value:
+            # A read-only token cannot write and a full one grants more than
+            # the account now needs: the account signs in again.
             parser.remove_option(REMOTE_NAME, TOKEN_KEY)
         for key, value in settings.as_options().items():
             parser.set(REMOTE_NAME, key, value)

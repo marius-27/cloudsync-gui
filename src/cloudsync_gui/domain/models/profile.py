@@ -8,6 +8,7 @@ from typing import Self
 from cloudsync_gui.domain.errors import DomainValidationError
 from cloudsync_gui.domain.models.account import AccountId, CloudAccount
 from cloudsync_gui.domain.models.provider import ProviderType
+from cloudsync_gui.domain.models.sync_target import SyncDirection
 
 MAX_DISPLAY_NAME_LENGTH = 60
 
@@ -64,6 +65,25 @@ class AccountProfile:
         return replace(
             self, account=replace(self.account, display_name=display_name.strip())
         )
+
+    def with_direction(self, direction: SyncDirection) -> Self:
+        """The same profile synchronizing in ``direction``.
+
+        See :func:`direction_change_risks` for what the change implies; it
+        must be shown to the user before the change is saved.
+        """
+        target = replace(self.account.sync_target, direction=direction)
+        return replace(self, account=replace(self.account, sync_target=target))
+
+    def with_interval(self, seconds: int) -> Self:
+        """The same profile checking the cloud every ``seconds``.
+
+        Raises:
+            DomainValidationError: Shorter than the service allows, or
+                longer than a day.
+        """
+        target = replace(self.account.sync_target, interval_seconds=seconds)
+        return replace(self, account=replace(self.account, sync_target=target))
 
     def signed_in_as(self, identity: str) -> Self:
         """The same profile, now knowing which online account it belongs to."""

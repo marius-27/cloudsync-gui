@@ -1,0 +1,147 @@
+"""Stopping synchronizations from the window, and quitting safely."""
+
+from collections.abc import Callable, Iterator
+from unittest.mock import patch
+
+import pytest
+from PySide6.QtGui import QCloseEvent
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
+from pytestqt.qtbot import QtBot
+
+from cloudsync_gui.domain.models import AccountProfile
+from cloudsync_gui.presentation.dialogs import SelectAccountDialog
+from cloudsync_gui.presentation.views import MainWindow
+from tests.gui.test_remove_account_dialog import PROFILES
+
+type WindowFactory = Callable[[list[AccountProfile]], MainWindow]
+
+
+@pytest.fixture
+def window_with(qtbot: QtBot) -> Iterator[WindowFactory]:
+    """Windows that are made idle before they are closed.
+
+    The windows are closed here rather than by pytest-qt, whose own clean-up
+    runs before fixtures end: a window still showing running accounts would
+    open a real confirmation dialog and wait forever.
+    """
+    made: list[tuple[MainWindow, list[AccountProfile]]] = []
+
+    def make(running: list[AccountProfile]) -> MainWindow:
+        current = list(running)
+        window = MainWindow(
+            list_accounts=lambda: PROFILES, active_accounts=lambda: current
+        )
+        made.append((window, current))
+        return window
+
+    yield make
+    for window, current in made:
+        current.clear()
+        window.close()
+        window.deleteLater()
+
+
+def test_stop_without_running_accounts_explains(
+    qtbot: QtBot, window_with: WindowFactory
+) -> None:
+    window = window_with([])
+    with (
+        patch.object(QMessageBox, "information") as information,
+        qtbot.assertNotEmitted(window.stop_sync_requested),
+    ):
+        window.stop_sync_action.trigger()
+    information.assert_called_once()
+
+
+def test_single_running_account_is_stopped_without_asking(
+    qtbot: QtBot, window_with: WindowFactory
+) -> None:
+    window = window_with([PROFILES[1]])
+    with qtbot.waitSignal(window.stop_sync_requested) as blocker:
+        window.stop_sync_action.trigger()
+    assert blocker.args == [PROFILES[1]]
+
+
+def test_only_running_accounts_are_offered(
+    qtbot: QtBot, window_with: WindowFactory
+) -> None:
+    window = window_with(list(PROFILES))
+    offered: list[int] = []
+
+    def choose(self: SelectAccountDialog) -> int:
+        offered.append(self.account_combo.count())
+        self.account_combo.setCurrentIndex(1)
+        return QDialog.DialogCode.Accepted.value
+
+    with (
+        patch.object(SelectAccountDialog, "exec", choose),
+        qtbot.waitSignal(window.stop_sync_requested) as blocker,
+    ):
+        window.stop_sync_action.trigger()
+    assert offered == [2]
+    assert blocker.args == [PROFILES[1]]
+
+
+def test_quit_without_running_accounts_quits_at_once(
+    qtbot: QtBot, window_with: WindowFactory
+) -> None:
+    window = window_with([])
+    with (
+        patch.object(QApplication, "quit") as quit_app,
+        patch.object(QMessageBox, "question") as question,
+    ):
+        window.quit_action.trigger()
+    quit_app.assert_called_once()
+    question.assert_not_called()
+
+
+def test_quit_while_syncing_asks_and_defaults_to_no(
+    qtbot: QtBot, window_with: WindowFactory
+) -> None:
+    window = window_with([PROFILES[0]])
+    with (
+        patch.object(QApplication, "quit") as quit_app,
+        patch.object(
+            QMessageBox, "question", return_value=QMessageBox.StandardButton.No
+        ) as question,
+        qtbot.assertNotEmitted(window.quit_requested),
+    ):
+        window.quit_action.trigger()
+    quit_app.assert_not_called()
+    assert question.call_args.args[-1] is QMessageBox.StandardButton.No
+
+
+def test_confirmed_quit_hands_over_the_clean_stop(
+    qtbot: QtBot, window_with: WindowFactory
+) -> None:
+    window = window_with([PROFILES[0]])
+    with (
+        patch.object(QApplication, "quit") as quit_app,
+        patch.object(
+            QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes
+        ),
+        qtbot.waitSignal(window.quit_requested),
+    ):
+        window.quit_action.trigger()
+    quit_app.assert_not_called()
+
+
+def test_closing_the_window_while_syncing_is_confirmed(
+    qtbot: QtBot, window_with: WindowFactory
+) -> None:
+    window = window_with([PROFILES[0]])
+    event = QCloseEvent()
+    with patch.object(
+        QMessageBox, "question", return_value=QMessageBox.StandardButton.No
+    ):
+        window.closeEvent(event)
+    assert not event.isAccepted()
+
+
+def test_closing_the_window_when_idle_is_allowed(
+    qtbot: QtBot, window_with: WindowFactory
+) -> None:
+    window = window_with([])
+    event = QCloseEvent()
+    window.closeEvent(event)
+    assert event.isAccepted()

@@ -1,5 +1,8 @@
 """SyncService use cases, run against fake providers."""
 
+from dataclasses import replace
+from datetime import UTC, datetime
+
 import pytest
 
 from cloudsync_gui.application.errors import (
@@ -10,6 +13,8 @@ from cloudsync_gui.application.errors import (
 )
 from cloudsync_gui.application.synchronization import SyncService
 from cloudsync_gui.domain.models import (
+    AccountId,
+    AccountProfile,
     CloudAccount,
     EngineInfo,
     ProviderType,
@@ -126,3 +131,93 @@ def test_application_errors_share_a_base_class() -> None:
     assert issubclass(EngineNotInstalledError, ApplicationError)
     assert issubclass(SyncAlreadyRunningError, ApplicationError)
     assert issubclass(UnsupportedEngineVersionError, ApplicationError)
+
+
+# --- manual synchronization ---------------------------------------------------
+
+
+def test_sync_now_delegates_to_the_account_provider(
+    service: SyncService, onedrive: FakeProvider, onedrive_account: CloudAccount
+) -> None:
+    service.sync_now(onedrive_account)
+    assert onedrive.calls == [("sync_now", onedrive_account.id)]
+
+
+def test_sync_now_checks_the_engine_first(
+    service: SyncService, google_drive: FakeProvider, google_account: CloudAccount
+) -> None:
+    with pytest.raises(EngineNotInstalledError):
+        service.sync_now(google_account)
+    assert google_drive.calls == []
+
+
+@pytest.mark.parametrize("first", ["start", "sync_now"])
+def test_one_engine_run_per_account(
+    service: SyncService,
+    onedrive: FakeProvider,
+    onedrive_account: CloudAccount,
+    first: str,
+) -> None:
+    getattr(service, first)(onedrive_account)
+    with pytest.raises(SyncAlreadyRunningError):
+        service.sync_now(onedrive_account)
+    with pytest.raises(SyncAlreadyRunningError):
+        service.start(onedrive_account)
+    assert len(onedrive.calls) == 1
+
+
+# --- starting with the application ---------------------------------------------
+
+
+def test_start_automatically_starts_only_flagged_profiles(
+    service: SyncService,
+    onedrive: FakeProvider,
+    onedrive_account: CloudAccount,
+    google_account: CloudAccount,
+) -> None:
+    now = datetime(2026, 11, 25, tzinfo=UTC)
+    flagged = AccountProfile(account=onedrive_account, created_at=now)
+    manual = AccountProfile(
+        account=replace(onedrive_account, id=AccountId("onedrive-manual")),
+        created_at=now,
+        start_automatically=False,
+    )
+    broken = AccountProfile(account=google_account, created_at=now)
+
+    failures = service.start_automatically([broken, manual, flagged])
+
+    assert onedrive.calls == [("start", onedrive_account.id)]
+    assert list(failures) == [google_account.id]
+    assert isinstance(failures[google_account.id], EngineNotInstalledError)
+
+
+def test_start_automatically_can_be_limited_to_some_services(
+    service: SyncService, onedrive: FakeProvider, google_account: CloudAccount
+) -> None:
+    profile = AccountProfile(
+        account=google_account, created_at=datetime(2026, 11, 25, tzinfo=UTC)
+    )
+    assert (
+        service.start_automatically([profile], providers={ProviderType.ONEDRIVE}) == {}
+    )
+
+
+# --- stopping ------------------------------------------------------------------
+
+
+def test_active_and_stop_all(
+    service: SyncService,
+    onedrive: FakeProvider,
+    onedrive_account: CloudAccount,
+    google_account: CloudAccount,
+) -> None:
+    now = datetime(2026, 11, 25, tzinfo=UTC)
+    running = AccountProfile(account=onedrive_account, created_at=now)
+    idle = AccountProfile(account=google_account, created_at=now)
+    service.start(onedrive_account)
+    assert service.active([running, idle]) == [running]
+
+    assert service.stop_all([running, idle]) == [running]
+    assert onedrive.calls[-1] == ("stop", onedrive_account.id)
+    assert service.active([running, idle]) == []
+    assert service.stop_all([running, idle]) == []
