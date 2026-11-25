@@ -2,12 +2,14 @@
 
 from dataclasses import dataclass, field
 
-from cloudsync_gui.domain.contracts import CloudProvider
+from cloudsync_gui.domain.contracts import CloudProvider, CredentialStore
 from cloudsync_gui.domain.models import (
     AccountId,
     CloudAccount,
+    CredentialKey,
     EngineInfo,
     ProviderType,
+    Secret,
     SyncState,
     SyncStatus,
 )
@@ -129,3 +131,23 @@ class FakeProcessRunner(ProcessRunner):
         for run in self.runs:
             if run.handle.running:
                 run.finish(ProcessResult(exit_status=ExitStatus.STOPPED))
+
+
+class InMemoryCredentialStore(CredentialStore):
+    """Keeps secrets in a dict: nothing is written anywhere."""
+
+    def __init__(self) -> None:
+        self.secrets: dict[CredentialKey, Secret] = {}
+
+    @property
+    def description(self) -> str:
+        return "memory (tests only)"
+
+    def get(self, key: CredentialKey) -> Secret | None:
+        return self.secrets.get(key)
+
+    def set(self, key: CredentialKey, secret: Secret) -> None:
+        self.secrets[key] = secret
+
+    def delete(self, key: CredentialKey) -> None:
+        self.secrets.pop(key, None)
