@@ -4,5 +4,6 @@ from cloudsync_gui.presentation.dialogs.account_wizard import AccountWizard
 from cloudsync_gui.presentation.dialogs.provider_selection_dialog import (
     ProviderSelectionDialog,
 )
+from cloudsync_gui.presentation.dialogs.sign_in_dialog import SignInDialog
 
-__all__ = ["AccountWizard", "ProviderSelectionDialog"]
+__all__ = ["AccountWizard", "ProviderSelectionDialog", "SignInDialog"]

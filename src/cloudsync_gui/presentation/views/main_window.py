@@ -16,8 +16,17 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from cloudsync_gui.application.accounts import (
+    AuthorizationResult,
+    AuthorizationSession,
+)
 from cloudsync_gui.domain.models import AccountProfile, ProviderType
-from cloudsync_gui.presentation.dialogs import AccountWizard, ProviderSelectionDialog
+from cloudsync_gui.presentation.dialogs import (
+    AccountWizard,
+    ProviderSelectionDialog,
+    SignInDialog,
+)
+from cloudsync_gui.presentation.labels import provider_label
 from cloudsync_gui.presentation.themes import Theme, apply_theme
 from cloudsync_gui.presentation.views.pages import Page, PlaceholderPage
 
@@ -84,6 +93,26 @@ class MainWindow(QMainWindow):
         _discard(wizard)
         if profile is not None:
             self.account_created.emit(profile)
+
+    def sign_in(
+        self,
+        profile: AccountProfile,
+        session: AuthorizationSession,
+        *,
+        response_placeholder: str = "",
+    ) -> AuthorizationResult:
+        """Show the sign-in dialog for ``profile`` and wait until it closes."""
+        dialog = SignInDialog(
+            session,
+            account_name=profile.display_name,
+            service_name=provider_label(profile.provider),
+            response_placeholder=response_placeholder,
+            parent=self,
+        )
+        dialog.exec()
+        result = dialog.result_of_sign_in
+        _discard(dialog)
+        return result or AuthorizationResult.failure(self.tr("Sign-in was cancelled."))
 
     def _create_add_account_action(self) -> QAction:
         action = QAction(self.tr("&Add Account…"), self)

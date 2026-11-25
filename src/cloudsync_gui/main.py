@@ -8,10 +8,17 @@ import sys
 
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from cloudsync_gui.domain.models import AccountProfile
+from cloudsync_gui.domain.models import AccountProfile, ProviderType
 from cloudsync_gui.infrastructure.persistence import (
     AccountStorageError,
     TomlAccountRepository,
+)
+from cloudsync_gui.infrastructure.processes import QtProcessRunner
+from cloudsync_gui.infrastructure.providers.onedrive import (
+    REDIRECT_URI,
+    OneDriveAuthorization,
+    OneDriveConfigStore,
+    detect_onedrive_client,
 )
 from cloudsync_gui.presentation.application import configure_application
 from cloudsync_gui.presentation.views import MainWindow
@@ -23,6 +30,10 @@ def main() -> int:
     configure_application(app)
 
     accounts = TomlAccountRepository()
+    runner = QtProcessRunner()
+    # No engine may outlive the application.
+    app.aboutToQuit.connect(lambda: runner.shutdown())
+    onedrive_configs = OneDriveConfigStore()
 
     def list_accounts() -> list[AccountProfile]:
         # An unreadable file was already reported at start-up; offer an empty
@@ -40,11 +51,46 @@ def main() -> int:
         except AccountStorageError as error:
             QMessageBox.critical(window, window.tr("Account not saved"), str(error))
             return
-        window.statusBar().showMessage(
-            window.tr(
-                "Account '{name}' added. Signing in will be available soon."
-            ).format(name=profile.display_name)
+        sign_in(profile)
+
+    def sign_in(profile: AccountProfile) -> None:
+        name = profile.display_name
+        if profile.provider is not ProviderType.ONEDRIVE:
+            window.statusBar().showMessage(
+                window.tr(
+                    "Account '{name}' added. Signing in to this service "
+                    "will be available soon."
+                ).format(name=name)
+            )
+            return
+
+        detection = detect_onedrive_client()
+        if detection.executable is None or not detection.info.usable:
+            QMessageBox.warning(
+                window,
+                window.tr("OneDrive client not available"),
+                window.tr(
+                    "Account '{name}' was added, but it cannot be signed in: "
+                    "the OneDrive client is missing or too old."
+                ).format(name=name),
+            )
+            return
+
+        session = OneDriveAuthorization(
+            profile.account,
+            runner=runner,
+            config_store=onedrive_configs,
+            executable=detection.executable,
         )
+        result = window.sign_in(
+            profile, session, response_placeholder=f"{REDIRECT_URI}?code=…"
+        )
+        message = (
+            window.tr("Account '{name}' is signed in.")
+            if result.signed_in
+            else window.tr("Account '{name}' was added but is not signed in.")
+        )
+        window.statusBar().showMessage(message.format(name=name))
 
     window.account_created.connect(save_account)
     window.show()
