@@ -15,6 +15,7 @@ from cloudsync_gui.application.accounts import (
     AccountDisconnection,
     AuthorizationSession,
     DirectionChange,
+    IntervalChange,
     RevocationResult,
 )
 from cloudsync_gui.application.errors import ApplicationError
@@ -296,6 +297,21 @@ def main() -> int:
             # new one right away rather than at the next synchronization.
             sign_in(updated)
 
+    interval_change = IntervalChange(repository=accounts)
+
+    def change_interval(profile: AccountProfile, seconds: int) -> None:
+        try:
+            updated = interval_change.change(profile, seconds)
+        except (ApplicationError, AccountStorageError) as error:
+            QMessageBox.warning(window, window.tr("Interval not changed"), str(error))
+            return
+        message = window.tr("'{name}' now checks the cloud every {minutes} min.")
+        if sync.status(updated.account).is_active:
+            message += " " + window.tr("This applies the next time it starts.")
+        window.statusBar().showMessage(
+            message.format(name=updated.display_name, minutes=seconds // 60)
+        )
+
     def start_automatically() -> None:
         try:
             profiles = accounts.list_all()
@@ -344,6 +360,7 @@ def main() -> int:
     window.sync_now_requested.connect(sync_now)
     window.start_sync_requested.connect(start_sync)
     window.direction_change_requested.connect(change_direction)
+    window.interval_change_requested.connect(change_interval)
     window.reauthentication_requested.connect(
         lambda profile: sign_in(profile, renew=True)
     )

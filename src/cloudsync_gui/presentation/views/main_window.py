@@ -25,6 +25,7 @@ from cloudsync_gui.domain.models import AccountProfile, ProviderType
 from cloudsync_gui.presentation.dialogs import (
     AccountWizard,
     DirectionDialog,
+    IntervalDialog,
     ProviderSelectionDialog,
     RemoveAccountDialog,
     SelectAccountDialog,
@@ -54,6 +55,8 @@ class MainWindow(QMainWindow):
     direction_change_requested = Signal(object, str, bool)
     """Emitted with the AccountProfile, the new SyncDirection value and
     whether the user confirmed a change that can lose files."""
+    interval_change_requested = Signal(object, int)
+    """Emitted with the AccountProfile and its new interval in seconds."""
     reauthentication_requested = Signal(object)
     """Emitted with the AccountProfile the user wants to sign in again."""
     account_removal_requested = Signal(object, bool)
@@ -84,6 +87,7 @@ class MainWindow(QMainWindow):
         self.start_sync_action = self._create_start_sync_action()
         self.sync_now_action = self._create_sync_now_action()
         self.direction_action = self._create_direction_action()
+        self.interval_action = self._create_interval_action()
         self.sign_in_again_action = self._create_sign_in_again_action()
         self.remove_account_action = self._create_remove_account_action()
         self.quit_action = self._create_quit_action()
@@ -221,6 +225,41 @@ class MainWindow(QMainWindow):
         if accepted:
             self.direction_change_requested.emit(profile, direction.value, confirmed)
 
+    def change_interval(self) -> None:
+        """Pick an account, then how often it checks the cloud."""
+        profile = self._pick_one(
+            title=self.tr("Synchronization Interval"),
+            prompt=self.tr("Choose the account whose interval to change."),
+        )
+        if profile is None:
+            return
+        dialog = IntervalDialog(profile, parent=self)
+        accepted = dialog.exec() == IntervalDialog.DialogCode.Accepted
+        seconds = dialog.seconds
+        _discard(dialog)
+        if accepted and seconds != profile.account.sync_target.interval_seconds:
+            self.interval_change_requested.emit(profile, seconds)
+
+    def _pick_one(self, *, title: str, prompt: str) -> AccountProfile | None:
+        """The only account, or the one the user picks; None if cancelled."""
+        profiles = self._list_accounts()
+        if not profiles:
+            QMessageBox.information(self, title, self.tr("There is no account yet."))
+            return None
+        if len(profiles) == 1:
+            return profiles[0]
+        chooser = SelectAccountDialog(
+            profiles,
+            title=title,
+            prompt=prompt,
+            action=self.tr("Continue"),
+            parent=self,
+        )
+        accepted = chooser.exec() == SelectAccountDialog.DialogCode.Accepted
+        profile = chooser.selected_profile
+        _discard(chooser)
+        return profile if accepted else None
+
     def sign_in_again(self) -> None:
         """Ask which account to sign in again, e.g. after its sign-in expired."""
         profiles = self._list_accounts()
@@ -305,6 +344,11 @@ class MainWindow(QMainWindow):
         action.triggered.connect(self.change_direction)
         return action
 
+    def _create_interval_action(self) -> QAction:
+        action = QAction(self.tr("Change Synchronization &Interval…"), self)
+        action.triggered.connect(self.change_interval)
+        return action
+
     def _create_sign_in_again_action(self) -> QAction:
         action = QAction(self.tr("Sign &In Again…"), self)
         action.triggered.connect(self.sign_in_again)
@@ -364,6 +408,7 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.sync_now_action)
         file_menu.addSeparator()
         file_menu.addAction(self.direction_action)
+        file_menu.addAction(self.interval_action)
         file_menu.addAction(self.sign_in_again_action)
         file_menu.addAction(self.remove_account_action)
         file_menu.addSeparator()

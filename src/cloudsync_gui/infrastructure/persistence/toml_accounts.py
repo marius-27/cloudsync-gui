@@ -16,6 +16,7 @@ import tomli_w
 from cloudsync_gui.domain.contracts import AccountRepository
 from cloudsync_gui.domain.errors import DomainError
 from cloudsync_gui.domain.models import (
+    DEFAULT_SYNC_INTERVAL,
     AccountId,
     AccountProfile,
     CloudAccount,
@@ -53,6 +54,7 @@ def profile_to_record(profile: AccountProfile) -> dict[str, Any]:
         "local_path": str(target.local_path),
         "remote_path": str(target.remote_path),
         "direction": target.direction.value,
+        "sync_interval": target.interval_seconds,
         "created_at": profile.created_at,
         "start_automatically": profile.start_automatically,
     }
@@ -80,6 +82,7 @@ def record_to_profile(record: dict[str, Any]) -> AccountProfile:
                 local_path=Path(_text(record, "local_path")),
                 remote_path=PurePosixPath(_text(record, "remote_path")),
                 direction=SyncDirection(_text(record, "direction")),
+                interval_seconds=_interval(record),
             ),
         )
         start = record.get("start_automatically", True)
@@ -97,6 +100,14 @@ def record_to_profile(record: dict[str, Any]) -> AccountProfile:
     except (KeyError, TypeError, ValueError, DomainError) as error:
         name = record.get("display_name", record.get("id", "?"))
         raise AccountStorageError(f"Invalid account '{name}': {error}") from error
+
+
+def _interval(record: dict[str, Any]) -> int:
+    """Files written before the interval existed simply use the default."""
+    value = record.get("sync_interval", DEFAULT_SYNC_INTERVAL)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError("sync_interval must be a whole number of seconds")
+    return value
 
 
 def _text(record: dict[str, Any], key: str) -> str:

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import NewType
 
 from cloudsync_gui.domain.errors import DomainValidationError
-from cloudsync_gui.domain.models.provider import ProviderType
+from cloudsync_gui.domain.models.provider import ProviderType, minimum_sync_interval
 from cloudsync_gui.domain.models.sync_target import SyncTarget
 
 AccountId = NewType("AccountId", str)
@@ -37,3 +37,9 @@ class CloudAccount:
             )
         if not self.display_name.strip():
             raise DomainValidationError("Account display name must not be empty")
+        minimum = minimum_sync_interval(self.provider)
+        if self.sync_target.interval_seconds < minimum:
+            raise DomainValidationError(
+                f"The interval must be at least {minimum // 60} minutes for this "
+                "service"
+            )

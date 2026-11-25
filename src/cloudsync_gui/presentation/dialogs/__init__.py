@@ -2,6 +2,7 @@
 
 from cloudsync_gui.presentation.dialogs.account_wizard import AccountWizard
 from cloudsync_gui.presentation.dialogs.direction_dialog import DirectionDialog
+from cloudsync_gui.presentation.dialogs.interval_dialog import IntervalDialog
 from cloudsync_gui.presentation.dialogs.provider_selection_dialog import (
     ProviderSelectionDialog,
 )
@@ -16,6 +17,7 @@ from cloudsync_gui.presentation.dialogs.sign_in_dialog import SignInDialog
 __all__ = [
     "AccountWizard",
     "DirectionDialog",
+    "IntervalDialog",
     "ProviderSelectionDialog",
     "RemoveAccountDialog",
     "SelectAccountDialog",

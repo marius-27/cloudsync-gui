@@ -19,6 +19,10 @@ from cloudsync_gui.application.accounts.disconnection import (
     RevocationCallback,
     RevocationResult,
 )
+from cloudsync_gui.application.accounts.interval import (
+    IntervalChange,
+    InvalidIntervalError,
+)
 
 __all__ = [
     "AccessRevoker",
@@ -30,6 +34,8 @@ __all__ = [
     "AuthorizationSession",
     "DirectionChange",
     "DirectionChangeNotConfirmedError",
+    "IntervalChange",
+    "InvalidIntervalError",
     "ResultCallback",
     "RevocationCallback",
     "RevocationResult",

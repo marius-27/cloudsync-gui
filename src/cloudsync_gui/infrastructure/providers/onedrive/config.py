@@ -78,7 +78,11 @@ class OneDriveConfig:
                 "Syncing a OneDrive sub-folder is not supported yet; "
                 "the remote path must be '/'"
             )
-        return cls(sync_dir=target.local_path, direction=target.direction)
+        return cls(
+            sync_dir=target.local_path,
+            direction=target.direction,
+            monitor_interval=target.interval_seconds,
+        )
 
     def render(self) -> str:
         """The ``config`` file contents, in the client's ``key = "value"`` format."""

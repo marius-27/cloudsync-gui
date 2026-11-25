@@ -75,6 +75,16 @@ class AccountProfile:
         target = replace(self.account.sync_target, direction=direction)
         return replace(self, account=replace(self.account, sync_target=target))
 
+    def with_interval(self, seconds: int) -> Self:
+        """The same profile checking the cloud every ``seconds``.
+
+        Raises:
+            DomainValidationError: Shorter than the service allows, or
+                longer than a day.
+        """
+        target = replace(self.account.sync_target, interval_seconds=seconds)
+        return replace(self, account=replace(self.account, sync_target=target))
+
     def signed_in_as(self, identity: str) -> Self:
         """The same profile, now knowing which online account it belongs to."""
         return replace(self, remote_identity=identity.strip())
