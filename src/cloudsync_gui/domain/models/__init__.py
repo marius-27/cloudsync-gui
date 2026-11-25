@@ -10,6 +10,12 @@ from cloudsync_gui.domain.models.credentials import (
     CredentialKind,
     Secret,
 )
+from cloudsync_gui.domain.models.direction_change import (
+    DirectionChangeRisk,
+    RiskLevel,
+    direction_change_risks,
+    needs_confirmation,
+)
 from cloudsync_gui.domain.models.engine import EngineInfo
 from cloudsync_gui.domain.models.oauth_client import (
     GOOGLE_CLIENT_ID_SUFFIX,
@@ -32,16 +38,20 @@ __all__ = [
     "CloudAccount",
     "CredentialKey",
     "CredentialKind",
+    "DirectionChangeRisk",
     "EngineInfo",
     "OAuthClient",
     "ProviderType",
+    "RiskLevel",
     "Secret",
     "StorageUsage",
     "SyncDirection",
     "SyncState",
     "SyncStatus",
     "SyncTarget",
+    "direction_change_risks",
     "is_safe_account_id",
+    "needs_confirmation",
     "new_account_id",
     "paths_overlap",
 ]

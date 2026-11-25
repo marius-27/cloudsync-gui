@@ -6,6 +6,10 @@ from cloudsync_gui.application.accounts.authorization import (
     ResultCallback,
     UrlCallback,
 )
+from cloudsync_gui.application.accounts.direction import (
+    DirectionChange,
+    DirectionChangeNotConfirmedError,
+)
 from cloudsync_gui.application.accounts.disconnection import (
     AccessRevoker,
     AccountDataCleanup,
@@ -24,6 +28,8 @@ __all__ = [
     "AccountStillSyncingError",
     "AuthorizationResult",
     "AuthorizationSession",
+    "DirectionChange",
+    "DirectionChangeNotConfirmedError",
     "ResultCallback",
     "RevocationCallback",
     "RevocationResult",

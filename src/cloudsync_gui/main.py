@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from cloudsync_gui.application.accounts import (
     AccountDisconnection,
     AuthorizationSession,
+    DirectionChange,
     RevocationResult,
 )
 from cloudsync_gui.application.errors import ApplicationError
@@ -23,6 +24,7 @@ from cloudsync_gui.domain.models import (
     AccountProfile,
     OAuthClient,
     ProviderType,
+    SyncDirection,
     SyncStatus,
 )
 from cloudsync_gui.infrastructure.credentials import KeyringCredentialStore
@@ -62,6 +64,7 @@ from cloudsync_gui.infrastructure.providers.onedrive import (
     detect_onedrive_client,
 )
 from cloudsync_gui.presentation.application import configure_application
+from cloudsync_gui.presentation.dialogs.account_wizard import direction_labels
 from cloudsync_gui.presentation.labels import status_message
 from cloudsync_gui.presentation.views import MainWindow
 
@@ -267,6 +270,32 @@ def main() -> int:
         except ApplicationError as error:
             QMessageBox.warning(window, window.tr("Cannot synchronize"), str(error))
 
+    direction_change = DirectionChange(repository=accounts, status_of=sync.status)
+
+    def change_direction(
+        profile: AccountProfile, direction: str, confirmed: bool
+    ) -> None:
+        try:
+            updated = direction_change.change(
+                profile, SyncDirection(direction), confirmed=confirmed
+            )
+        except (ApplicationError, AccountStorageError) as error:
+            QMessageBox.warning(window, window.tr("Direction not changed"), str(error))
+            return
+        window.statusBar().showMessage(
+            window.tr("'{name}' now synchronizes: {direction}").format(
+                name=updated.display_name,
+                direction=direction_labels()[updated.account.sync_target.direction],
+            )
+        )
+        if updated.provider is ProviderType.GOOGLE_DRIVE and (
+            SyncDirection.DOWNLOAD_ONLY
+            in (profile.account.sync_target.direction, SyncDirection(direction))
+        ):
+            # The access Google granted no longer matches: sign in for the
+            # new one right away rather than at the next synchronization.
+            sign_in(updated)
+
     def start_automatically() -> None:
         try:
             profiles = accounts.list_all()
@@ -314,6 +343,7 @@ def main() -> int:
     window.account_removal_requested.connect(remove_account)
     window.sync_now_requested.connect(sync_now)
     window.start_sync_requested.connect(start_sync)
+    window.direction_change_requested.connect(change_direction)
     window.reauthentication_requested.connect(
         lambda profile: sign_in(profile, renew=True)
     )

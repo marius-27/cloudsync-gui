@@ -24,6 +24,7 @@ from cloudsync_gui.application.accounts import (
 from cloudsync_gui.domain.models import AccountProfile, ProviderType
 from cloudsync_gui.presentation.dialogs import (
     AccountWizard,
+    DirectionDialog,
     ProviderSelectionDialog,
     RemoveAccountDialog,
     SelectAccountDialog,
@@ -50,6 +51,9 @@ class MainWindow(QMainWindow):
     """Emitted with the AccountProfile to synchronize continuously."""
     sync_now_requested = Signal(object)
     """Emitted with the AccountProfile the user wants to synchronize once."""
+    direction_change_requested = Signal(object, str, bool)
+    """Emitted with the AccountProfile, the new SyncDirection value and
+    whether the user confirmed a change that can lose files."""
     reauthentication_requested = Signal(object)
     """Emitted with the AccountProfile the user wants to sign in again."""
     account_removal_requested = Signal(object, bool)
@@ -79,6 +83,7 @@ class MainWindow(QMainWindow):
         self.add_account_action = self._create_add_account_action()
         self.start_sync_action = self._create_start_sync_action()
         self.sync_now_action = self._create_sync_now_action()
+        self.direction_action = self._create_direction_action()
         self.sign_in_again_action = self._create_sign_in_again_action()
         self.remove_account_action = self._create_remove_account_action()
         self.quit_action = self._create_quit_action()
@@ -185,6 +190,37 @@ class MainWindow(QMainWindow):
         if accepted:
             self.sync_now_requested.emit(profile)
 
+    def change_direction(self) -> None:
+        """Pick an account, then its new direction after seeing the risks."""
+        profiles = self._list_accounts()
+        if not profiles:
+            QMessageBox.information(
+                self,
+                self.tr("Synchronization Direction"),
+                self.tr("There is no account to change."),
+            )
+            return
+        profile = profiles[0]
+        if len(profiles) > 1:
+            chooser = SelectAccountDialog(
+                profiles,
+                title=self.tr("Synchronization Direction"),
+                prompt=self.tr("Choose the account whose direction to change."),
+                action=self.tr("Continue"),
+                parent=self,
+            )
+            accepted = chooser.exec() == SelectAccountDialog.DialogCode.Accepted
+            profile = chooser.selected_profile
+            _discard(chooser)
+            if not accepted:
+                return
+        dialog = DirectionDialog(profile, parent=self)
+        accepted = dialog.exec() == DirectionDialog.DialogCode.Accepted
+        direction, confirmed = dialog.selected_direction, dialog.confirmed
+        _discard(dialog)
+        if accepted:
+            self.direction_change_requested.emit(profile, direction.value, confirmed)
+
     def sign_in_again(self) -> None:
         """Ask which account to sign in again, e.g. after its sign-in expired."""
         profiles = self._list_accounts()
@@ -264,6 +300,11 @@ class MainWindow(QMainWindow):
         action.triggered.connect(self.sync_now)
         return action
 
+    def _create_direction_action(self) -> QAction:
+        action = QAction(self.tr("Change Synchronization &Direction…"), self)
+        action.triggered.connect(self.change_direction)
+        return action
+
     def _create_sign_in_again_action(self) -> QAction:
         action = QAction(self.tr("Sign &In Again…"), self)
         action.triggered.connect(self.sign_in_again)
@@ -322,6 +363,7 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.start_sync_action)
         file_menu.addAction(self.sync_now_action)
         file_menu.addSeparator()
+        file_menu.addAction(self.direction_action)
         file_menu.addAction(self.sign_in_again_action)
         file_menu.addAction(self.remove_account_action)
         file_menu.addSeparator()
