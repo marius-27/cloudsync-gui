@@ -118,7 +118,7 @@ class AccountDisconnection:
 
         try:
             self.cleanups[account.provider].remove_account_data(account)
-        except OSError as error:
+        except (OSError, ValueError) as error:
             raise AccountDataRemovalError(
                 f"The sign-in data of '{profile.display_name}' could not be "
                 f"removed: {error}. The account was kept; try again."

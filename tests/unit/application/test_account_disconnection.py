@@ -44,12 +44,12 @@ class MemoryRepository(AccountRepository):
 
 
 class RecordingCleanup(AccountDataCleanup):
-    def __init__(self, log: list[str], *, fails: bool = False) -> None:
+    def __init__(self, log: list[str], *, fails: type[Exception] | None = None) -> None:
         self.log, self.fails = log, fails
 
     def remove_account_data(self, account: CloudAccount) -> None:
-        if self.fails:
-            raise PermissionError("permission denied")
+        if self.fails is not None:
+            raise self.fails("refused")
         self.log.append(f"cleanup {account.id}")
 
 
@@ -73,7 +73,7 @@ def make(
     log: list[str],
     *,
     state: SyncState = SyncState.STOPPED,
-    cleanup_fails: bool = False,
+    cleanup_fails: type[Exception] | None = None,
 ) -> tuple[AccountDisconnection, MemoryRepository, RecordingRevoker]:
     repository = MemoryRepository([profile])
     revoker = RecordingRevoker(log)
@@ -123,9 +123,13 @@ def test_account_in_error_can_be_removed(profile: AccountProfile) -> None:
     assert repository.list_all() == []
 
 
-def test_failed_cleanup_keeps_the_profile(profile: AccountProfile) -> None:
+@pytest.mark.parametrize("error", [PermissionError, ValueError])
+def test_failed_cleanup_keeps_the_profile(
+    profile: AccountProfile, error: type[Exception]
+) -> None:
+    # ValueError: a store refusing an unusable id must not crash the app.
     log: list[str] = []
-    disconnection, repository, _ = make(profile, log, cleanup_fails=True)
+    disconnection, repository, _ = make(profile, log, cleanup_fails=error)
     with pytest.raises(AccountDataRemovalError, match="kept; try again"):
         disconnection.disconnect(profile)
     assert repository.list_all() == [profile]
