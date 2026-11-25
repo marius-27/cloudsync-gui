@@ -16,6 +16,7 @@ from cloudsync_gui.application.accounts import (
 from cloudsync_gui.application.errors import ApplicationError
 from cloudsync_gui.application.synchronization import SyncService
 from cloudsync_gui.domain.models import AccountProfile, OAuthClient, ProviderType
+from cloudsync_gui.infrastructure.credentials import KeyringCredentialStore
 from cloudsync_gui.infrastructure.locations import private_data_roots
 from cloudsync_gui.infrastructure.persistence import (
     AccountStorageError,
@@ -58,6 +59,8 @@ def main() -> int:
     app.aboutToQuit.connect(lambda: runner.shutdown())
     onedrive_configs = OneDriveConfigStore()
     rclone_configs = RcloneConfigStore()
+    # Connects to the Secret Service only when a secret is first needed.
+    credentials = KeyringCredentialStore()
 
     def list_accounts() -> list[AccountProfile]:
         # An unreadable file was already reported at start-up; offer an empty
@@ -84,6 +87,7 @@ def main() -> int:
             ProviderType.GOOGLE_DRIVE: GoogleDriveAccountCleanup(rclone_configs),
         },
         revokers={ProviderType.GOOGLE_DRIVE: GoogleAccessRevoker(rclone_configs)},
+        credentials=credentials,
     )
 
     window = MainWindow(

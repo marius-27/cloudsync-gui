@@ -12,7 +12,12 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 
 from cloudsync_gui.application.errors import ApplicationError
-from cloudsync_gui.domain.contracts import AccountRepository
+from cloudsync_gui.domain.contracts import (
+    AccountRepository,
+    CredentialStore,
+    CredentialStoreError,
+    CredentialStoreUnavailableError,
+)
 from cloudsync_gui.domain.models import (
     AccountProfile,
     CloudAccount,
@@ -83,6 +88,8 @@ class AccountDisconnection:
     revokers: Mapping[ProviderType, AccessRevoker] = field(
         default_factory=lambda: MappingProxyType({})
     )
+    credentials: CredentialStore | None = None
+    """Where the account's secrets are kept; they are deleted with it."""
 
     def can_revoke(self, provider: ProviderType) -> bool:
         """Whether the service lets this application cancel its own access."""
@@ -123,4 +130,20 @@ class AccountDisconnection:
                 f"The sign-in data of '{profile.display_name}' could not be "
                 f"removed: {error}. The account was kept; try again."
             ) from error
+        self._forget_secrets(profile)
         self.repository.remove(profile.id)
+
+    def _forget_secrets(self, profile: AccountProfile) -> None:
+        if self.credentials is None:
+            return
+        try:
+            self.credentials.delete_account(profile.id)
+        except CredentialStoreUnavailableError:
+            # Without a keyring nothing could have been stored in it.
+            return
+        except CredentialStoreError as error:
+            raise AccountDataRemovalError(
+                f"The secrets of '{profile.display_name}' could not be removed "
+                f"from {self.credentials.description}: {error} The account was "
+                "kept; try again."
+            ) from error
