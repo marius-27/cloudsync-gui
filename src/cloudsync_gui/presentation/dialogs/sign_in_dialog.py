@@ -115,7 +115,13 @@ class SignInDialog(QDialog):
             layout.addWidget(self._step_two)
             layout.addWidget(self._response)
         else:
-            self._step_two.hide()
+            self._step_two.setText(
+                self.tr(
+                    "2. Allow access. This window continues by itself once "
+                    "you are done in the browser."
+                )
+            )
+            layout.addWidget(self._step_two)
             self._response.hide()
             self._finish_button.hide()
         layout.addWidget(self._status)

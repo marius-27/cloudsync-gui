@@ -156,6 +156,7 @@ def test_session_without_pasting_hides_the_address_field(qtbot: QtBot) -> None:
     qtbot.addWidget(dialog)
     assert dialog._response.isHidden()
     assert dialog._finish_button.isHidden()
+    assert "continues by itself" in dialog._step_two.text()
 
 
 def test_already_signed_in_closes_from_its_own_event_loop(qtbot: QtBot) -> None:

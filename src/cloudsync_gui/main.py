@@ -8,12 +8,18 @@ import sys
 
 from PySide6.QtWidgets import QApplication, QMessageBox
 
+from cloudsync_gui.application.accounts import AuthorizationSession
 from cloudsync_gui.domain.models import AccountProfile, ProviderType
 from cloudsync_gui.infrastructure.persistence import (
     AccountStorageError,
     TomlAccountRepository,
 )
 from cloudsync_gui.infrastructure.processes import QtProcessRunner
+from cloudsync_gui.infrastructure.providers.google_drive import (
+    GoogleDriveAuthorization,
+    RcloneConfigStore,
+    detect_rclone,
+)
 from cloudsync_gui.infrastructure.providers.onedrive import (
     REDIRECT_URI,
     OneDriveAuthorization,
@@ -34,6 +40,7 @@ def main() -> int:
     # No engine may outlive the application.
     app.aboutToQuit.connect(lambda: runner.shutdown())
     onedrive_configs = OneDriveConfigStore()
+    rclone_configs = RcloneConfigStore()
 
     def list_accounts() -> list[AccountProfile]:
         # An unreadable file was already reported at start-up; offer an empty
@@ -53,38 +60,51 @@ def main() -> int:
             return
         sign_in(profile)
 
-    def sign_in(profile: AccountProfile) -> None:
-        name = profile.display_name
-        if profile.provider is not ProviderType.ONEDRIVE:
-            window.statusBar().showMessage(
-                window.tr(
-                    "Account '{name}' added. Signing in to this service "
-                    "will be available soon."
-                ).format(name=name)
+    def authorization_for(
+        profile: AccountProfile,
+    ) -> tuple[AuthorizationSession, str] | str:
+        """The sign-in session and the placeholder for the pasted address,
+        or why the account cannot be signed in."""
+        if profile.provider is ProviderType.ONEDRIVE:
+            onedrive = detect_onedrive_client()
+            if onedrive.executable is None or not onedrive.info.usable:
+                return window.tr("the OneDrive client is missing or too old.")
+            session: AuthorizationSession = OneDriveAuthorization(
+                profile.account,
+                runner=runner,
+                config_store=onedrive_configs,
+                executable=onedrive.executable,
             )
-            return
+            return session, f"{REDIRECT_URI}?code=…"
 
-        detection = detect_onedrive_client()
-        if detection.executable is None or not detection.info.usable:
-            QMessageBox.warning(
-                window,
-                window.tr("OneDrive client not available"),
-                window.tr(
-                    "Account '{name}' was added, but it cannot be signed in: "
-                    "the OneDrive client is missing or too old."
-                ).format(name=name),
+        rclone = detect_rclone()
+        if rclone.executable is None or not rclone.info.usable:
+            return rclone.info.unsupported_reason or window.tr(
+                "rclone is missing or too old."
             )
-            return
-
-        session = OneDriveAuthorization(
+        session = GoogleDriveAuthorization(
             profile.account,
             runner=runner,
-            config_store=onedrive_configs,
-            executable=detection.executable,
+            config_store=rclone_configs,
+            executable=rclone.executable,
         )
-        result = window.sign_in(
-            profile, session, response_placeholder=f"{REDIRECT_URI}?code=…"
-        )
+        return session, ""
+
+    def sign_in(profile: AccountProfile) -> None:
+        name = profile.display_name
+        prepared = authorization_for(profile)
+        if isinstance(prepared, str):
+            QMessageBox.warning(
+                window,
+                window.tr("Cannot sign in"),
+                window.tr(
+                    "Account '{name}' was added, but it cannot be signed in: {reason}"
+                ).format(name=name, reason=prepared),
+            )
+            return
+
+        session, placeholder = prepared
+        result = window.sign_in(profile, session, response_placeholder=placeholder)
         message = (
             window.tr("Account '{name}' is signed in.")
             if result.signed_in

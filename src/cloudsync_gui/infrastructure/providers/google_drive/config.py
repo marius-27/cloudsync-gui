@@ -140,6 +140,27 @@ class RcloneConfigStore:
         for key, value in settings.as_options().items():
             parser.set(REMOTE_NAME, key, value)
 
+        self._save(path, parser)
+        return path
+
+    def save_token(self, account_id: AccountId, token: str) -> None:
+        """Store the token obtained by signing in, keeping all other options.
+
+        Raises:
+            ValueError: The account's remote has not been written yet, or the
+                token is not on a single line.
+        """
+        if not token.strip() or _FORBIDDEN_IN_VALUES.search(token):
+            raise ValueError("The token must be non-empty and on one line")
+        path = self.config_file(account_id)
+        parser = self._read(path)
+        if not parser.has_section(REMOTE_NAME):
+            raise ValueError("The account's rclone remote has not been configured")
+        parser.set(REMOTE_NAME, TOKEN_KEY, token)
+        self._save(path, parser)
+
+    @staticmethod
+    def _save(path: Path, parser: configparser.RawConfigParser) -> None:
         text = io.StringIO()
         parser.write(text)
         temporary = path.with_name(f".{CONFIG_FILE_NAME}.tmp")
@@ -147,7 +168,6 @@ class RcloneConfigStore:
         with os.fdopen(descriptor, "w") as file:
             file.write(text.getvalue())
         os.replace(temporary, path)
-        return path
 
     def has_token(self, account_id: AccountId) -> bool:
         """Whether the account has signed in, i.e. rclone stored a token."""

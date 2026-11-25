@@ -1,9 +1,14 @@
 """Builds the exact rclone command lines used for Google Drive."""
 
+import base64
+import json
 from pathlib import Path, PurePosixPath
 
 from cloudsync_gui.infrastructure.processes import ProcessSpec
-from cloudsync_gui.infrastructure.providers.google_drive.config import REMOTE_NAME
+from cloudsync_gui.infrastructure.providers.google_drive.config import (
+    REMOTE_NAME,
+    DriveSettings,
+)
 
 FORBIDDEN_SUBCOMMANDS = frozenset(
     {
@@ -48,6 +53,20 @@ def remote_spec(remote_path: PurePosixPath) -> str:
     return f"{REMOTE_NAME}:{remote_path}"
 
 
+def authorization_blob(settings: DriveSettings) -> str:
+    """The options ``rclone authorize`` signs in with, as base64url JSON.
+
+    This is the format ``rclone config`` itself hands to ``authorize``. The
+    scope travels in it, so Google is asked for exactly the access the
+    account will use (read-only for download-only accounts).
+    """
+    options = {
+        key: value for key, value in settings.as_options().items() if key != "type"
+    }
+    raw = json.dumps(options, separators=(",", ":")).encode()
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
 class GoogleDriveCommandBuilder:
     """Turns an intent into a ``ProcessSpec`` for one account's rclone config.
 
@@ -82,6 +101,24 @@ class GoogleDriveCommandBuilder:
                 "1",
                 "--no-modtime",
                 "--no-mimetype",
+            ],
+        )
+
+    def authorize(self, config_file: Path, settings: DriveSettings) -> ProcessSpec:
+        """Sign in to Google in the browser and print the resulting token.
+
+        rclone serves a page on http://127.0.0.1:53682 that forwards to
+        Google and receives the answer, so nothing has to be pasted. The
+        browser is opened by the application, not by rclone, so the user
+        sees the link and can copy it if no browser opens.
+        """
+        return self._spec(
+            config_file,
+            [
+                "authorize",
+                "drive",
+                authorization_blob(settings),
+                "--auth-no-open-browser",
             ],
         )
 

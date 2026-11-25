@@ -1,5 +1,9 @@
 """Google Drive support through rclone."""
 
+from cloudsync_gui.infrastructure.providers.google_drive.authorization import (
+    GoogleDriveAuthorization,
+    parse_token,
+)
 from cloudsync_gui.infrastructure.providers.google_drive.capabilities import (
     MINIMUM_SUPPORTED_VERSION,
     REQUIRED_BISYNC_OPTIONS,
@@ -10,6 +14,7 @@ from cloudsync_gui.infrastructure.providers.google_drive.commands import (
     FORBIDDEN_OPTIONS,
     FORBIDDEN_SUBCOMMANDS,
     GoogleDriveCommandBuilder,
+    authorization_blob,
     remote_spec,
 )
 from cloudsync_gui.infrastructure.providers.google_drive.config import (
@@ -45,16 +50,19 @@ __all__ = [
     "SYNC_NOT_AVAILABLE",
     "DriveScope",
     "DriveSettings",
+    "GoogleDriveAuthorization",
     "GoogleDriveCommandBuilder",
     "GoogleDriveProvider",
     "RcloneCapabilities",
     "RcloneConfigStore",
     "RcloneDetection",
     "StorageResult",
+    "authorization_blob",
     "default_config_root",
     "default_state_root",
     "detect_rclone",
     "parse_about_json",
+    "parse_token",
     "probe_capabilities",
     "remote_spec",
     "settings_for",
