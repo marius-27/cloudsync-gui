@@ -13,7 +13,7 @@ import json
 import os
 import re
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 
@@ -75,7 +75,8 @@ class DriveSettings:
 
     scope: DriveScope = DriveScope.FULL
     client_id: str | None = None
-    client_secret: str | None = None
+    client_secret: str | None = field(default=None, repr=False)
+    """Kept out of ``repr``: settings may end up in an error or a log."""
 
     def __post_init__(self) -> None:
         for name in ("client_id", "client_secret"):
