@@ -31,6 +31,10 @@ from cloudsync_gui.domain.models import (
     Secret,
 )
 from cloudsync_gui.infrastructure.locations import remove_account_directory
+from cloudsync_gui.infrastructure.permissions import (
+    make_private_directory,
+    write_private_file,
+)
 from cloudsync_gui.infrastructure.providers.google_drive.encryption import (
     ConfigDecryptionError,
     decrypt_config,
@@ -248,8 +252,7 @@ class RcloneConfigStore:
         issued it, so the account has to sign in again.
         """
         path = self.config_file(account_id)
-        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        path.parent.chmod(0o700)
+        make_private_directory(path.parent, private_from=self._config_root)
 
         parser = self._read(account_id)
         if not parser.has_section(REMOTE_NAME):
@@ -287,12 +290,7 @@ class RcloneConfigStore:
         password = self._password(account_id, create=True)
         if password is not None:
             content = encrypt_config(content, password)
-        path = self.config_file(account_id)
-        temporary = path.with_name(f".{CONFIG_FILE_NAME}.tmp")
-        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(descriptor, "w") as file:
-            file.write(content)
-        os.replace(temporary, path)
+        write_private_file(self.config_file(account_id), content)
 
     def client(self, account_id: AccountId) -> OAuthClient | None:
         """The account's own OAuth client, or None if it uses rclone's."""

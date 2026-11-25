@@ -31,6 +31,23 @@ def private_data_roots() -> tuple[Path, ...]:
     )
 
 
+APPLICATION_DIRECTORY_NAME = "cloudsync-gui"
+
+
+def application_directories() -> tuple[Path, ...]:
+    """Where this application keeps its own data: configuration (accounts,
+    engine configurations, tokens), state (sync state) and cache."""
+    home = Path.home()
+    return tuple(
+        base / APPLICATION_DIRECTORY_NAME
+        for base in (
+            _xdg_dir("XDG_CONFIG_HOME", home / ".config"),
+            _xdg_dir("XDG_STATE_HOME", home / ".local" / "state"),
+            _xdg_dir("XDG_CACHE_HOME", home / ".cache"),
+        )
+    )
+
+
 def touches_private_data(folder: Path, protected: Iterable[Path]) -> bool:
     """Whether ``folder`` is, contains or lies inside a protected directory.
 

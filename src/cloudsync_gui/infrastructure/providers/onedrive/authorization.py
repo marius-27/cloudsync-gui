@@ -14,7 +14,6 @@ The flow, confirmed with client v2.5.12:
 The user's password never passes through this application.
 """
 
-import os
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -25,6 +24,10 @@ from cloudsync_gui.application.accounts import (
     UrlCallback,
 )
 from cloudsync_gui.domain.models import CloudAccount
+from cloudsync_gui.infrastructure.permissions import (
+    make_private_directory,
+    write_private_file,
+)
 from cloudsync_gui.infrastructure.processes import (
     ExitStatus,
     OutputLine,
@@ -172,12 +175,7 @@ class OneDriveAuthorization(AuthorizationSession):
         address = parse_response_url(response)
         # Written under another name, then renamed: the client checks for the
         # file's existence and must never read it half-written.
-        target = self.sign_in_dir / RESPONSE_FILE_NAME
-        temporary = self.sign_in_dir / f".{RESPONSE_FILE_NAME}.tmp"
-        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(descriptor, "w") as file:
-            file.write(address + "\n")
-        os.replace(temporary, target)
+        write_private_file(self.sign_in_dir / RESPONSE_FILE_NAME, address + "\n")
 
     def cancel(self) -> None:
         if self._handle is not None:
@@ -186,8 +184,7 @@ class OneDriveAuthorization(AuthorizationSession):
 
     def _prepare_sign_in_dir(self) -> None:
         directory = self.sign_in_dir
-        directory.mkdir(mode=0o700, exist_ok=True)
-        directory.chmod(0o700)
+        make_private_directory(directory, private_from=directory.parent)
         # A file left over from an interrupted attempt would be read as the
         # answer to this one.
         self._remove_sign_in_files()

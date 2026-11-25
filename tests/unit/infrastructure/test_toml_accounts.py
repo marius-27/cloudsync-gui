@@ -209,12 +209,13 @@ def test_failed_save_keeps_the_previous_state(path: Path) -> None:
     repository = TomlAccountRepository(path)
     first = make_profile()
     repository.save(first)
-    path.parent.chmod(0o500)
-    try:
-        with pytest.raises(AccountStorageError, match="Cannot save"):
-            repository.save(make_profile("onedrive-bbbbbbbbbbbb", "Second"))
-    finally:
-        path.parent.chmod(0o700)
+    # Something the application cannot replace sits where the temporary
+    # file must go.
+    blocker = path.with_name(f".{path.name}.tmp")
+    blocker.mkdir()
+    (blocker / "keep").write_text("x")
+    with pytest.raises(AccountStorageError, match="Cannot save"):
+        repository.save(make_profile("onedrive-bbbbbbbbbbbb", "Second"))
     assert repository.list_all() == [first]
     assert reopen(path).list_all() == [first]
 

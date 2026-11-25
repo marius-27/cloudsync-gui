@@ -17,7 +17,14 @@ from cloudsync_gui.application.errors import ApplicationError
 from cloudsync_gui.application.synchronization import SyncService
 from cloudsync_gui.domain.models import AccountProfile, OAuthClient, ProviderType
 from cloudsync_gui.infrastructure.credentials import KeyringCredentialStore
-from cloudsync_gui.infrastructure.locations import private_data_roots
+from cloudsync_gui.infrastructure.locations import (
+    application_directories,
+    private_data_roots,
+)
+from cloudsync_gui.infrastructure.permissions import (
+    InsecureLocationError,
+    enforce_private_trees,
+)
 from cloudsync_gui.infrastructure.persistence import (
     AccountStorageError,
     TomlAccountRepository,
@@ -52,6 +59,14 @@ def main() -> int:
     """Run the application and return its exit code."""
     app = QApplication(sys.argv)
     configure_application(app)
+
+    # Before anything is read or written: whatever an engine or an older
+    # version created with looser permissions becomes private again.
+    try:
+        enforce_private_trees(application_directories())
+        insecure_location = None
+    except InsecureLocationError as error:
+        insecure_location = error
 
     accounts = TomlAccountRepository()
     runner = QtProcessRunner()
@@ -197,6 +212,16 @@ def main() -> int:
     window.account_created.connect(save_account)
     window.account_removal_requested.connect(remove_account)
     window.show()
+
+    if insecure_location is not None:
+        QMessageBox.warning(
+            window,
+            window.tr("Settings are not private"),
+            window.tr(
+                "CloudSync GUI could not make its settings private: {error}\n\n"
+                "Other users of this computer might be able to read them."
+            ).format(error=insecure_location),
+        )
 
     try:
         accounts.list_all()

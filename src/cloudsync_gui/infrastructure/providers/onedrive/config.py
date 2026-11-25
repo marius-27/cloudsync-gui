@@ -13,6 +13,10 @@ from pathlib import Path, PurePosixPath
 
 from cloudsync_gui.domain.models import AccountId, CloudAccount, SyncDirection
 from cloudsync_gui.infrastructure.locations import remove_account_directory
+from cloudsync_gui.infrastructure.permissions import (
+    make_private_directory,
+    write_private_file,
+)
 
 CONFIG_FILE_NAME = "config"
 DATABASE_FILE_NAME = "items.sqlite3"
@@ -146,19 +150,14 @@ class OneDriveConfigStore:
         atomically so the client never reads a half-written configuration.
         """
         directory = self.config_dir(account_id)
-        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        directory.chmod(0o700)
+        make_private_directory(directory, private_from=self._root)
 
         config_file = directory / CONFIG_FILE_NAME
         previous = parse_config(config_file.read_text()) if config_file.exists() else {}
         has_synced = (directory / DATABASE_FILE_NAME).exists()
         sync_dir_changed = previous.get("sync_dir") not in (None, str(config.sync_dir))
 
-        temporary = directory / f".{CONFIG_FILE_NAME}.tmp"
-        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(descriptor, "w") as file:
-            file.write(config.render())
-        os.replace(temporary, config_file)
+        write_private_file(config_file, config.render())
 
         return ConfigWriteResult(
             config_dir=directory,

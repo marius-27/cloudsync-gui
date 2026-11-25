@@ -23,6 +23,10 @@ from cloudsync_gui.domain.models import (
     SyncDirection,
     SyncTarget,
 )
+from cloudsync_gui.infrastructure.permissions import (
+    make_private_directory,
+    write_private_file,
+)
 
 ACCOUNTS_FILE_VERSION = 1
 """Increased whenever the file layout changes, so old files can be migrated."""
@@ -175,17 +179,9 @@ class TomlAccountRepository(AccountRepository):
             "accounts": [profile_to_record(p) for p in profiles.values()],
         }
         text = tomli_w.dumps(document)
-        self._path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        temporary = self._path.with_name(f".{self._path.name}.tmp")
         try:
-            descriptor = os.open(
-                temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600
-            )
-            with os.fdopen(descriptor, "w", encoding="utf-8") as file:
-                file.write(text)
-                file.flush()
-                os.fsync(file.fileno())
-            os.replace(temporary, self._path)
+            make_private_directory(self._path.parent, private_from=self._path.parent)
+            write_private_file(self._path, text)
         except OSError as error:
             raise AccountStorageError(f"Cannot save {self._path}: {error}") from error
         self._profiles = profiles
