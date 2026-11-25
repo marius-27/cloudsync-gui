@@ -1,14 +1,21 @@
 """Coordinates synchronizations without knowing which engine runs them."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Iterable
 
 from cloudsync_gui.application.errors import (
+    ApplicationError,
     EngineNotInstalledError,
     SyncAlreadyRunningError,
     UnsupportedEngineVersionError,
 )
 from cloudsync_gui.domain.contracts import CloudProvider
-from cloudsync_gui.domain.models import CloudAccount, ProviderType, SyncStatus
+from cloudsync_gui.domain.models import (
+    AccountId,
+    AccountProfile,
+    CloudAccount,
+    ProviderType,
+    SyncStatus,
+)
 
 type ProviderResolver = Callable[[ProviderType], CloudProvider]
 """Returns the provider that handles a given cloud service."""
@@ -35,6 +42,30 @@ class SyncService:
             SyncAlreadyRunningError: The account is already synchronizing.
         """
         self._ready_provider(account).start_sync(account)
+
+    def start_automatically(
+        self,
+        profiles: Iterable[AccountProfile],
+        *,
+        providers: Collection[ProviderType] | None = None,
+    ) -> dict[AccountId, ApplicationError]:
+        """Start every profile marked to start with the application.
+
+        One account that cannot start does not keep the others from doing so:
+        each failure is returned, keyed by account, instead of raised.
+        ``providers`` limits this to services with a continuous mode.
+        """
+        failures: dict[AccountId, ApplicationError] = {}
+        for profile in profiles:
+            if not profile.start_automatically:
+                continue
+            if providers is not None and profile.provider not in providers:
+                continue
+            try:
+                self.start(profile.account)
+            except ApplicationError as error:
+                failures[profile.id] = error
+        return failures
 
     def sync_now(self, account: CloudAccount) -> None:
         """Synchronize ``account`` once (a manual synchronization).

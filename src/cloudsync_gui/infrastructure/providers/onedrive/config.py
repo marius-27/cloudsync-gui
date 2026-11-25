@@ -25,6 +25,9 @@ DATABASE_FILE_NAME = "items.sqlite3"
 MINIMUM_MONITOR_INTERVAL = 300
 """Seconds; the client enforces this minimum in monitor mode."""
 
+MONITOR_LOG_FREQUENCY = 1
+"""Monitor cycles between two progress reports (accepted by client v2.5.12)."""
+
 DEFAULT_BIG_DELETE_THRESHOLD = 1000
 """The client's own default for classify_as_big_delete."""
 
@@ -82,6 +85,10 @@ class OneDriveConfig:
         settings: dict[str, str] = {
             "sync_dir": str(self.sync_dir),
             "monitor_interval": str(self.monitor_interval),
+            # Report every monitor cycle: the client's default (12) prints the
+            # start and end of only one cycle in twelve, which would leave the
+            # account's status out of date for an hour.
+            "monitor_log_frequency": str(MONITOR_LOG_FREQUENCY),
             "classify_as_big_delete": str(self.classify_as_big_delete),
         }
         if self.direction is SyncDirection.DOWNLOAD_ONLY:

@@ -3,7 +3,7 @@
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Signal
+from PySide6.QtCore import QSize, Signal, SignalInstance
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
@@ -46,6 +46,8 @@ class MainWindow(QMainWindow):
     """Emitted when the user finishes the wizard, with the new AccountProfile
     and the user's own OAuthClient (or None). The client is passed apart
     because, unlike the profile, its secret must not be saved with it."""
+    start_sync_requested = Signal(object)
+    """Emitted with the AccountProfile to synchronize continuously."""
     sync_now_requested = Signal(object)
     """Emitted with the AccountProfile the user wants to synchronize once."""
     reauthentication_requested = Signal(object)
@@ -75,6 +77,7 @@ class MainWindow(QMainWindow):
         self.resize(DEFAULT_SIZE)
 
         self.add_account_action = self._create_add_account_action()
+        self.start_sync_action = self._create_start_sync_action()
         self.sync_now_action = self._create_sync_now_action()
         self.sign_in_again_action = self._create_sign_in_again_action()
         self.remove_account_action = self._create_remove_account_action()
@@ -120,6 +123,41 @@ class MainWindow(QMainWindow):
         _discard(wizard)
         if profile is not None:
             self.account_created.emit(profile, client)
+
+    def start_sync(self) -> None:
+        """Ask which account to keep synchronized continuously."""
+        self._choose_account_for(
+            self.start_sync_requested,
+            title=self.tr("Start Synchronizing"),
+            prompt=self.tr(
+                "Choose the account to keep synchronized. Changes on either side "
+                "are synchronized until you stop it or quit."
+            ),
+            action=self.tr("Start"),
+            empty=self.tr("There is no account to synchronize."),
+        )
+
+    def _choose_account_for(
+        self,
+        signal: SignalInstance,
+        *,
+        title: str,
+        prompt: str,
+        action: str,
+        empty: str,
+    ) -> None:
+        profiles = self._list_accounts()
+        if not profiles:
+            QMessageBox.information(self, title, empty)
+            return
+        dialog = SelectAccountDialog(
+            profiles, title=title, prompt=prompt, action=action, parent=self
+        )
+        accepted = dialog.exec() == SelectAccountDialog.DialogCode.Accepted
+        profile = dialog.selected_profile
+        _discard(dialog)
+        if accepted:
+            signal.emit(profile)
 
     def sync_now(self) -> None:
         """Ask which account to synchronize once, right now."""
@@ -215,6 +253,11 @@ class MainWindow(QMainWindow):
         _discard(dialog)
         return result or AuthorizationResult.failure(self.tr("Sign-in was cancelled."))
 
+    def _create_start_sync_action(self) -> QAction:
+        action = QAction(self.tr("S&tart Synchronizing…"), self)
+        action.triggered.connect(self.start_sync)
+        return action
+
     def _create_sync_now_action(self) -> QAction:
         action = QAction(self.tr("&Synchronize Now…"), self)
         action.setShortcut(QKeySequence.StandardKey.Refresh)
@@ -276,6 +319,7 @@ class MainWindow(QMainWindow):
     def _build_menus(self) -> None:
         file_menu = self.menuBar().addMenu(self.tr("&File"))
         file_menu.addAction(self.add_account_action)
+        file_menu.addAction(self.start_sync_action)
         file_menu.addAction(self.sync_now_action)
         file_menu.addSeparator()
         file_menu.addAction(self.sign_in_again_action)

@@ -64,3 +64,15 @@ def test_synchronize_now_without_accounts(qtbot: QtBot) -> None:
     ):
         window.sync_now_action.trigger()
     information.assert_called_once()
+
+
+def test_start_synchronizing_emits_the_chosen_account(qtbot: QtBot) -> None:
+    window = make_window(qtbot, PROFILES)
+    with (
+        patch.object(
+            SelectAccountDialog, "exec", return_value=QDialog.DialogCode.Accepted
+        ),
+        qtbot.waitSignal(window.start_sync_requested) as blocker,
+    ):
+        window.start_sync_action.trigger()
+    assert blocker.args == [PROFILES[0]]

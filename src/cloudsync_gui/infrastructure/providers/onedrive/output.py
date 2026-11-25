@@ -14,6 +14,9 @@ class OneDriveEvent(StrEnum):
 
     SYNC_STARTED = "sync_started"
     SYNC_COMPLETED = "sync_completed"
+    ACTIVITY = "activity"
+    """Files are being transferred or a local change was noticed, possibly
+    between two monitor cycles, where no completion message follows."""
 
 
 _MARKERS: tuple[tuple[str, OneDriveEvent], ...] = (
@@ -24,15 +27,32 @@ _MARKERS: tuple[tuple[str, OneDriveEvent], ...] = (
 )
 
 
+_ACTIVITY_PREFIXES = (
+    "[M] ",
+    "Uploading",
+    "Downloading",
+    "Deleting local",
+    "Deleting online",
+    "Deleting item from Microsoft OneDrive",
+)
+"""Line beginnings of client v2.5.12 for transfers and noticed local changes
+("[M] Local file changed: …", "Uploading new file: …", "Downloading file: …",
+"Deleting local file: …"), checked in the binary."""
+
+
 def classify_line(text: str) -> OneDriveEvent | None:
     """Return the event a log line announces, or None for ordinary lines.
 
-    Matching looks for the message anywhere in the line, so a timestamp or
-    other prefix added by the client does not prevent recognition.
+    Cycle messages are looked for anywhere in the line, so a timestamp or
+    other prefix added by the client does not prevent recognition; activity
+    is recognised by how the (stripped) line begins.
     """
     for marker, event in _MARKERS:
         if marker in text:
             return event
+    stripped = text.lstrip()
+    if stripped.startswith(_ACTIVITY_PREFIXES):
+        return OneDriveEvent.ACTIVITY
     return None
 
 

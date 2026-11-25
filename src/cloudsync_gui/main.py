@@ -261,6 +261,23 @@ def main() -> int:
         except ApplicationError as error:
             QMessageBox.warning(window, window.tr("Cannot synchronize"), str(error))
 
+    def start_sync(profile: AccountProfile) -> None:
+        try:
+            sync.start(profile.account)
+        except ApplicationError as error:
+            QMessageBox.warning(window, window.tr("Cannot synchronize"), str(error))
+
+    def start_automatically() -> None:
+        try:
+            profiles = accounts.list_all()
+        except AccountStorageError:
+            return
+        # Only OneDrive has a continuous mode so far; Google Drive's comes
+        # with its scheduler (stages 10 and 11).
+        failures = sync.start_automatically(profiles, providers={ProviderType.ONEDRIVE})
+        for account_id, error in failures.items():
+            log.warning("Account %s did not start: %s", account_id, error)
+
     status_listeners.append(show_status)
 
     asked_to_sign_in: set[AccountId] = set()
@@ -296,6 +313,7 @@ def main() -> int:
     window.account_created.connect(save_account)
     window.account_removal_requested.connect(remove_account)
     window.sync_now_requested.connect(sync_now)
+    window.start_sync_requested.connect(start_sync)
     window.reauthentication_requested.connect(
         lambda profile: sign_in(profile, renew=True)
     )
@@ -318,6 +336,9 @@ def main() -> int:
             window, window.tr("Accounts could not be loaded"), str(error)
         )
 
+    # Background synchronization starts once the window is up and the event
+    # loop runs, so its first status messages have somewhere to appear.
+    QTimer.singleShot(0, start_automatically)
     return app.exec()
 
 

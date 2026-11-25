@@ -1,5 +1,6 @@
 """Test doubles that stand in for real sync engines and processes."""
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from cloudsync_gui.domain.contracts import CloudProvider, CredentialStore
@@ -157,3 +158,30 @@ class InMemoryCredentialStore(CredentialStore):
 
     def delete(self, key: CredentialKey) -> None:
         self.secrets.pop(key, None)
+
+
+class FakeScheduler:
+    """Collects scheduled callbacks; the test decides when time has passed."""
+
+    def __init__(self) -> None:
+        self.pending: list[tuple[float, Callable[[], None]]] = []
+        self.cancelled = 0
+
+    def __call__(
+        self, seconds: float, callback: Callable[[], None]
+    ) -> Callable[[], None]:
+        entry = (seconds, callback)
+        self.pending.append(entry)
+
+        def cancel() -> None:
+            if entry in self.pending:
+                self.pending.remove(entry)
+                self.cancelled += 1
+
+        return cancel
+
+    def run_all(self) -> None:
+        """As if every delay had passed."""
+        due, self.pending = self.pending, []
+        for _, callback in due:
+            callback()

@@ -35,6 +35,7 @@ class TestOneDriveConfig:
         assert parse_config(text) == {
             "sync_dir": str(SYNC_DIR),
             "monitor_interval": "300",
+            "monitor_log_frequency": "1",
             "classify_as_big_delete": "1000",
         }
 

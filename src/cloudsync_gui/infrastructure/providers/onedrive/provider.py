@@ -43,6 +43,11 @@ from cloudsync_gui.infrastructure.providers.onedrive.output import (
     is_authentication_failure,
     is_resync_request,
 )
+from cloudsync_gui.infrastructure.timers import Cancel, Scheduler, qt_schedule
+
+QUIET_PERIOD = 10.0
+"""Seconds without transfers after which changes between monitor cycles
+count as synchronized (the client reports no end for them)."""
 
 RESYNC_REQUIRED = (
     "OneDrive needs a full resynchronization of this account (its settings or "
@@ -86,8 +91,10 @@ class OneDriveProvider(CloudProvider):
         clock: Clock = utc_now,
         on_status_changed: StatusListener | None = None,
         protected_folders: Sequence[Path] | None = None,
+        schedule: Scheduler = qt_schedule,
     ) -> None:
         self._runner = runner
+        self._schedule = schedule
         self._protected_folders = (
             tuple(protected_folders)
             if protected_folders is not None
@@ -102,6 +109,10 @@ class OneDriveProvider(CloudProvider):
         self._processes: dict[AccountId, ProcessHandle] = {}
         self._sign_in_lost: set[AccountId] = set()
         self._resync_requested: set[AccountId] = set()
+        self._in_cycle: set[AccountId] = set()
+        """Accounts in a monitor cycle the client reports the end of."""
+        self._quiet_timers: dict[AccountId, Cancel] = {}
+        """For activity between cycles, which has no end message."""
 
     @property
     def provider_type(self) -> ProviderType:
@@ -207,20 +218,51 @@ class OneDriveProvider(CloudProvider):
         if event is None or status is None:
             return
 
-        if event is OneDriveEvent.SYNC_STARTED and status.can_transition_to(
-            SyncState.SYNCING
-        ):
-            self._set(status.transition_to(SyncState.SYNCING))
+        if event is OneDriveEvent.SYNC_STARTED:
+            self._in_cycle.add(account_id)
+            self._cancel_quiet_timer(account_id)
+            if status.can_transition_to(SyncState.SYNCING):
+                self._set(status.transition_to(SyncState.SYNCING))
         elif event is OneDriveEvent.SYNC_COMPLETED:
+            self._in_cycle.discard(account_id)
+            self._cancel_quiet_timer(account_id)
             if status.state is SyncState.SYNCING:
                 self._set(status.finish_sync(self._clock()))
             elif status.state is SyncState.STARTING:
                 # The start message can be missed; the completion still counts.
                 syncing = status.transition_to(SyncState.SYNCING)
                 self._set(syncing.finish_sync(self._clock()))
+        elif event is OneDriveEvent.ACTIVITY:
+            if status.state in (SyncState.IDLE, SyncState.STARTING):
+                self._set(status.transition_to(SyncState.SYNCING))
+            if account_id not in self._in_cycle:
+                self._restart_quiet_timer(account_id)
+
+    def _restart_quiet_timer(self, account_id: AccountId) -> None:
+        """Count the account as up to date once it has been quiet a while."""
+        self._cancel_quiet_timer(account_id)
+
+        def quiet() -> None:
+            self._quiet_timers.pop(account_id, None)
+            status = self._statuses.get(account_id)
+            if (
+                status is not None
+                and status.state is SyncState.SYNCING
+                and account_id not in self._in_cycle
+            ):
+                self._set(status.finish_sync(self._clock()))
+
+        self._quiet_timers[account_id] = self._schedule(QUIET_PERIOD, quiet)
+
+    def _cancel_quiet_timer(self, account_id: AccountId) -> None:
+        cancel = self._quiet_timers.pop(account_id, None)
+        if cancel is not None:
+            cancel()
 
     def _on_finished(self, account_id: AccountId, result: ProcessResult) -> None:
         self._processes.pop(account_id, None)
+        self._cancel_quiet_timer(account_id)
+        self._in_cycle.discard(account_id)
         status = self._statuses.get(account_id, SyncStatus(account_id=account_id))
 
         if result.exit_status is ExitStatus.STOPPED or result.succeeded:

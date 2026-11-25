@@ -29,7 +29,7 @@ from cloudsync_gui.infrastructure.providers.onedrive import (
     OneDriveProvider,
     classify_line,
 )
-from tests.fakes import FakeProcessRunner
+from tests.fakes import FakeProcessRunner, FakeScheduler
 
 EXECUTABLE = Path("/usr/bin/onedrive")
 INSTALLED = ClientDetection(
@@ -50,7 +50,8 @@ START = datetime(2026, 11, 25, 10, 0, tzinfo=UTC)
             OneDriveEvent.SYNC_STARTED,
         ),
         ("[10:00] Starting a sync with Microsoft OneDrive", OneDriveEvent.SYNC_STARTED),
-        ("Uploading new file: notes.txt ... done", None),
+        ("Uploading new file: notes.txt ... done", OneDriveEvent.ACTIVITY),
+        ("Remaining free space on OneDrive: 5 GiB", None),
     ],
 )
 def test_classify_line(line: str, event: OneDriveEvent | None) -> None:
@@ -62,6 +63,7 @@ class Harness:
 
     def __init__(self, root: Path, detection: ClientDetection = INSTALLED) -> None:
         self.runner = FakeProcessRunner()
+        self.scheduler = FakeScheduler()
         self.store = OneDriveConfigStore(root / "config")
         self.changes: list[SyncStatus] = []
         times: Iterator[datetime] = (START + timedelta(minutes=i) for i in range(100))
@@ -72,6 +74,7 @@ class Harness:
             clock=lambda: next(times),
             on_status_changed=self.changes.append,
             protected_folders=(root / "private",),
+            schedule=self.scheduler,
         )
         self.account = CloudAccount(
             id=AccountId("personal"),
