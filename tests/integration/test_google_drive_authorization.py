@@ -40,7 +40,9 @@ def session(
     rclone = tmp_path / "rclone"
     rclone.write_text(SIMULATED_RCLONE)
     rclone.chmod(0o755)
-    store = RcloneConfigStore(tmp_path / "config", tmp_path / "state")
+    store = RcloneConfigStore(
+        tmp_path / "config", tmp_path / "state", tmp_path / "cache"
+    )
     authorization = GoogleDriveAuthorization(
         google_account, runner=QtProcessRunner(), config_store=store, executable=rclone
     )
@@ -70,7 +72,9 @@ def test_cancel_stops_rclone_while_it_waits_for_the_browser(
     rclone = tmp_path / "slow-rclone"
     rclone.write_text(SIMULATED_RCLONE)
     rclone.chmod(0o755)
-    store = RcloneConfigStore(tmp_path / "config", tmp_path / "state")
+    store = RcloneConfigStore(
+        tmp_path / "config", tmp_path / "state", tmp_path / "cache"
+    )
     authorization = GoogleDriveAuthorization(
         google_account, runner=QtProcessRunner(), config_store=store, executable=rclone
     )

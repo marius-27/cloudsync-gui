@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from cloudsync_gui.application.accounts import AuthorizationSession
 from cloudsync_gui.domain.models import AccountProfile, OAuthClient, ProviderType
+from cloudsync_gui.infrastructure.locations import private_data_roots
 from cloudsync_gui.infrastructure.persistence import (
     AccountStorageError,
     TomlAccountRepository,
@@ -51,7 +52,9 @@ def main() -> int:
         except AccountStorageError:
             return []
 
-    window = MainWindow(list_accounts=list_accounts)
+    window = MainWindow(
+        list_accounts=list_accounts, protected_folders=private_data_roots()
+    )
 
     def save_account(profile: AccountProfile, client: OAuthClient | None) -> None:
         try:

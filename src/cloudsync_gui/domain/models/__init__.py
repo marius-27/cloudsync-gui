@@ -10,7 +10,11 @@ from cloudsync_gui.domain.models.profile import AccountProfile, new_account_id
 from cloudsync_gui.domain.models.provider import ProviderType
 from cloudsync_gui.domain.models.storage import StorageUsage
 from cloudsync_gui.domain.models.sync_status import SyncState, SyncStatus
-from cloudsync_gui.domain.models.sync_target import SyncDirection, SyncTarget
+from cloudsync_gui.domain.models.sync_target import (
+    SyncDirection,
+    SyncTarget,
+    paths_overlap,
+)
 
 __all__ = [
     "GOOGLE_CLIENT_ID_SUFFIX",
@@ -26,4 +30,5 @@ __all__ = [
     "SyncStatus",
     "SyncTarget",
     "new_account_id",
+    "paths_overlap",
 ]

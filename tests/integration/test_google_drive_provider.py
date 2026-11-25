@@ -44,7 +44,9 @@ def test_fetch_storage_through_real_process(
     rclone.write_text(SIMULATED_RCLONE)
     rclone.chmod(0o755)
 
-    store = RcloneConfigStore(tmp_path / "config", tmp_path / "state")
+    store = RcloneConfigStore(
+        tmp_path / "config", tmp_path / "state", tmp_path / "cache"
+    )
     provider = GoogleDriveProvider(
         QtProcessRunner(),
         store,

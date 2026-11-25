@@ -12,6 +12,7 @@ from cloudsync_gui.infrastructure.providers.google_drive import (
     DriveScope,
     DriveSettings,
     GoogleDriveCommandBuilder,
+    RcloneAccountFiles,
     RcloneConfigStore,
     default_config_root,
     default_state_root,
@@ -25,7 +26,9 @@ CLIENT_ID = "123-abc.apps.googleusercontent.com"
 
 @pytest.fixture
 def store(tmp_path: Path) -> RcloneConfigStore:
-    return RcloneConfigStore(tmp_path / "config", tmp_path / "state")
+    return RcloneConfigStore(
+        tmp_path / "config", tmp_path / "state", tmp_path / "cache"
+    )
 
 
 def add_token(store: RcloneConfigStore, account: AccountId) -> None:
@@ -158,15 +161,19 @@ class TestConfigStore:
 
 class TestCommands:
     CONFIG = Path("/home/u/.config/cloudsync-gui/rclone/work/rclone.conf")
+    CACHE = Path("/home/u/.cache/cloudsync-gui/rclone/work")
+    FILES = RcloneAccountFiles(config_file=CONFIG, cache_dir=CACHE)
 
     @pytest.fixture
     def builder(self) -> GoogleDriveCommandBuilder:
         return GoogleDriveCommandBuilder(Path("/usr/bin/rclone"))
 
     def test_about(self, builder: GoogleDriveCommandBuilder) -> None:
-        assert list(builder.about(self.CONFIG).arguments) == [
+        assert list(builder.about(self.FILES).arguments) == [
             "--config",
             str(self.CONFIG),
+            "--cache-dir",
+            str(self.CACHE),
             "--ask-password=false",
             "about",
             "gdrive:",
@@ -177,7 +184,7 @@ class TestCommands:
         self, builder: GoogleDriveCommandBuilder
     ) -> None:
         arguments = builder.list_folders(
-            self.CONFIG, PurePosixPath("/My Docs")
+            self.FILES, PurePosixPath("/My Docs")
         ).arguments
         assert "gdrive:/My Docs" in arguments
         assert "--dirs-only" in arguments
@@ -186,8 +193,8 @@ class TestCommands:
         self, builder: GoogleDriveCommandBuilder
     ) -> None:
         for spec in (
-            builder.about(self.CONFIG),
-            builder.list_folders(self.CONFIG, PurePosixPath("/")),
+            builder.about(self.FILES),
+            builder.list_folders(self.FILES, PurePosixPath("/")),
         ):
             assert not FORBIDDEN_SUBCOMMANDS.intersection(spec.arguments)
             assert not FORBIDDEN_OPTIONS.intersection(spec.arguments)
@@ -201,7 +208,18 @@ class TestCommands:
         with pytest.raises(ValueError):
             GoogleDriveCommandBuilder(Path("rclone"))
         with pytest.raises(ValueError):
-            builder.about(Path("rclone.conf"))
+            builder.about(RcloneAccountFiles(Path("rclone.conf"), self.CACHE))
+        with pytest.raises(ValueError):
+            builder.about(RcloneAccountFiles(self.CONFIG, Path("cache")))
+
+    def test_user_rclone_variables_are_never_inherited(
+        self, builder: GoogleDriveCommandBuilder
+    ) -> None:
+        for spec in (
+            builder.about(self.FILES),
+            builder.list_folders(self.FILES, PurePosixPath("/")),
+        ):
+            assert spec.removed_environment_prefixes == ("RCLONE_",)
 
 
 class TestAboutParsing:

@@ -226,3 +226,27 @@ def test_summary_names_the_google_client(qtbot: QtBot, tmp_path: Path) -> None:
     text = wizard.summary_page.summary_label.text()
     assert CLIENT_ID in text
     assert "GOCSPX-secret" not in text
+
+
+# --- private data is never synchronized ------------------------------------
+
+
+@pytest.mark.parametrize("folder", [".config", ".config/onedrive", "."])
+def test_folder_with_private_data_is_refused(
+    qtbot: QtBot, tmp_path: Path, folder: str
+) -> None:
+    wizard = AccountWizard(
+        ProviderType.ONEDRIVE,
+        home=tmp_path,
+        protected_folders=[tmp_path / ".config"],
+        clock=lambda: NOW,
+    )
+    qtbot.addWidget(wizard)
+    page = wizard.details_page
+    page.folder_edit.setText(str(tmp_path / folder))
+    assert not page.isComplete()
+    assert "~/.config" in page.error_label.text()
+    assert wizard.profile() is None
+
+    page.folder_edit.setText(str(tmp_path / "OneDrive"))
+    assert page.isComplete()

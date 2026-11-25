@@ -1,6 +1,7 @@
 """OneDriveProvider driven by a fake process runner: no process is started."""
 
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 
@@ -70,6 +71,7 @@ class Harness:
             detect=lambda: detection,
             clock=lambda: next(times),
             on_status_changed=self.changes.append,
+            protected_folders=(root / "private",),
         )
         self.account = CloudAccount(
             id=AccountId("personal"),
@@ -279,3 +281,20 @@ def test_engine_detection_is_cached_until_refreshed(tmp_path: Path) -> None:
     assert len(calls) == 1
     provider.refresh_engine()
     assert len(calls) == 2
+
+
+@pytest.mark.parametrize("folder", ["private", "private/notes", "."])
+def test_folder_with_private_data_is_never_synced(
+    harness: Harness, tmp_path: Path, folder: str
+) -> None:
+    (tmp_path / "private").mkdir()
+    harness.account = replace(
+        harness.account,
+        sync_target=replace(
+            harness.account.sync_target, local_path=(tmp_path / folder).absolute()
+        ),
+    )
+    harness.provider.start_sync(harness.account)
+    assert harness.state() is SyncState.ERROR
+    assert "private" in (harness.status().error_message or "")
+    assert harness.runner.runs == []

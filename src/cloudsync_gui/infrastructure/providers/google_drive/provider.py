@@ -163,7 +163,7 @@ class GoogleDriveProvider(CloudProvider):
                 on_result(StorageResult(None, str(error)))
 
         spec = GoogleDriveCommandBuilder(detection.executable).about(
-            self._config_store.config_file(account.id)
+            self._config_store.files(account.id)
         )
         self._runner.start(spec, on_output=collect, on_finished=finished)
 

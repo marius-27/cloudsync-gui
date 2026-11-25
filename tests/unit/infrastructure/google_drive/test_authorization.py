@@ -23,6 +23,7 @@ from cloudsync_gui.infrastructure.providers.google_drive import (
     DriveSettings,
     GoogleDriveAuthorization,
     GoogleDriveCommandBuilder,
+    RcloneAccountFiles,
     RcloneConfigStore,
     authorization_blob,
     parse_token,
@@ -48,6 +49,11 @@ def decode_blob(blob: str) -> object:
     return json.loads(base64.urlsafe_b64decode(blob + "=" * (-len(blob) % 4)))
 
 
+def blob_of(arguments: tuple[str, ...]) -> object:
+    """The options passed right after ``authorize drive``."""
+    return decode_blob(arguments[arguments.index("authorize") + 2])
+
+
 class Recorder:
     def __init__(self) -> None:
         self.urls: list[str] = []
@@ -61,7 +67,9 @@ def runner() -> FakeProcessRunner:
 
 @pytest.fixture
 def store(tmp_path: Path) -> RcloneConfigStore:
-    return RcloneConfigStore(tmp_path / "config", tmp_path / "state")
+    return RcloneConfigStore(
+        tmp_path / "config", tmp_path / "state", tmp_path / "cache"
+    )
 
 
 def make_session(
@@ -110,14 +118,21 @@ def stored_token(store: RcloneConfigStore, account: CloudAccount) -> str | None:
 
 
 def test_authorize_command(tmp_path: Path) -> None:
-    config = tmp_path / "rclone.conf"
+    files = RcloneAccountFiles(tmp_path / "rclone.conf", tmp_path / "cache")
     spec = GoogleDriveCommandBuilder(EXECUTABLE).authorize(
-        config, DriveSettings(scope=DriveScope.READ_ONLY)
+        files, DriveSettings(scope=DriveScope.READ_ONLY)
     )
-    assert spec.arguments[:3] == ("--config", str(config), "--ask-password=false")
-    assert spec.arguments[3:5] == ("authorize", "drive")
+    assert spec.arguments[:5] == (
+        "--config",
+        str(files.config_file),
+        "--cache-dir",
+        str(files.cache_dir),
+        "--ask-password=false",
+    )
+    assert spec.arguments[5:7] == ("authorize", "drive")
     assert spec.arguments[-1] == "--auth-no-open-browser"
-    assert decode_blob(spec.arguments[5]) == {"scope": "drive.readonly"}
+    assert blob_of(spec.arguments) == {"scope": "drive.readonly"}
+    assert spec.removed_environment_prefixes == ("RCLONE_",)
     assert not FORBIDDEN_SUBCOMMANDS.intersection(spec.arguments)
     assert not FORBIDDEN_OPTIONS.intersection(spec.arguments)
 
@@ -215,7 +230,7 @@ def test_download_only_account_asks_for_read_only_access(
         ),
     )
     start(make_session(account, runner, store))
-    assert decode_blob(runner.last.spec.arguments[5]) == {"scope": "drive.readonly"}
+    assert blob_of(runner.last.spec.arguments) == {"scope": "drive.readonly"}
 
 
 def test_already_signed_in_account_finishes_without_a_process(
@@ -322,7 +337,7 @@ def test_sign_in_uses_the_accounts_own_client(
     )
     store.write(google_account.id, DriveSettings.with_client(DriveScope.FULL, client))
     start(session)
-    assert decode_blob(runner.last.spec.arguments[5]) == {
+    assert blob_of(runner.last.spec.arguments) == {
         "scope": "drive",
         "client_id": "123-abc.apps.googleusercontent.com",
         "client_secret": "GOCSPX-s",

@@ -135,11 +135,13 @@ class GoogleDriveAuthorization(AuthorizationSession):
             settings = settings_for(
                 self._account, self._config_store.client(self._account.id)
             )
-            config_file = self._config_store.write(self._account.id, settings)
+            self._config_store.write(self._account.id, settings)
             if self._config_store.has_token(self._account.id):
                 on_finished(AuthorizationResult.success())
                 return
-            spec = self._builder.authorize(config_file, settings)
+            spec = self._builder.authorize(
+                self._config_store.files(self._account.id), settings
+            )
         except (OSError, ValueError) as error:
             on_finished(
                 AuthorizationResult.failure(f"Could not prepare the sign-in: {error}")

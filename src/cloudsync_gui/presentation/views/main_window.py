@@ -1,6 +1,7 @@
 """The application's main window."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from pathlib import Path
 
 from PySide6.QtCore import QSize, Signal
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence
@@ -51,9 +52,11 @@ class MainWindow(QMainWindow):
         parent: QWidget | None = None,
         *,
         list_accounts: Callable[[], list[AccountProfile]] = list,
+        protected_folders: Sequence[Path] = (),
     ) -> None:
         super().__init__(parent)
         self._list_accounts = list_accounts
+        self._protected_folders = tuple(protected_folders)
         self.setObjectName("mainWindow")
         self.setMinimumSize(MINIMUM_SIZE)
         self.resize(DEFAULT_SIZE)
@@ -89,7 +92,12 @@ class MainWindow(QMainWindow):
         if not accepted or provider is None:
             return
 
-        wizard = AccountWizard(provider, self._list_accounts(), parent=self)
+        wizard = AccountWizard(
+            provider,
+            self._list_accounts(),
+            protected_folders=self._protected_folders,
+            parent=self,
+        )
         accepted = wizard.exec() == AccountWizard.DialogCode.Accepted
         profile = wizard.profile() if accepted else None
         client = wizard.oauth_client() if accepted else None

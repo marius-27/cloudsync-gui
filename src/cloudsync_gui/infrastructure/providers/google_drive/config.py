@@ -109,6 +109,24 @@ def default_state_root() -> Path:
     )
 
 
+def default_cache_root() -> Path:
+    """``$XDG_CACHE_HOME/cloudsync-gui/rclone``, usually ``~/.cache/...``.
+
+    Without it every account would share rclone's ``~/.cache/rclone``.
+    """
+    return (
+        _xdg_dir("XDG_CACHE_HOME", Path.home() / ".cache") / "cloudsync-gui" / "rclone"
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class RcloneAccountFiles:
+    """Where rclone keeps one account's data; passed to every command."""
+
+    config_file: Path
+    cache_dir: Path
+
+
 def _new_parser() -> configparser.RawConfigParser:
     # Raw: no "%" interpolation, which would corrupt tokens containing "%".
     return configparser.RawConfigParser()
@@ -118,17 +136,32 @@ class RcloneConfigStore:
     """Creates and updates each account's rclone configuration file."""
 
     def __init__(
-        self, config_root: Path | None = None, state_root: Path | None = None
+        self,
+        config_root: Path | None = None,
+        state_root: Path | None = None,
+        cache_root: Path | None = None,
     ) -> None:
         self._config_root = config_root or default_config_root()
         self._state_root = state_root or default_state_root()
-        for root in (self._config_root, self._state_root):
+        self._cache_root = cache_root or default_cache_root()
+        for root in (self._config_root, self._state_root, self._cache_root):
             if not root.is_absolute():
                 raise ValueError(f"Root directories must be absolute: {root}")
 
     def config_file(self, account_id: AccountId) -> Path:
         """The file passed to rclone as ``--config``."""
         return self._config_root / self._checked(account_id) / CONFIG_FILE_NAME
+
+    def cache_dir(self, account_id: AccountId) -> Path:
+        """The directory passed to rclone as ``--cache-dir``."""
+        return self._cache_root / self._checked(account_id)
+
+    def files(self, account_id: AccountId) -> RcloneAccountFiles:
+        """Everything a command needs to stay within the account's own data."""
+        return RcloneAccountFiles(
+            config_file=self.config_file(account_id),
+            cache_dir=self.cache_dir(account_id),
+        )
 
     def workdir(self, account_id: AccountId) -> Path:
         """The directory passed to ``rclone bisync`` as ``--workdir``."""

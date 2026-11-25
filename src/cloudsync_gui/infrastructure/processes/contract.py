@@ -27,6 +27,13 @@ class ProcessSpec:
     working_directory: Path | None = None
     environment: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     """Extra variables added to the inherited environment."""
+    removed_environment_prefixes: tuple[str, ...] = ()
+    """Inherited variables whose names start with one of these are dropped.
+
+    Some engines read settings from the environment (rclone turns every
+    ``RCLONE_*`` variable into an option, even a whole remote), so the
+    user's shell settings could otherwise change what a command does.
+    """
 
     def __post_init__(self) -> None:
         if not self.program.is_absolute():
@@ -35,6 +42,10 @@ class ProcessSpec:
             raise TypeError("Arguments must be a tuple of strings")
         if any("\0" in argument for argument in self.arguments):
             raise ValueError("Arguments must not contain NUL characters")
+        if not isinstance(self.removed_environment_prefixes, tuple) or not all(
+            self.removed_environment_prefixes
+        ):
+            raise ValueError("Removed environment prefixes must be non-empty strings")
         if (
             self.working_directory is not None
             and not self.working_directory.is_absolute()

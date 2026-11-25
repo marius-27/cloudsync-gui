@@ -30,6 +30,7 @@ from cloudsync_gui.domain.models import (
     SyncDirection,
     SyncTarget,
     new_account_id,
+    paths_overlap,
 )
 from cloudsync_gui.domain.models.profile import MAX_DISPLAY_NAME_LENGTH
 from cloudsync_gui.presentation.labels import provider_label
@@ -83,8 +84,10 @@ class DetailsPage(QWizardPage):
         provider: ProviderType,
         existing: Sequence[AccountProfile],
         home: Path,
+        protected: Sequence[Path] = (),
     ) -> None:
         super().__init__()
+        self._protected = tuple(path.resolve() for path in protected)
         self.setTitle(self.tr("Account details"))
         self.setSubTitle(
             self.tr("Choose a name and the folder on this computer to synchronize.")
@@ -146,6 +149,12 @@ class DetailsPage(QWizardPage):
             return self.tr("Choose a full folder path, such as ~/OneDrive.")
         if self.folder in self._taken_folders:
             return self.tr("Another account already uses this folder.")
+        if any(paths_overlap(self.folder.resolve(), p) for p in self._protected):
+            return self.tr(
+                "This folder holds, or is inside, settings and sign-in data "
+                "(such as ~/.config) that must never be uploaded. Choose a "
+                "folder of its own, such as ~/OneDrive."
+            )
         if self.folder.exists() and not self.folder.is_dir():
             return self.tr("This path is a file, not a folder.")
         return None
@@ -297,9 +306,12 @@ class AccountWizard(QWizard):
         existing: Sequence[AccountProfile] = (),
         *,
         home: Path | None = None,
+        protected_folders: Sequence[Path] = (),
         clock: Clock = lambda: datetime.now(UTC),
         parent: QWidget | None = None,
     ) -> None:
+        """``protected_folders`` hold private data: the local folder may not
+        be one of them, be inside one or contain one."""
         super().__init__(parent)
         self.setObjectName("accountWizard")
         self.setWindowTitle(
@@ -307,7 +319,9 @@ class AccountWizard(QWizard):
         )
         self._provider = provider
         self._clock = clock
-        self.details_page = DetailsPage(provider, existing, home or Path.home())
+        self.details_page = DetailsPage(
+            provider, existing, home or Path.home(), protected_folders
+        )
         self.google_client_page = (
             GoogleClientPage() if provider is ProviderType.GOOGLE_DRIVE else None
         )

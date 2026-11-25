@@ -36,3 +36,14 @@ class SyncTarget:
             raise DomainValidationError(
                 f"Remote path must start with '/': {self.remote_path}"
             )
+
+
+def paths_overlap(first: Path, second: Path) -> bool:
+    """Whether one path is the other or lies inside it.
+
+    Compares path components only; resolving symbolic links is up to the
+    caller. ``/home/a/Drive`` and ``/home/a/Drive 2`` do not overlap.
+    """
+    return (
+        first == second or first.is_relative_to(second) or second.is_relative_to(first)
+    )
