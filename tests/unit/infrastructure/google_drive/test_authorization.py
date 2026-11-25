@@ -9,7 +9,12 @@ from pathlib import Path
 import pytest
 
 from cloudsync_gui.application.accounts import AuthorizationResult
-from cloudsync_gui.domain.models import CloudAccount, OAuthClient, SyncDirection
+from cloudsync_gui.domain.models import (
+    CloudAccount,
+    OAuthClient,
+    Secret,
+    SyncDirection,
+)
 from cloudsync_gui.infrastructure.processes import (
     ExitStatus,
     OutputStream,
@@ -137,14 +142,13 @@ def test_authorize_command(tmp_path: Path) -> None:
     assert not FORBIDDEN_OPTIONS.intersection(spec.arguments)
 
 
-def test_blob_is_url_safe_without_padding_and_carries_own_client() -> None:
-    blob = authorization_blob(DriveSettings(client_id="id.apps", client_secret="s+/?"))
+def test_blob_is_url_safe_and_never_carries_the_client() -> None:
+    blob = authorization_blob(
+        DriveSettings(client_id="id.apps", client_secret="s+/?~~~>>>")
+    )
     assert "=" not in blob and "+" not in blob and "/" not in blob
-    assert decode_blob(blob) == {
-        "scope": "drive",
-        "client_id": "id.apps",
-        "client_secret": "s+/?",
-    }
+    # The blob is a command-line argument, readable by every user in /proc.
+    assert decode_blob(blob) == {"scope": "drive"}
 
 
 # --- the token -------------------------------------------------------------
@@ -337,9 +341,19 @@ def test_sign_in_uses_the_accounts_own_client(
     )
     store.write(google_account.id, DriveSettings.with_client(DriveScope.FULL, client))
     start(session)
-    assert blob_of(runner.last.spec.arguments) == {
-        "scope": "drive",
-        "client_id": "123-abc.apps.googleusercontent.com",
-        "client_secret": "GOCSPX-s",
-    }
+    spec = runner.last.spec
+    assert blob_of(spec.arguments) == {"scope": "drive"}
+    assert spec.environment["RCLONE_DRIVE_CLIENT_ID"] == client.client_id
+    assert spec.secret_environment["RCLONE_DRIVE_CLIENT_SECRET"] == Secret("GOCSPX-s")
+    assert "GOCSPX" not in " ".join(spec.arguments)
+    assert "GOCSPX" not in repr(spec)
     assert store.client(google_account.id) == client
+
+
+def test_without_own_client_nothing_is_passed(
+    session: GoogleDriveAuthorization, runner: FakeProcessRunner
+) -> None:
+    start(session)
+    spec = runner.last.spec
+    assert "RCLONE_DRIVE_CLIENT_ID" not in spec.environment
+    assert "RCLONE_DRIVE_CLIENT_SECRET" not in spec.secret_environment
