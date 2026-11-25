@@ -19,6 +19,7 @@ Nothing has to be pasted, and the password never passes through here.
 import base64
 import binascii
 import json
+import logging
 import re
 from pathlib import Path
 
@@ -44,6 +45,8 @@ from cloudsync_gui.infrastructure.providers.google_drive.config import (
     RcloneConfigStore,
 )
 from cloudsync_gui.infrastructure.providers.google_drive.provider import settings_for
+
+_log = logging.getLogger(__name__)
 
 TOKEN_START = "Paste the following into your remote machine --->"
 TOKEN_END = "<---End paste"
@@ -199,6 +202,11 @@ class GoogleDriveAuthorization(AuthorizationSession):
         else:
             outcome = AuthorizationResult.failure(explain_failure(self._messages))
 
+        _log.info(
+            "Google Drive sign-in for %s: %s",
+            self._account.id,
+            "signed in" if outcome.signed_in else outcome.message,
+        )
         callback, self._on_finished, self._on_url = self._on_finished, None, None
         if callback is not None:
             callback(outcome)

@@ -4,6 +4,7 @@ This is the composition root: the only place that creates concrete
 implementations and connects the layers together.
 """
 
+import logging
 import sys
 
 from PySide6.QtWidgets import QApplication, QMessageBox
@@ -21,6 +22,7 @@ from cloudsync_gui.infrastructure.locations import (
     application_directories,
     private_data_roots,
 )
+from cloudsync_gui.infrastructure.logs import LOGGER_NAME, configure_logging
 from cloudsync_gui.infrastructure.permissions import (
     InsecureLocationError,
     enforce_private_trees,
@@ -63,10 +65,21 @@ def main() -> int:
     # Before anything is read or written: whatever an engine or an older
     # version created with looser permissions becomes private again.
     try:
-        enforce_private_trees(application_directories())
+        tightened = enforce_private_trees(application_directories())
         insecure_location = None
     except InsecureLocationError as error:
-        insecure_location = error
+        tightened, insecure_location = [], error
+
+    try:
+        log = configure_logging()
+    except OSError:
+        # Logging is useful, never essential: run on without the file.
+        log = logging.getLogger(LOGGER_NAME)
+    log.info("CloudSync GUI %s starting", app.applicationVersion())
+    if tightened:
+        log.info("Made %d settings file(s) private again", len(tightened))
+    if insecure_location is not None:
+        log.warning("Settings are not private: %s", insecure_location)
 
     accounts = TomlAccountRepository()
     runner = QtProcessRunner()

@@ -1,5 +1,6 @@
 """Runs external programs with QProcess, without blocking the event loop."""
 
+import logging
 import time
 from collections import deque
 from dataclasses import replace
@@ -19,6 +20,8 @@ from cloudsync_gui.infrastructure.processes.contract import (
     ProcessRunner,
     ProcessSpec,
 )
+
+_log = logging.getLogger(__name__)
 
 KILL_WAIT_MS = 1000
 """How long to wait for the system to remove a killed process."""
@@ -167,7 +170,17 @@ class QtProcessRunner(ProcessRunner):
                 deliver(stream, splitter.flush())
             handle.release()
             process.deleteLater()
-            on_finished(replace(result, error_output=tuple(error_tail)))
+            final = replace(result, error_output=tuple(error_tail))
+            level = logging.INFO if final.succeeded else logging.WARNING
+            _log.log(
+                level,
+                "%s ended: %s, exit code %s%s",
+                spec.program.name,
+                final.exit_status.value,
+                final.exit_code,
+                f"; last error: {final.error_output[-1]}" if final.error_output else "",
+            )
+            on_finished(final)
 
         def on_process_finished(exit_code: int, status: QProcess.ExitStatus) -> None:
             if handle.stop_requested:
@@ -205,6 +218,7 @@ class QtProcessRunner(ProcessRunner):
         process.readyReadStandardError.connect(read_stderr)
         process.finished.connect(on_process_finished)
         process.errorOccurred.connect(on_error)
+        _log.info("Starting %s", spec.display_command())
         process.start()
         return handle
 

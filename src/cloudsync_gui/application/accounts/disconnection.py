@@ -6,6 +6,7 @@ profile. It never deletes the local folder or anything online: the files
 stay where they are, on this computer and in the cloud.
 """
 
+import logging
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -24,6 +25,8 @@ from cloudsync_gui.domain.models import (
     ProviderType,
     SyncStatus,
 )
+
+_log = logging.getLogger(__name__)
 
 
 class AccountStillSyncingError(ApplicationError):
@@ -132,6 +135,7 @@ class AccountDisconnection:
             ) from error
         self._forget_secrets(profile)
         self.repository.remove(profile.id)
+        _log.info("Account %s removed; its local files were kept", profile.id)
 
     def _forget_secrets(self, profile: AccountProfile) -> None:
         if self.credentials is None:

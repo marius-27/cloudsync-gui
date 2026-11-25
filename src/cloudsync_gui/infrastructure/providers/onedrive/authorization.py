@@ -14,6 +14,7 @@ The flow, confirmed with client v2.5.12:
 The user's password never passes through this application.
 """
 
+import logging
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -43,6 +44,8 @@ from cloudsync_gui.infrastructure.providers.onedrive.config import (
     OneDriveConfigStore,
 )
 from cloudsync_gui.infrastructure.providers.onedrive.provider import TOKEN_FILE_NAME
+
+_log = logging.getLogger(__name__)
 
 SIGN_IN_DIR_NAME = ".sign-in"
 """Inside the account's config directory, so it shares its 0700 protection."""
@@ -235,6 +238,11 @@ class OneDriveAuthorization(AuthorizationSession):
         else:
             outcome = AuthorizationResult.failure(explain_failure(self._messages))
 
+        _log.info(
+            "OneDrive sign-in for %s: %s",
+            self._account.id,
+            "signed in" if outcome.signed_in else outcome.message,
+        )
         callback, self._on_finished, self._on_url = self._on_finished, None, None
         if callback is not None:
             callback(outcome)

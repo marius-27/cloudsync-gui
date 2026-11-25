@@ -20,6 +20,7 @@ from cloudsync_gui.domain.contracts import (
     CredentialStoreUnavailableError,
 )
 from cloudsync_gui.domain.models import CredentialKey, Secret
+from cloudsync_gui.infrastructure.logs import remember_secret
 
 SERVICE_NAME = "cloudsync-gui"
 """Groups every entry of this application in the keyring."""
@@ -76,9 +77,13 @@ class KeyringCredentialStore(CredentialStore):
 
     def get(self, key: CredentialKey) -> Secret | None:
         value = self._call(lambda b: b.get_password(self._service, key.name))
-        return Secret(value) if value else None
+        if not value:
+            return None
+        remember_secret(value)
+        return Secret(value)
 
     def set(self, key: CredentialKey, secret: Secret) -> None:
+        remember_secret(secret.reveal())
         self._call(lambda b: b.set_password(self._service, key.name, secret.reveal()))
 
     def delete(self, key: CredentialKey) -> None:
