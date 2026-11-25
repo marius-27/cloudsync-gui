@@ -105,6 +105,21 @@ class SyncService:
             )
         return provider
 
+    def active(self, profiles: Iterable[AccountProfile]) -> list[AccountProfile]:
+        """The profiles whose engine is running or about to run."""
+        return [p for p in profiles if self.status(p.account).is_active]
+
+    def stop_all(self, profiles: Iterable[AccountProfile]) -> list[AccountProfile]:
+        """Ask every running synchronization to stop; returns those asked.
+
+        Stopping takes a moment (each engine finishes cleanly first): follow
+        the statuses to know when they have all ended.
+        """
+        running = self.active(profiles)
+        for profile in running:
+            self.stop(profile.account)
+        return running
+
     def stop(self, account: CloudAccount) -> None:
         """Stop synchronizing ``account``. Does nothing if it is not active."""
         provider = self._resolve_provider(account.provider)

@@ -64,6 +64,9 @@ from cloudsync_gui.infrastructure.providers.onedrive import (
     OneDriveProvider,
     detect_onedrive_client,
 )
+from cloudsync_gui.infrastructure.providers.onedrive.provider import (
+    STOP_GRACE_PERIOD,
+)
 from cloudsync_gui.presentation.application import configure_application
 from cloudsync_gui.presentation.dialogs.account_wizard import direction_labels
 from cloudsync_gui.presentation.labels import status_message
@@ -147,6 +150,7 @@ def main() -> int:
         list_accounts=list_accounts,
         protected_folders=private_data_roots(),
         can_revoke=disconnection.can_revoke,
+        active_accounts=lambda: sync.active(list_accounts()),
         manage_access_urls={ProviderType.ONEDRIVE: MICROSOFT_ACCESS_URL},
     )
 
@@ -312,6 +316,25 @@ def main() -> int:
             message.format(name=updated.display_name, minutes=seconds // 60)
         )
 
+    def stop_sync(profile: AccountProfile) -> None:
+        sync.stop(profile.account)
+
+    def quit_gracefully() -> None:
+        """Stop every synchronization cleanly, then quit when all ended."""
+        stopping = sync.stop_all(list_accounts())
+        window.statusBar().showMessage(window.tr("Stopping synchronization…"))
+        log.info("Quitting: stopping %d synchronization(s)", len(stopping))
+
+        def quit_when_done(_: SyncStatus | None = None) -> None:
+            if not sync.active(stopping):
+                app.quit()
+
+        status_listeners.append(quit_when_done)
+        # Engines that ignore the request are killed after their grace
+        # period; this is only the last resort if something never reports.
+        QTimer.singleShot(int((STOP_GRACE_PERIOD + 5) * 1000), app.quit)
+        quit_when_done()
+
     def start_automatically() -> None:
         try:
             profiles = accounts.list_all()
@@ -359,6 +382,8 @@ def main() -> int:
     window.account_removal_requested.connect(remove_account)
     window.sync_now_requested.connect(sync_now)
     window.start_sync_requested.connect(start_sync)
+    window.stop_sync_requested.connect(stop_sync)
+    window.quit_requested.connect(quit_gracefully)
     window.direction_change_requested.connect(change_direction)
     window.interval_change_requested.connect(change_interval)
     window.reauthentication_requested.connect(

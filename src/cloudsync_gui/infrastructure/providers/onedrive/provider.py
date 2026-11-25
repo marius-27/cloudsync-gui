@@ -1,5 +1,6 @@
 """The OneDrive implementation of the CloudProvider contract (Adapter Pattern)."""
 
+import logging
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -44,6 +45,13 @@ from cloudsync_gui.infrastructure.providers.onedrive.output import (
     is_resync_request,
 )
 from cloudsync_gui.infrastructure.timers import Cancel, Scheduler, qt_schedule
+
+STOP_GRACE_PERIOD = 30.0
+"""Seconds the client gets to stop by itself. On SIGTERM it abandons the
+transfer in progress cleanly and saves its database ("… due to application
+exit request" in v2.5.12); only after this is it killed."""
+
+_log = logging.getLogger(__name__)
 
 QUIET_PERIOD = 10.0
 """Seconds without transfers after which changes between monitor cycles
@@ -92,8 +100,10 @@ class OneDriveProvider(CloudProvider):
         on_status_changed: StatusListener | None = None,
         protected_folders: Sequence[Path] | None = None,
         schedule: Scheduler = qt_schedule,
+        stop_grace_period: float = STOP_GRACE_PERIOD,
     ) -> None:
         self._runner = runner
+        self._stop_grace_period = stop_grace_period
         self._schedule = schedule
         self._protected_folders = (
             tuple(protected_folders)
@@ -204,7 +214,8 @@ class OneDriveProvider(CloudProvider):
         if handle is None or not status.can_transition_to(SyncState.STOPPING):
             return
         self._set(status.transition_to(SyncState.STOPPING))
-        handle.stop()
+        _log.info("Stopping OneDrive for %s", account.id)
+        handle.stop(grace_period=self._stop_grace_period)
 
     def _on_output(self, account_id: AccountId, line: OutputLine) -> None:
         """Follow the client's progress messages to keep the status current."""

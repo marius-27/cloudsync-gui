@@ -200,3 +200,24 @@ def test_start_automatically_can_be_limited_to_some_services(
     assert (
         service.start_automatically([profile], providers={ProviderType.ONEDRIVE}) == {}
     )
+
+
+# --- stopping ------------------------------------------------------------------
+
+
+def test_active_and_stop_all(
+    service: SyncService,
+    onedrive: FakeProvider,
+    onedrive_account: CloudAccount,
+    google_account: CloudAccount,
+) -> None:
+    now = datetime(2026, 11, 25, tzinfo=UTC)
+    running = AccountProfile(account=onedrive_account, created_at=now)
+    idle = AccountProfile(account=google_account, created_at=now)
+    service.start(onedrive_account)
+    assert service.active([running, idle]) == [running]
+
+    assert service.stop_all([running, idle]) == [running]
+    assert onedrive.calls[-1] == ("stop", onedrive_account.id)
+    assert service.active([running, idle]) == []
+    assert service.stop_all([running, idle]) == []
