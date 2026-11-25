@@ -29,6 +29,9 @@ from cloudsync_gui.infrastructure.providers.onedrive import (
     OneDriveProvider,
     classify_line,
 )
+from cloudsync_gui.infrastructure.providers.onedrive.instances import (
+    OneDriveInstance,
+)
 from tests.fakes import FakeProcessRunner, FakeScheduler
 
 EXECUTABLE = Path("/usr/bin/onedrive")
@@ -75,7 +78,9 @@ class Harness:
             on_status_changed=self.changes.append,
             protected_folders=(root / "private",),
             schedule=self.scheduler,
+            find_instances=lambda: self.instances,
         )
+        self.instances: list[OneDriveInstance] = []
         self.account = CloudAccount(
             id=AccountId("personal"),
             display_name="Personal",

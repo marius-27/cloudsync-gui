@@ -30,6 +30,11 @@ from cloudsync_gui.infrastructure.providers.onedrive.disconnection import (
     MANAGE_ACCESS_URL,
     OneDriveAccountCleanup,
 )
+from cloudsync_gui.infrastructure.providers.onedrive.instances import (
+    OneDriveInstance,
+    running_instances,
+    sync_dir_of,
+)
 from cloudsync_gui.infrastructure.providers.onedrive.output import (
     OneDriveEvent,
     classify_line,
@@ -58,6 +63,7 @@ __all__ = [
     "OneDriveConfig",
     "OneDriveConfigStore",
     "OneDriveEvent",
+    "OneDriveInstance",
     "OneDriveProvider",
     "classify_line",
     "default_config_root",
@@ -68,4 +74,6 @@ __all__ = [
     "parse_response_url",
     "parse_version",
     "read_version_output",
+    "running_instances",
+    "sync_dir_of",
 ]

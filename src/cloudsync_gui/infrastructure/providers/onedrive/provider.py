@@ -14,11 +14,13 @@ from cloudsync_gui.domain.models import (
     ProviderType,
     SyncState,
     SyncStatus,
+    paths_overlap,
 )
 from cloudsync_gui.infrastructure.locations import (
     private_data_roots,
     touches_private_data,
 )
+from cloudsync_gui.infrastructure.locks import Lock, try_lock
 from cloudsync_gui.infrastructure.processes import (
     ExitStatus,
     OutputLine,
@@ -38,6 +40,11 @@ from cloudsync_gui.infrastructure.providers.onedrive.detection import (
     ClientDetection,
     detect_onedrive_client,
 )
+from cloudsync_gui.infrastructure.providers.onedrive.instances import (
+    InstanceFinder,
+    running_instances,
+    sync_dir_of,
+)
 from cloudsync_gui.infrastructure.providers.onedrive.output import (
     OneDriveEvent,
     classify_line,
@@ -45,6 +52,9 @@ from cloudsync_gui.infrastructure.providers.onedrive.output import (
     is_resync_request,
 )
 from cloudsync_gui.infrastructure.timers import Cancel, Scheduler, qt_schedule
+
+LOCK_FILE_NAME = ".cloudsync.lock"
+"""Held in the account's configuration directory while its client runs."""
 
 STOP_GRACE_PERIOD = 30.0
 """Seconds the client gets to stop by itself. On SIGTERM it abandons the
@@ -101,8 +111,11 @@ class OneDriveProvider(CloudProvider):
         protected_folders: Sequence[Path] | None = None,
         schedule: Scheduler = qt_schedule,
         stop_grace_period: float = STOP_GRACE_PERIOD,
+        find_instances: InstanceFinder = running_instances,
     ) -> None:
         self._runner = runner
+        self._find_instances = find_instances
+        self._locks: dict[AccountId, Lock] = {}
         self._stop_grace_period = stop_grace_period
         self._schedule = schedule
         self._protected_folders = (
@@ -199,6 +212,23 @@ class OneDriveProvider(CloudProvider):
             )
             return
 
+        conflict = self._conflict(account, written.config_dir)
+        if conflict is not None:
+            self._fail(account.id, conflict)
+            return
+        try:
+            lock = try_lock(written.config_dir / LOCK_FILE_NAME)
+        except OSError as error:
+            self._fail(account.id, f"Could not lock the account: {error}")
+            return
+        if lock is None:
+            self._fail(
+                account.id,
+                "This account is being synchronized by another CloudSync GUI window.",
+            )
+            return
+        self._locks[account.id] = lock
+
         spec = command(OneDriveCommandBuilder(detection.executable), written.config_dir)
         self._sign_in_lost.discard(account.id)
         self._resync_requested.discard(account.id)
@@ -249,6 +279,36 @@ class OneDriveProvider(CloudProvider):
             if account_id not in self._in_cycle:
                 self._restart_quiet_timer(account_id)
 
+    def _conflict(self, account: CloudAccount, config_dir: Path) -> str | None:
+        """Why another running client makes starting one unsafe, if it does."""
+        try:
+            instances = self._find_instances()
+        except OSError as error:
+            _log.warning("Could not list running OneDrive clients: %s", error)
+            return None
+        own = config_dir.resolve()
+        for instance in instances:
+            if instance.config_dir.resolve() == own:
+                return (
+                    f"Another OneDrive client (process {instance.pid}) is already "
+                    "using this account, perhaps one left running by an earlier "
+                    "session. Stop it before synchronizing."
+                )
+        folder = account.sync_target.local_path.resolve()
+        for instance in instances:
+            try:
+                other = sync_dir_of(instance.config_dir).resolve()
+            except OSError:
+                continue
+            if paths_overlap(folder, other):
+                return (
+                    f"Another OneDrive client (process {instance.pid}, settings in "
+                    f"{instance.config_dir}) synchronizes {other}, which overlaps "
+                    "this account's folder. Two clients on the same files can "
+                    "delete or overwrite each other's changes."
+                )
+        return None
+
     def _restart_quiet_timer(self, account_id: AccountId) -> None:
         """Count the account as up to date once it has been quiet a while."""
         self._cancel_quiet_timer(account_id)
@@ -274,6 +334,9 @@ class OneDriveProvider(CloudProvider):
         self._processes.pop(account_id, None)
         self._cancel_quiet_timer(account_id)
         self._in_cycle.discard(account_id)
+        lock = self._locks.pop(account_id, None)
+        if lock is not None:
+            lock.release()
         status = self._statuses.get(account_id, SyncStatus(account_id=account_id))
 
         if result.exit_status is ExitStatus.STOPPED or result.succeeded:
