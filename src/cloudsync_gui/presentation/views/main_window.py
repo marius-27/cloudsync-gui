@@ -1,9 +1,13 @@
 """The application's main window."""
 
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
+
 from PySide6.QtCore import QSize, Signal
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
+    QDialog,
     QHBoxLayout,
     QListWidget,
     QListWidgetItem,
@@ -13,8 +17,17 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from cloudsync_gui.domain.models import ProviderType
-from cloudsync_gui.presentation.dialogs import ProviderSelectionDialog
+from cloudsync_gui.application.accounts import (
+    AuthorizationResult,
+    AuthorizationSession,
+)
+from cloudsync_gui.domain.models import AccountProfile, ProviderType
+from cloudsync_gui.presentation.dialogs import (
+    AccountWizard,
+    ProviderSelectionDialog,
+    RemoveAccountDialog,
+    SignInDialog,
+)
 from cloudsync_gui.presentation.labels import provider_label
 from cloudsync_gui.presentation.themes import Theme, apply_theme
 from cloudsync_gui.presentation.views.pages import Page, PlaceholderPage
@@ -28,18 +41,36 @@ SIDEBAR_ITEM_HEIGHT = 36
 class MainWindow(QMainWindow):
     """Hosts the menu bar, the navigation sidebar, the pages and the status bar."""
 
-    add_account_requested = Signal(str)
-    """Emitted with the chosen ProviderType value after the user picks a service."""
+    account_created = Signal(object, object)
+    """Emitted when the user finishes the wizard, with the new AccountProfile
+    and the user's own OAuthClient (or None). The client is passed apart
+    because, unlike the profile, its secret must not be saved with it."""
+    account_removal_requested = Signal(object, bool)
+    """Emitted with the AccountProfile the user confirmed to remove, and
+    whether to also revoke the service's access."""
     theme_changed = Signal(str)
     """Emitted with the Theme value after the user picks a theme."""
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        *,
+        list_accounts: Callable[[], list[AccountProfile]] = list,
+        protected_folders: Sequence[Path] = (),
+        can_revoke: Callable[[ProviderType], bool] = lambda _: False,
+        manage_access_urls: Mapping[ProviderType, str] | None = None,
+    ) -> None:
         super().__init__(parent)
+        self._list_accounts = list_accounts
+        self._protected_folders = tuple(protected_folders)
+        self._can_revoke = can_revoke
+        self._manage_access_urls = dict(manage_access_urls or {})
         self.setObjectName("mainWindow")
         self.setMinimumSize(MINIMUM_SIZE)
         self.resize(DEFAULT_SIZE)
 
         self.add_account_action = self._create_add_account_action()
+        self.remove_account_action = self._create_remove_account_action()
         self.quit_action = self._create_quit_action()
         self.about_action = self._create_about_action()
         self.theme_actions = self._create_theme_actions()
@@ -61,26 +92,79 @@ class MainWindow(QMainWindow):
         """Show ``page`` and select it in the sidebar."""
         self.sidebar.setCurrentRow(page)
 
-    def choose_provider(self) -> None:
-        """Ask which cloud service to connect, then announce the choice."""
-        dialog = ProviderSelectionDialog(list(ProviderType), self)
-        if dialog.exec() != ProviderSelectionDialog.DialogCode.Accepted:
-            return
-        provider = dialog.selected_provider
-        if provider is None:
+    def add_account(self) -> None:
+        """Ask for the service, then for the account's details."""
+        chooser = ProviderSelectionDialog(list(ProviderType), self)
+        accepted = chooser.exec() == ProviderSelectionDialog.DialogCode.Accepted
+        provider = chooser.selected_provider
+        _discard(chooser)
+        if not accepted or provider is None:
             return
 
-        self.add_account_requested.emit(provider)
-        self.statusBar().showMessage(
-            self.tr("Connecting {provider} accounts is not available yet.").format(
-                provider=provider_label(provider)
-            )
+        wizard = AccountWizard(
+            provider,
+            self._list_accounts(),
+            protected_folders=self._protected_folders,
+            parent=self,
         )
+        accepted = wizard.exec() == AccountWizard.DialogCode.Accepted
+        profile = wizard.profile() if accepted else None
+        client = wizard.oauth_client() if accepted else None
+        _discard(wizard)
+        if profile is not None:
+            self.account_created.emit(profile, client)
+
+    def remove_account(self) -> None:
+        """Ask which account to remove and confirm what that means."""
+        profiles = self._list_accounts()
+        if not profiles:
+            QMessageBox.information(
+                self,
+                self.tr("Remove Account"),
+                self.tr("There is no account to remove."),
+            )
+            return
+        dialog = RemoveAccountDialog(
+            profiles,
+            can_revoke=self._can_revoke,
+            manage_access_urls=self._manage_access_urls,
+            parent=self,
+        )
+        accepted = dialog.exec() == RemoveAccountDialog.DialogCode.Accepted
+        profile, revoke = dialog.selected_profile, dialog.revoke_access
+        _discard(dialog)
+        if accepted:
+            self.account_removal_requested.emit(profile, revoke)
+
+    def sign_in(
+        self,
+        profile: AccountProfile,
+        session: AuthorizationSession,
+        *,
+        response_placeholder: str = "",
+    ) -> AuthorizationResult:
+        """Show the sign-in dialog for ``profile`` and wait until it closes."""
+        dialog = SignInDialog(
+            session,
+            account_name=profile.display_name,
+            service_name=provider_label(profile.provider),
+            response_placeholder=response_placeholder,
+            parent=self,
+        )
+        dialog.exec()
+        result = dialog.result_of_sign_in
+        _discard(dialog)
+        return result or AuthorizationResult.failure(self.tr("Sign-in was cancelled."))
+
+    def _create_remove_account_action(self) -> QAction:
+        action = QAction(self.tr("&Remove Account…"), self)
+        action.triggered.connect(self.remove_account)
+        return action
 
     def _create_add_account_action(self) -> QAction:
         action = QAction(self.tr("&Add Account…"), self)
         action.setShortcut(QKeySequence.StandardKey.New)
-        action.triggered.connect(self.choose_provider)
+        action.triggered.connect(self.add_account)
         return action
 
     def set_theme(self, theme: Theme) -> None:
@@ -122,6 +206,7 @@ class MainWindow(QMainWindow):
     def _build_menus(self) -> None:
         file_menu = self.menuBar().addMenu(self.tr("&File"))
         file_menu.addAction(self.add_account_action)
+        file_menu.addAction(self.remove_account_action)
         file_menu.addSeparator()
         file_menu.addAction(self.quit_action)
 
@@ -176,3 +261,14 @@ class MainWindow(QMainWindow):
                 "Licensed under the GPL-3.0."
             ).format(version=QApplication.applicationVersion()),
         )
+
+
+def _discard(dialog: QDialog) -> None:
+    """Destroy a finished dialog now.
+
+    A dialog opened with this window as parent would otherwise stay alive,
+    hidden, until the window closes: one more for every use. Detaching it
+    hands ownership back to Python, which frees it as soon as the caller's
+    last reference goes away.
+    """
+    dialog.setParent(None)

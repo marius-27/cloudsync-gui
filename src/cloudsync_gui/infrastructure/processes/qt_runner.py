@@ -211,6 +211,10 @@ class QtProcessRunner(ProcessRunner):
     @staticmethod
     def _environment_for(spec: ProcessSpec) -> QProcessEnvironment:
         environment = QProcessEnvironment.systemEnvironment()
+        prefixes = spec.removed_environment_prefixes
+        for name in environment.keys():  # noqa: SIM118 - not a dict
+            if prefixes and name.startswith(prefixes):
+                environment.remove(name)
         for name, value in spec.environment.items():
             environment.insert(name, value)
         return environment

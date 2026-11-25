@@ -9,19 +9,23 @@ read or written: every command passes ``--config`` with these files.
 
 import configparser
 import io
+import json
 import os
 import re
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
-from cloudsync_gui.domain.models import AccountId
+from cloudsync_gui.domain.errors import DomainError
+from cloudsync_gui.domain.models import AccountId, OAuthClient
+from cloudsync_gui.infrastructure.locations import remove_account_directory
 
 REMOTE_NAME = "gdrive"
 """The remote's name inside each account's file, e.g. ``gdrive:/Documents``."""
 
 CONFIG_FILE_NAME = "rclone.conf"
 TOKEN_KEY = "token"
+CLIENT_KEYS = ("client_id", "client_secret")
 
 _SAFE_ACCOUNT_ID = re.compile(r"[A-Za-z0-9_-]+")
 _FORBIDDEN_IN_VALUES = re.compile(r"[\r\n]")
@@ -59,6 +63,18 @@ class DriveSettings:
         if (self.client_id is None) != (self.client_secret is None):
             raise ValueError("client_id and client_secret go together")
 
+    @classmethod
+    def with_client(
+        cls, scope: DriveScope, client: OAuthClient | None
+    ) -> DriveSettings:
+        if client is None:
+            return cls(scope=scope)
+        return cls(
+            scope=scope,
+            client_id=client.client_id,
+            client_secret=client.client_secret,
+        )
+
     def as_options(self) -> dict[str, str]:
         """The ``key = value`` pairs written to the remote's section."""
         options = {"type": "drive", "scope": self.scope.value}
@@ -95,6 +111,24 @@ def default_state_root() -> Path:
     )
 
 
+def default_cache_root() -> Path:
+    """``$XDG_CACHE_HOME/cloudsync-gui/rclone``, usually ``~/.cache/...``.
+
+    Without it every account would share rclone's ``~/.cache/rclone``.
+    """
+    return (
+        _xdg_dir("XDG_CACHE_HOME", Path.home() / ".cache") / "cloudsync-gui" / "rclone"
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class RcloneAccountFiles:
+    """Where rclone keeps one account's data; passed to every command."""
+
+    config_file: Path
+    cache_dir: Path
+
+
 def _new_parser() -> configparser.RawConfigParser:
     # Raw: no "%" interpolation, which would corrupt tokens containing "%".
     return configparser.RawConfigParser()
@@ -104,17 +138,32 @@ class RcloneConfigStore:
     """Creates and updates each account's rclone configuration file."""
 
     def __init__(
-        self, config_root: Path | None = None, state_root: Path | None = None
+        self,
+        config_root: Path | None = None,
+        state_root: Path | None = None,
+        cache_root: Path | None = None,
     ) -> None:
         self._config_root = config_root or default_config_root()
         self._state_root = state_root or default_state_root()
-        for root in (self._config_root, self._state_root):
+        self._cache_root = cache_root or default_cache_root()
+        for root in (self._config_root, self._state_root, self._cache_root):
             if not root.is_absolute():
                 raise ValueError(f"Root directories must be absolute: {root}")
 
     def config_file(self, account_id: AccountId) -> Path:
         """The file passed to rclone as ``--config``."""
         return self._config_root / self._checked(account_id) / CONFIG_FILE_NAME
+
+    def cache_dir(self, account_id: AccountId) -> Path:
+        """The directory passed to rclone as ``--cache-dir``."""
+        return self._cache_root / self._checked(account_id)
+
+    def files(self, account_id: AccountId) -> RcloneAccountFiles:
+        """Everything a command needs to stay within the account's own data."""
+        return RcloneAccountFiles(
+            config_file=self.config_file(account_id),
+            cache_dir=self.cache_dir(account_id),
+        )
 
     def workdir(self, account_id: AccountId) -> Path:
         """The directory passed to ``rclone bisync`` as ``--workdir``."""
@@ -127,6 +176,12 @@ class RcloneConfigStore:
         user or rclone set, are preserved; only the keys this application
         owns are replaced. The file is private (0600) because it holds the
         token, and is replaced atomically.
+
+        Settings without an OAuth client keep the client already stored:
+        callers that only know the account (such as starting a sync) must
+        not silently switch it back to rclone's shared client. A different
+        client removes the token, which only works with the client that
+        issued it, so the account has to sign in again.
         """
         path = self.config_file(account_id)
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -135,11 +190,33 @@ class RcloneConfigStore:
         parser = self._read(path)
         if not parser.has_section(REMOTE_NAME):
             parser.add_section(REMOTE_NAME)
-        for key in ("client_id", "client_secret"):
-            parser.remove_option(REMOTE_NAME, key)
+        previous_id = parser.get(REMOTE_NAME, "client_id", fallback=None)
+        if settings.client_id is not None and settings.client_id != previous_id:
+            parser.remove_option(REMOTE_NAME, TOKEN_KEY)
         for key, value in settings.as_options().items():
             parser.set(REMOTE_NAME, key, value)
 
+        self._save(path, parser)
+        return path
+
+    def save_token(self, account_id: AccountId, token: str) -> None:
+        """Store the token obtained by signing in, keeping all other options.
+
+        Raises:
+            ValueError: The account's remote has not been written yet, or the
+                token is not on a single line.
+        """
+        if not token.strip() or _FORBIDDEN_IN_VALUES.search(token):
+            raise ValueError("The token must be non-empty and on one line")
+        path = self.config_file(account_id)
+        parser = self._read(path)
+        if not parser.has_section(REMOTE_NAME):
+            raise ValueError("The account's rclone remote has not been configured")
+        parser.set(REMOTE_NAME, TOKEN_KEY, token)
+        self._save(path, parser)
+
+    @staticmethod
+    def _save(path: Path, parser: configparser.RawConfigParser) -> None:
         text = io.StringIO()
         parser.write(text)
         temporary = path.with_name(f".{CONFIG_FILE_NAME}.tmp")
@@ -147,7 +224,39 @@ class RcloneConfigStore:
         with os.fdopen(descriptor, "w") as file:
             file.write(text.getvalue())
         os.replace(temporary, path)
-        return path
+
+    def client(self, account_id: AccountId) -> OAuthClient | None:
+        """The account's own OAuth client, or None if it uses rclone's."""
+        parser = self._read(self.config_file(account_id))
+        client_id, client_secret = (
+            parser.get(REMOTE_NAME, key, fallback="") for key in CLIENT_KEYS
+        )
+        if not client_id and not client_secret:
+            return None
+        try:
+            return OAuthClient(client_id=client_id, client_secret=client_secret)
+        except DomainError:
+            return None
+
+    def refresh_token(self, account_id: AccountId) -> str | None:
+        """The OAuth refresh token rclone stored, if it can be read."""
+        parser = self._read(self.config_file(account_id))
+        try:
+            token = json.loads(parser.get(REMOTE_NAME, TOKEN_KEY, fallback=""))
+        except json.JSONDecodeError:
+            return None
+        value = token.get("refresh_token") if isinstance(token, dict) else None
+        return value if isinstance(value, str) and value else None
+
+    def remove(self, account_id: AccountId) -> None:
+        """Delete the account's rclone.conf, cache and bisync state.
+
+        Each lives in its own ``<root>/<account id>`` directory. Local and
+        online files are never touched.
+        """
+        checked = self._checked(account_id)
+        for root in (self._config_root, self._cache_root, self._state_root):
+            remove_account_directory(root, checked)
 
     def has_token(self, account_id: AccountId) -> bool:
         """Whether the account has signed in, i.e. rclone stored a token."""

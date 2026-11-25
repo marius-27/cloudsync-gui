@@ -1,9 +1,15 @@
 """Builds the exact rclone command lines used for Google Drive."""
 
+import base64
+import json
 from pathlib import Path, PurePosixPath
 
 from cloudsync_gui.infrastructure.processes import ProcessSpec
-from cloudsync_gui.infrastructure.providers.google_drive.config import REMOTE_NAME
+from cloudsync_gui.infrastructure.providers.google_drive.config import (
+    REMOTE_NAME,
+    DriveSettings,
+    RcloneAccountFiles,
+)
 
 FORBIDDEN_SUBCOMMANDS = frozenset(
     {
@@ -36,6 +42,11 @@ rclone asks for a password on the terminal if a configuration is encrypted;
 from a GUI nobody would see the question and the process would wait forever.
 """
 
+ISOLATED_ENVIRONMENT_PREFIXES = ("RCLONE_",)
+"""rclone reads any ``RCLONE_*`` variable as an option, and
+``RCLONE_CONFIG_GDRIVE_TYPE=local`` would even turn the account's remote
+into a local folder (verified with v1.76.0). None are inherited."""
+
 
 def remote_spec(remote_path: PurePosixPath) -> str:
     """``gdrive:/Documents`` style address of a folder on the account's drive.
@@ -48,11 +59,27 @@ def remote_spec(remote_path: PurePosixPath) -> str:
     return f"{REMOTE_NAME}:{remote_path}"
 
 
+def authorization_blob(settings: DriveSettings) -> str:
+    """The options ``rclone authorize`` signs in with, as base64url JSON.
+
+    This is the format ``rclone config`` itself hands to ``authorize``. The
+    scope travels in it, so Google is asked for exactly the access the
+    account will use (read-only for download-only accounts).
+    """
+    options = {
+        key: value for key, value in settings.as_options().items() if key != "type"
+    }
+    raw = json.dumps(options, separators=(",", ":")).encode()
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
 class GoogleDriveCommandBuilder:
     """Turns an intent into a ``ProcessSpec`` for one account's rclone config.
 
-    Every command names the account's own ``--config`` file, so rclone never
-    falls back to the user's ``~/.config/rclone/rclone.conf``.
+    Every command names the account's own ``--config`` file and
+    ``--cache-dir``, and runs without the user's ``RCLONE_*`` variables, so
+    rclone never falls back to ``~/.config/rclone`` or ``~/.cache/rclone``
+    and nothing outside the account can change what it does.
     """
 
     def __init__(self, executable: Path) -> None:
@@ -60,12 +87,12 @@ class GoogleDriveCommandBuilder:
             raise ValueError(f"Executable path must be absolute: {executable}")
         self._executable = executable
 
-    def about(self, config_file: Path) -> ProcessSpec:
+    def about(self, files: RcloneAccountFiles) -> ProcessSpec:
         """Storage quota and usage, as JSON on standard output."""
-        return self._spec(config_file, ["about", f"{REMOTE_NAME}:", "--json"])
+        return self._spec(files, ["about", f"{REMOTE_NAME}:", "--json"])
 
     def list_folders(
-        self, config_file: Path, remote_path: PurePosixPath
+        self, files: RcloneAccountFiles, remote_path: PurePosixPath
     ) -> ProcessSpec:
         """The folders directly inside ``remote_path``, as JSON.
 
@@ -73,7 +100,7 @@ class GoogleDriveCommandBuilder:
         one level is read, and file times and types are skipped, to stay fast.
         """
         return self._spec(
-            config_file,
+            files,
             [
                 "lsjson",
                 remote_spec(remote_path),
@@ -85,13 +112,45 @@ class GoogleDriveCommandBuilder:
             ],
         )
 
-    def _spec(self, config_file: Path, arguments: list[str]) -> ProcessSpec:
-        if not config_file.is_absolute():
-            raise ValueError(f"Configuration file must be absolute: {config_file}")
-        all_arguments = ("--config", str(config_file), *GLOBAL_OPTIONS, *arguments)
+    def authorize(
+        self, files: RcloneAccountFiles, settings: DriveSettings
+    ) -> ProcessSpec:
+        """Sign in to Google in the browser and print the resulting token.
+
+        rclone serves a page on http://127.0.0.1:53682 that forwards to
+        Google and receives the answer, so nothing has to be pasted. The
+        browser is opened by the application, not by rclone, so the user
+        sees the link and can copy it if no browser opens.
+        """
+        return self._spec(
+            files,
+            [
+                "authorize",
+                "drive",
+                authorization_blob(settings),
+                "--auth-no-open-browser",
+            ],
+        )
+
+    def _spec(self, files: RcloneAccountFiles, arguments: list[str]) -> ProcessSpec:
+        for path in (files.config_file, files.cache_dir):
+            if not path.is_absolute():
+                raise ValueError(f"rclone paths must be absolute: {path}")
+        all_arguments = (
+            "--config",
+            str(files.config_file),
+            "--cache-dir",
+            str(files.cache_dir),
+            *GLOBAL_OPTIONS,
+            *arguments,
+        )
         # A last line of defence: no code path here may ever emit these.
         if FORBIDDEN_SUBCOMMANDS.intersection(
             arguments
         ) or FORBIDDEN_OPTIONS.intersection(arguments):
             raise RuntimeError("Refusing to build a destructive rclone command")
-        return ProcessSpec(program=self._executable, arguments=all_arguments)
+        return ProcessSpec(
+            program=self._executable,
+            arguments=all_arguments,
+            removed_environment_prefixes=ISOLATED_ENVIRONMENT_PREFIXES,
+        )

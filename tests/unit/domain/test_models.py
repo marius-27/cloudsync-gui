@@ -33,8 +33,12 @@ class TestSyncTarget:
 
 
 class TestCloudAccount:
-    @pytest.mark.parametrize("account_id", ["", "   "])
-    def test_rejects_blank_id(self, account_id: str, sync_target: SyncTarget) -> None:
+    @pytest.mark.parametrize(
+        "account_id",
+        ["", "   ", "../evil", "a/b", "a b", ".", "..", "x\n", "\u00e9"],
+    )
+    def test_rejects_unsafe_id(self, account_id: str, sync_target: SyncTarget) -> None:
+        # The id names folders that are deleted together with the account.
         with pytest.raises(DomainValidationError, match="id"):
             CloudAccount(
                 id=AccountId(account_id),

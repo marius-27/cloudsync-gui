@@ -1,8 +1,9 @@
 """The OneDrive implementation of the CloudProvider contract (Adapter Pattern)."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
+from pathlib import Path
 
 from cloudsync_gui.domain.contracts import CloudProvider
 from cloudsync_gui.domain.models import (
@@ -12,6 +13,10 @@ from cloudsync_gui.domain.models import (
     ProviderType,
     SyncState,
     SyncStatus,
+)
+from cloudsync_gui.infrastructure.locations import (
+    private_data_roots,
+    touches_private_data,
 )
 from cloudsync_gui.infrastructure.processes import (
     ExitStatus,
@@ -64,8 +69,14 @@ class OneDriveProvider(CloudProvider):
         detect: Detector = detect_onedrive_client,
         clock: Clock = utc_now,
         on_status_changed: StatusListener | None = None,
+        protected_folders: Sequence[Path] | None = None,
     ) -> None:
         self._runner = runner
+        self._protected_folders = (
+            tuple(protected_folders)
+            if protected_folders is not None
+            else private_data_roots()
+        )
         self._config_store = config_store
         self._detect = detect
         self._clock = clock
@@ -104,6 +115,18 @@ class OneDriveProvider(CloudProvider):
         detection = self._detection_result()
         if detection.executable is None or not detection.info.usable:
             self._fail(account.id, "The OneDrive client is missing or unsupported.")
+            return
+
+        # Checked again here, not only in the wizard: the accounts file can
+        # be edited by hand.
+        if touches_private_data(
+            account.sync_target.local_path, self._protected_folders
+        ):
+            self._fail(
+                account.id,
+                "The local folder holds or is inside private settings and "
+                "sign-in data, which must never be uploaded.",
+            )
             return
 
         try:

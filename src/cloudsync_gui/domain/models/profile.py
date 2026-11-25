@@ -1,0 +1,70 @@
+"""An account as the user manages it: the account plus what we know about it."""
+
+import uuid
+from dataclasses import dataclass, replace
+from datetime import datetime
+from typing import Self
+
+from cloudsync_gui.domain.errors import DomainValidationError
+from cloudsync_gui.domain.models.account import AccountId, CloudAccount
+from cloudsync_gui.domain.models.provider import ProviderType
+
+MAX_DISPLAY_NAME_LENGTH = 60
+
+
+def new_account_id(provider: ProviderType) -> AccountId:
+    """A new, unique id such as ``onedrive-3f2a9c1b7d4e``.
+
+    The id names the account's configuration folders, so it only uses
+    letters, digits, ``-`` and ``_``, and it never changes after creation:
+    renaming an account changes its display name, not its id.
+    """
+    return AccountId(f"{provider.value}-{uuid.uuid4().hex[:12]}")
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class AccountProfile:
+    """One connected cloud account and its application-level settings (FR-01).
+
+    Several profiles may use the same service: each has its own id, folder
+    and configuration, so a personal and a work OneDrive never share state.
+    """
+
+    account: CloudAccount
+    created_at: datetime
+    remote_identity: str | None = None
+    """Who is signed in, e.g. ``ana@example.com``; known after sign-in."""
+    start_automatically: bool = True
+    """Whether synchronization starts with the application."""
+
+    def __post_init__(self) -> None:
+        if self.created_at.tzinfo is None:
+            raise DomainValidationError("created_at must be timezone-aware")
+        if len(self.account.display_name) > MAX_DISPLAY_NAME_LENGTH:
+            raise DomainValidationError(
+                f"Display name must be at most {MAX_DISPLAY_NAME_LENGTH} characters"
+            )
+        if self.remote_identity is not None and not self.remote_identity.strip():
+            raise DomainValidationError("remote_identity must not be blank")
+
+    @property
+    def id(self) -> AccountId:
+        return self.account.id
+
+    @property
+    def provider(self) -> ProviderType:
+        return self.account.provider
+
+    @property
+    def display_name(self) -> str:
+        return self.account.display_name
+
+    def renamed(self, display_name: str) -> Self:
+        """The same profile under a new name; id and folders stay the same."""
+        return replace(
+            self, account=replace(self.account, display_name=display_name.strip())
+        )
+
+    def signed_in_as(self, identity: str) -> Self:
+        """The same profile, now knowing which online account it belongs to."""
+        return replace(self, remote_identity=identity.strip())

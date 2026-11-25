@@ -39,7 +39,7 @@ USABLE = RcloneDetection(
 class Harness:
     def __init__(self, root: Path, detection: RcloneDetection = USABLE) -> None:
         self.runner = FakeProcessRunner()
-        self.store = RcloneConfigStore(root / "config", root / "state")
+        self.store = RcloneConfigStore(root / "config", root / "state", root / "cache")
         self.changes: list[SyncStatus] = []
         self.provider = GoogleDriveProvider(
             self.runner,
@@ -153,7 +153,9 @@ class TestStartSync:
             return USABLE
 
         provider = GoogleDriveProvider(
-            FakeProcessRunner(), RcloneConfigStore(tmp_path, tmp_path), detect=detect
+            FakeProcessRunner(),
+            RcloneConfigStore(tmp_path, tmp_path, tmp_path),
+            detect=detect,
         )
         provider.check_engine()
         provider.check_engine()
