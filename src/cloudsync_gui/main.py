@@ -62,6 +62,7 @@ from cloudsync_gui.infrastructure.providers.onedrive import (
     detect_onedrive_client,
 )
 from cloudsync_gui.presentation.application import configure_application
+from cloudsync_gui.presentation.labels import status_message
 from cloudsync_gui.presentation.views import MainWindow
 
 
@@ -246,6 +247,22 @@ def main() -> int:
             )
         )
 
+    def show_status(status: SyncStatus) -> None:
+        try:
+            profile = accounts.get(status.account_id)
+        except AccountStorageError:
+            return
+        name = profile.display_name if profile is not None else status.account_id
+        window.statusBar().showMessage(status_message(name, status))
+
+    def sync_now(profile: AccountProfile) -> None:
+        try:
+            sync.sync_now(profile.account)
+        except ApplicationError as error:
+            QMessageBox.warning(window, window.tr("Cannot synchronize"), str(error))
+
+    status_listeners.append(show_status)
+
     asked_to_sign_in: set[AccountId] = set()
 
     def offer_sign_in(status: SyncStatus) -> None:
@@ -278,6 +295,7 @@ def main() -> int:
 
     window.account_created.connect(save_account)
     window.account_removal_requested.connect(remove_account)
+    window.sync_now_requested.connect(sync_now)
     window.reauthentication_requested.connect(
         lambda profile: sign_in(profile, renew=True)
     )

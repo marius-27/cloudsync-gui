@@ -49,3 +49,15 @@ def is_authentication_failure(text: str) -> bool:
     message is not one: the client renews access tokens by itself.
     """
     return any(marker in text for marker in _AUTHENTICATION_MARKERS)
+
+
+_RESYNC_MARKERS = ("--resync is required", "--resync is needed")
+"""The client v2.5.12 asks for a full resynchronization with messages such as
+"An application configuration change has been detected where a --resync is
+required" or "A database consistency issue … A --resync is needed …". The
+mere check ("checking if --resync needed") is not a request."""
+
+
+def is_resync_request(text: str) -> bool:
+    """Whether a log line says the client refuses to go on without --resync."""
+    return any(marker in text for marker in _RESYNC_MARKERS)

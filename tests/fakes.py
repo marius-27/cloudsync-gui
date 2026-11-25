@@ -58,6 +58,12 @@ class FakeProvider(CloudProvider):
             SyncState.STARTING
         )
 
+    def sync_now(self, account: CloudAccount) -> None:
+        self.calls.append(("sync_now", account.id))
+        self._statuses[account.id] = self.get_status(account).transition_to(
+            SyncState.STARTING
+        )
+
     def stop_sync(self, account: CloudAccount) -> None:
         self.calls.append(("stop", account.id))
         self._statuses[account.id] = SyncStatus(account_id=account.id)

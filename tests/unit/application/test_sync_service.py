@@ -126,3 +126,36 @@ def test_application_errors_share_a_base_class() -> None:
     assert issubclass(EngineNotInstalledError, ApplicationError)
     assert issubclass(SyncAlreadyRunningError, ApplicationError)
     assert issubclass(UnsupportedEngineVersionError, ApplicationError)
+
+
+# --- manual synchronization ---------------------------------------------------
+
+
+def test_sync_now_delegates_to_the_account_provider(
+    service: SyncService, onedrive: FakeProvider, onedrive_account: CloudAccount
+) -> None:
+    service.sync_now(onedrive_account)
+    assert onedrive.calls == [("sync_now", onedrive_account.id)]
+
+
+def test_sync_now_checks_the_engine_first(
+    service: SyncService, google_drive: FakeProvider, google_account: CloudAccount
+) -> None:
+    with pytest.raises(EngineNotInstalledError):
+        service.sync_now(google_account)
+    assert google_drive.calls == []
+
+
+@pytest.mark.parametrize("first", ["start", "sync_now"])
+def test_one_engine_run_per_account(
+    service: SyncService,
+    onedrive: FakeProvider,
+    onedrive_account: CloudAccount,
+    first: str,
+) -> None:
+    getattr(service, first)(onedrive_account)
+    with pytest.raises(SyncAlreadyRunningError):
+        service.sync_now(onedrive_account)
+    with pytest.raises(SyncAlreadyRunningError):
+        service.start(onedrive_account)
+    assert len(onedrive.calls) == 1

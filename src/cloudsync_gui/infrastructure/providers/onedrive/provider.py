@@ -24,6 +24,7 @@ from cloudsync_gui.infrastructure.processes import (
     ProcessHandle,
     ProcessResult,
     ProcessRunner,
+    ProcessSpec,
 )
 from cloudsync_gui.infrastructure.providers.onedrive.commands import (
     OneDriveCommandBuilder,
@@ -40,7 +41,17 @@ from cloudsync_gui.infrastructure.providers.onedrive.output import (
     OneDriveEvent,
     classify_line,
     is_authentication_failure,
+    is_resync_request,
 )
+
+RESYNC_REQUIRED = (
+    "OneDrive needs a full resynchronization of this account (its settings or "
+    "its local database changed). It is never started automatically and must "
+    "be confirmed first; this will be possible in a later version."
+)
+
+type CommandChoice = Callable[[OneDriveCommandBuilder, Path], ProcessSpec]
+"""Which client command a run uses: continuous monitor or a single sync."""
 
 SIGN_IN_EXPIRED = (
     "The sign-in of this account has expired or was revoked. Sign in again."
@@ -90,6 +101,7 @@ class OneDriveProvider(CloudProvider):
         self._statuses: dict[AccountId, SyncStatus] = {}
         self._processes: dict[AccountId, ProcessHandle] = {}
         self._sign_in_lost: set[AccountId] = set()
+        self._resync_requested: set[AccountId] = set()
 
     @property
     def provider_type(self) -> ProviderType:
@@ -113,6 +125,18 @@ class OneDriveProvider(CloudProvider):
         in, a configuration change that needs a resync) put the account into
         the error state with an explanation instead of starting anything.
         """
+        self._run(account, lambda builder, confdir: builder.monitor(confdir))
+
+    def sync_now(self, account: CloudAccount) -> None:
+        """Run ``onedrive --sync`` once: one full synchronization, then exit.
+
+        The same checks as for :meth:`start_sync` come first. When the run
+        ends without error the account is stopped again, with the time of
+        this synchronization as its last one.
+        """
+        self._run(account, lambda builder, confdir: builder.sync_once(confdir))
+
+    def _run(self, account: CloudAccount, command: CommandChoice) -> None:
         status = self.get_status(account)
         if status.is_active:
             return
@@ -144,11 +168,7 @@ class OneDriveProvider(CloudProvider):
             return
 
         if written.resync_required:
-            self._fail(
-                account.id,
-                "The local folder changed since the last sync. A full resync is "
-                "needed and must be confirmed before it can run.",
-            )
+            self._fail(account.id, RESYNC_REQUIRED)
             return
         if not (written.config_dir / TOKEN_FILE_NAME).exists():
             # Starting the client now would make it wait for an interactive
@@ -158,8 +178,9 @@ class OneDriveProvider(CloudProvider):
             )
             return
 
-        spec = OneDriveCommandBuilder(detection.executable).monitor(written.config_dir)
+        spec = command(OneDriveCommandBuilder(detection.executable), written.config_dir)
         self._sign_in_lost.discard(account.id)
+        self._resync_requested.discard(account.id)
         self._processes[account.id] = self._runner.start(
             spec,
             on_output=lambda line: self._on_output(account.id, line),
@@ -179,6 +200,8 @@ class OneDriveProvider(CloudProvider):
         if is_authentication_failure(line.text):
             # Remembered: the client may print more lines before it exits.
             self._sign_in_lost.add(account_id)
+        if is_resync_request(line.text):
+            self._resync_requested.add(account_id)
         event = classify_line(line.text)
         status = self._statuses.get(account_id)
         if event is None or status is None:
@@ -219,6 +242,8 @@ class OneDriveProvider(CloudProvider):
         sign_in_required = account_id in self._sign_in_lost
         if sign_in_required:
             message = SIGN_IN_EXPIRED
+        elif account_id in self._resync_requested:
+            message = RESYNC_REQUIRED
         if status.is_active:
             self._set(status.fail(message, sign_in_required=sign_in_required))
         else:

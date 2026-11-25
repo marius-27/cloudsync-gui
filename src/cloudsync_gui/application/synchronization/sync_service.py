@@ -26,7 +26,7 @@ class SyncService:
         self._resolve_provider = resolve_provider
 
     def start(self, account: CloudAccount) -> None:
-        """Start synchronizing ``account``.
+        """Start synchronizing ``account`` continuously.
 
         Raises:
             EngineNotInstalledError: The account's engine is missing.
@@ -34,6 +34,22 @@ class SyncService:
                 or could not be determined.
             SyncAlreadyRunningError: The account is already synchronizing.
         """
+        self._ready_provider(account).start_sync(account)
+
+    def sync_now(self, account: CloudAccount) -> None:
+        """Synchronize ``account`` once (a manual synchronization).
+
+        Raises:
+            EngineNotInstalledError: The account's engine is missing.
+            UnsupportedEngineVersionError: The engine's version is too old
+                or could not be determined.
+            SyncAlreadyRunningError: The account is already synchronizing,
+                continuously or once; one engine run per account at a time.
+        """
+        self._ready_provider(account).sync_now(account)
+
+    def _ready_provider(self, account: CloudAccount) -> CloudProvider:
+        """The account's provider, after checking it can run right now."""
         provider = self._resolve_provider(account.provider)
 
         engine = provider.check_engine()
@@ -56,8 +72,7 @@ class SyncService:
             raise SyncAlreadyRunningError(
                 f"'{account.display_name}' is already synchronizing"
             )
-
-        provider.start_sync(account)
+        return provider
 
     def stop(self, account: CloudAccount) -> None:
         """Stop synchronizing ``account``. Does nothing if it is not active."""
