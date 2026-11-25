@@ -42,6 +42,10 @@ rclone asks for a password on the terminal if a configuration is encrypted;
 from a GUI nobody would see the question and the process would wait forever.
 """
 
+CONFIG_PASSWORD_VARIABLE = "RCLONE_CONFIG_PASS"
+"""How rclone receives the configuration password: through the environment,
+readable only by the user, never on the command line."""
+
 ISOLATED_ENVIRONMENT_PREFIXES = ("RCLONE_",)
 """rclone reads any ``RCLONE_*`` variable as an option, and
 ``RCLONE_CONFIG_GDRIVE_TYPE=local`` would even turn the account's remote
@@ -149,8 +153,14 @@ class GoogleDriveCommandBuilder:
             arguments
         ) or FORBIDDEN_OPTIONS.intersection(arguments):
             raise RuntimeError("Refusing to build a destructive rclone command")
+        secret_environment = (
+            {CONFIG_PASSWORD_VARIABLE: files.config_password}
+            if files.config_password is not None
+            else {}
+        )
         return ProcessSpec(
             program=self._executable,
             arguments=all_arguments,
+            secret_environment=secret_environment,
             removed_environment_prefixes=ISOLATED_ENVIRONMENT_PREFIXES,
         )

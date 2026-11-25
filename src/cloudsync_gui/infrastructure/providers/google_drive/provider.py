@@ -121,11 +121,12 @@ class GoogleDriveProvider(CloudProvider):
 
         try:
             self._config_store.write(account.id, settings_for(account))
+            signed_in = self._config_store.has_token(account.id)
         except (OSError, ValueError) as error:
             self._fail(account.id, f"Could not write the configuration: {error}")
             return
 
-        if not self._config_store.has_token(account.id):
+        if not signed_in:
             self._fail(account.id, "This account is not signed in yet.")
             return
 
@@ -141,7 +142,14 @@ class GoogleDriveProvider(CloudProvider):
         if detection.executable is None or not detection.info.usable:
             on_result(StorageResult(None, "rclone is missing or unsupported."))
             return
-        if not self._config_store.has_token(account.id):
+        try:
+            signed_in = self._config_store.has_token(account.id)
+            files = self._config_store.files(account.id)
+        except OSError as error:
+            # E.g. the keyring holding the configuration password is locked.
+            on_result(StorageResult(None, str(error)))
+            return
+        if not signed_in:
             on_result(StorageResult(None, "This account is not signed in yet."))
             return
 
@@ -162,9 +170,7 @@ class GoogleDriveProvider(CloudProvider):
             except ValueError as error:
                 on_result(StorageResult(None, str(error)))
 
-        spec = GoogleDriveCommandBuilder(detection.executable).about(
-            self._config_store.files(account.id)
-        )
+        spec = GoogleDriveCommandBuilder(detection.executable).about(files)
         self._runner.start(spec, on_output=collect, on_finished=finished)
 
     def stop_sync(self, account: CloudAccount) -> None:

@@ -12,13 +12,33 @@ import io
 import json
 import os
 import re
+import secrets
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
+from cloudsync_gui.domain.contracts import (
+    CredentialStore,
+    CredentialStoreError,
+    CredentialStoreUnavailableError,
+)
 from cloudsync_gui.domain.errors import DomainError
-from cloudsync_gui.domain.models import AccountId, OAuthClient
+from cloudsync_gui.domain.models import (
+    AccountId,
+    CredentialKey,
+    CredentialKind,
+    OAuthClient,
+    Secret,
+)
 from cloudsync_gui.infrastructure.locations import remove_account_directory
+from cloudsync_gui.infrastructure.providers.google_drive.encryption import (
+    ConfigDecryptionError,
+    decrypt_config,
+    encrypt_config,
+)
+from cloudsync_gui.infrastructure.providers.google_drive.encryption import (
+    is_encrypted as is_encrypted_text,
+)
 
 REMOTE_NAME = "gdrive"
 """The remote's name inside each account's file, e.g. ``gdrive:/Documents``."""
@@ -127,6 +147,20 @@ class RcloneAccountFiles:
 
     config_file: Path
     cache_dir: Path
+    config_password: Secret | None = None
+    """Decrypts the configuration; None when it is not encrypted."""
+
+
+class RcloneConfigAccessError(OSError):
+    """The configuration is encrypted and its password cannot be obtained.
+
+    Raised when the keyring is missing, locked or refused. The file is then
+    never overwritten, so nothing is lost once the keyring is back.
+    """
+
+
+PASSWORD_BYTES = 32
+"""Entropy of a generated configuration password (256 bits)."""
 
 
 def _new_parser() -> configparser.RawConfigParser:
@@ -135,14 +169,24 @@ def _new_parser() -> configparser.RawConfigParser:
 
 
 class RcloneConfigStore:
-    """Creates and updates each account's rclone configuration file."""
+    """Creates and updates each account's rclone configuration file.
+
+    With a credential store, every file is encrypted in rclone's own format
+    (see :mod:`.encryption`) under a random password kept in that store,
+    one password per account. Plain files left from before are encrypted
+    the next time they are written. Without a usable keyring the file stays
+    plain, readable only by the user (0600), as rclone itself would keep it.
+    """
 
     def __init__(
         self,
         config_root: Path | None = None,
         state_root: Path | None = None,
         cache_root: Path | None = None,
+        *,
+        credentials: CredentialStore | None = None,
     ) -> None:
+        self._credentials = credentials
         self._config_root = config_root or default_config_root()
         self._state_root = state_root or default_state_root()
         self._cache_root = cache_root or default_cache_root()
@@ -159,11 +203,31 @@ class RcloneConfigStore:
         return self._cache_root / self._checked(account_id)
 
     def files(self, account_id: AccountId) -> RcloneAccountFiles:
-        """Everything a command needs to stay within the account's own data."""
+        """Everything a command needs to stay within the account's own data.
+
+        Raises:
+            RcloneConfigAccessError: The file is encrypted and its password
+                is not available.
+        """
+        path = self.config_file(account_id)
+        password = None
+        if self.is_encrypted(account_id):
+            password = self._password(account_id, create=False)
+            if password is None:
+                raise RcloneConfigAccessError(
+                    "The Google Drive sign-in cannot be decrypted; please sign in "
+                    "again."
+                )
         return RcloneAccountFiles(
-            config_file=self.config_file(account_id),
+            config_file=path,
             cache_dir=self.cache_dir(account_id),
+            config_password=password,
         )
+
+    def is_encrypted(self, account_id: AccountId) -> bool:
+        """Whether the account's file exists and is encrypted."""
+        path = self.config_file(account_id)
+        return path.exists() and is_encrypted_text(path.read_text())
 
     def workdir(self, account_id: AccountId) -> Path:
         """The directory passed to ``rclone bisync`` as ``--workdir``."""
@@ -187,7 +251,7 @@ class RcloneConfigStore:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         path.parent.chmod(0o700)
 
-        parser = self._read(path)
+        parser = self._read(account_id)
         if not parser.has_section(REMOTE_NAME):
             parser.add_section(REMOTE_NAME)
         previous_id = parser.get(REMOTE_NAME, "client_id", fallback=None)
@@ -196,7 +260,7 @@ class RcloneConfigStore:
         for key, value in settings.as_options().items():
             parser.set(REMOTE_NAME, key, value)
 
-        self._save(path, parser)
+        self._save(account_id, parser)
         return path
 
     def save_token(self, account_id: AccountId, token: str) -> None:
@@ -208,26 +272,31 @@ class RcloneConfigStore:
         """
         if not token.strip() or _FORBIDDEN_IN_VALUES.search(token):
             raise ValueError("The token must be non-empty and on one line")
-        path = self.config_file(account_id)
-        parser = self._read(path)
+        parser = self._read(account_id)
         if not parser.has_section(REMOTE_NAME):
             raise ValueError("The account's rclone remote has not been configured")
         parser.set(REMOTE_NAME, TOKEN_KEY, token)
-        self._save(path, parser)
+        self._save(account_id, parser)
 
-    @staticmethod
-    def _save(path: Path, parser: configparser.RawConfigParser) -> None:
+    def _save(
+        self, account_id: AccountId, parser: configparser.RawConfigParser
+    ) -> None:
         text = io.StringIO()
         parser.write(text)
+        content = text.getvalue()
+        password = self._password(account_id, create=True)
+        if password is not None:
+            content = encrypt_config(content, password)
+        path = self.config_file(account_id)
         temporary = path.with_name(f".{CONFIG_FILE_NAME}.tmp")
         descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(descriptor, "w") as file:
-            file.write(text.getvalue())
+            file.write(content)
         os.replace(temporary, path)
 
     def client(self, account_id: AccountId) -> OAuthClient | None:
         """The account's own OAuth client, or None if it uses rclone's."""
-        parser = self._read(self.config_file(account_id))
+        parser = self._read(account_id)
         client_id, client_secret = (
             parser.get(REMOTE_NAME, key, fallback="") for key in CLIENT_KEYS
         )
@@ -240,7 +309,7 @@ class RcloneConfigStore:
 
     def refresh_token(self, account_id: AccountId) -> str | None:
         """The OAuth refresh token rclone stored, if it can be read."""
-        parser = self._read(self.config_file(account_id))
+        parser = self._read(account_id)
         try:
             token = json.loads(parser.get(REMOTE_NAME, TOKEN_KEY, fallback=""))
         except json.JSONDecodeError:
@@ -260,15 +329,56 @@ class RcloneConfigStore:
 
     def has_token(self, account_id: AccountId) -> bool:
         """Whether the account has signed in, i.e. rclone stored a token."""
-        parser = self._read(self.config_file(account_id))
+        parser = self._read(account_id)
         return bool(parser.get(REMOTE_NAME, TOKEN_KEY, fallback="").strip())
 
-    @staticmethod
-    def _read(path: Path) -> configparser.RawConfigParser:
+    def _read(self, account_id: AccountId) -> configparser.RawConfigParser:
         parser = _new_parser()
-        if path.exists():
-            parser.read(path)
+        path = self.config_file(account_id)
+        if not path.exists():
+            return parser
+        text = path.read_text()
+        if is_encrypted_text(text):
+            password = self._password(account_id, create=False)
+            try:
+                if password is None:
+                    raise ConfigDecryptionError("no password is stored")
+                text = decrypt_config(text, password)
+            except ConfigDecryptionError:
+                # The keyring answered but has no matching password (it was
+                # reset, or the file came from elsewhere): this file can never
+                # be read again. Starting afresh only asks for a new sign-in.
+                return parser
+        parser.read_string(text)
         return parser
+
+    def _password(self, account_id: AccountId, *, create: bool) -> Secret | None:
+        """The account's configuration password, created on first need.
+
+        Returns None when there is no keyring at all (or, without
+        ``create``, when none was stored yet).
+
+        Raises:
+            RcloneConfigAccessError: The keyring is locked or failed; nothing
+                may be written then, or an encrypted file could be replaced
+                by a plain one.
+        """
+        if self._credentials is None:
+            return None
+        key = CredentialKey(account_id, CredentialKind.RCLONE_CONFIG_PASSWORD)
+        try:
+            password = self._credentials.get(key)
+            if password is None and create:
+                password = Secret(secrets.token_urlsafe(PASSWORD_BYTES))
+                self._credentials.set(key, password)
+        except CredentialStoreUnavailableError:
+            return None
+        except CredentialStoreError as error:
+            raise RcloneConfigAccessError(
+                f"The Google Drive sign-in is protected by "
+                f"{self._credentials.description}, which could not be used: {error}"
+            ) from error
+        return password
 
     @staticmethod
     def _checked(account_id: AccountId) -> str:

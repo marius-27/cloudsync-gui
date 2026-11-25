@@ -11,6 +11,7 @@ from cloudsync_gui.infrastructure.providers.google_drive.capabilities import (
     probe_capabilities,
 )
 from cloudsync_gui.infrastructure.providers.google_drive.commands import (
+    CONFIG_PASSWORD_VARIABLE,
     FORBIDDEN_OPTIONS,
     FORBIDDEN_SUBCOMMANDS,
     ISOLATED_ENVIRONMENT_PREFIXES,
@@ -23,6 +24,7 @@ from cloudsync_gui.infrastructure.providers.google_drive.config import (
     DriveScope,
     DriveSettings,
     RcloneAccountFiles,
+    RcloneConfigAccessError,
     RcloneConfigStore,
     default_cache_root,
     default_config_root,
@@ -49,6 +51,7 @@ from cloudsync_gui.infrastructure.providers.google_drive.storage import (
 )
 
 __all__ = [
+    "CONFIG_PASSWORD_VARIABLE",
     "FORBIDDEN_OPTIONS",
     "FORBIDDEN_SUBCOMMANDS",
     "ISOLATED_ENVIRONMENT_PREFIXES",
@@ -67,6 +70,7 @@ __all__ = [
     "GoogleDriveProvider",
     "RcloneAccountFiles",
     "RcloneCapabilities",
+    "RcloneConfigAccessError",
     "RcloneConfigStore",
     "RcloneDetection",
     "StorageResult",

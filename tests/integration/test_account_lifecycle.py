@@ -27,6 +27,8 @@ from cloudsync_gui.application.synchronization import SyncService
 from cloudsync_gui.domain.models import (
     AccountProfile,
     CloudAccount,
+    CredentialKey,
+    CredentialKind,
     EngineInfo,
     OAuthClient,
     ProviderType,
@@ -56,6 +58,7 @@ from cloudsync_gui.infrastructure.providers.onedrive import (
     OneDriveConfigStore,
     OneDriveProvider,
 )
+from tests.fakes import InMemoryCredentialStore
 from tests.integration.test_qt_process_runner import wait_until
 
 SIMULATED_ONEDRIVE = f"""#!{sys.executable}
@@ -109,6 +112,7 @@ class Application:
     sync: SyncService
     disconnection: AccountDisconnection
     revocations: list[tuple[str, dict[str, str]]]
+    keyring: InMemoryCredentialStore
 
     def restart_repository(self) -> TomlAccountRepository:
         return TomlAccountRepository(self.accounts.path)
@@ -127,8 +131,12 @@ def app(qapp: QCoreApplication, tmp_path: Path) -> Iterator[Application]:
     runner = QtProcessRunner()
     accounts = TomlAccountRepository(tmp_path / "config" / "accounts.toml")
     onedrive_configs = OneDriveConfigStore(tmp_path / "config" / "onedrive")
+    keyring = InMemoryCredentialStore()
     rclone_configs = RcloneConfigStore(
-        tmp_path / "config" / "rclone", tmp_path / "state", tmp_path / "cache"
+        tmp_path / "config" / "rclone",
+        tmp_path / "state",
+        tmp_path / "cache",
+        credentials=keyring,
     )
     factory = ProviderFactory()
     factory.register(
@@ -165,6 +173,7 @@ def app(qapp: QCoreApplication, tmp_path: Path) -> Iterator[Application]:
             ProviderType.GOOGLE_DRIVE: GoogleDriveAccountCleanup(rclone_configs),
         },
         revokers={ProviderType.GOOGLE_DRIVE: GoogleAccessRevoker(rclone_configs, post)},
+        credentials=keyring,
     )
     application = Application(
         tmp_path,
@@ -177,6 +186,7 @@ def app(qapp: QCoreApplication, tmp_path: Path) -> Iterator[Application]:
         sync,
         disconnection,
         revocations,
+        keyring,
     )
     yield application
     # Even when a test fails half-way, no simulated engine outlives it.
@@ -282,6 +292,13 @@ def test_google_account_with_own_client_from_creation_to_removal(
     assert app.rclone_configs.client(profile.id) == client
     assert app.rclone_configs.client(other.id) is None
     assert app.rclone_configs.refresh_token(profile.id) == "1//r"
+    # Encrypted on disk, its password in the keyring.
+    assert app.rclone_configs.is_encrypted(profile.id)
+    password_key = CredentialKey(profile.id, CredentialKind.RCLONE_CONFIG_PASSWORD)
+    assert app.keyring.get(password_key) is not None
+    config_text = app.rclone_configs.config_file(profile.id).read_text()
+    assert "GOCSPX" not in config_text
+    assert "1//r" not in config_text
     accounts_text = app.accounts.path.read_text()
     assert "GOCSPX" not in accounts_text
     assert "refresh" not in accounts_text
@@ -292,6 +309,7 @@ def test_google_account_with_own_client_from_creation_to_removal(
     assert app.revocations == [(REVOKE_URL, {"token": "1//r"})]
     assert revoked[0].revoked
     assert not app.rclone_configs.config_file(profile.id).exists()
+    assert app.keyring.get(password_key) is None
     assert app.rclone_configs.has_token(other.id)
     assert app.restart_repository().list_all() == [other]
     assert user_files_intact(profile)

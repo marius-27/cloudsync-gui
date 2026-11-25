@@ -58,9 +58,9 @@ def main() -> int:
     # No engine may outlive the application.
     app.aboutToQuit.connect(lambda: runner.shutdown())
     onedrive_configs = OneDriveConfigStore()
-    rclone_configs = RcloneConfigStore()
     # Connects to the Secret Service only when a secret is first needed.
     credentials = KeyringCredentialStore()
+    rclone_configs = RcloneConfigStore(credentials=credentials)
 
     def list_accounts() -> list[AccountProfile]:
         # An unreadable file was already reported at start-up; offer an empty
@@ -165,6 +165,15 @@ def main() -> int:
             if result.signed_in
             else window.tr("Account '{name}' was added but is not signed in.")
         )
+        if (
+            result.signed_in
+            and profile.provider is ProviderType.GOOGLE_DRIVE
+            and not rclone_configs.is_encrypted(profile.id)
+        ):
+            message += " " + window.tr(
+                "No system keyring was found, so its sign-in is stored "
+                "unencrypted, readable only by you."
+            )
         window.statusBar().showMessage(message.format(name=name))
 
     def remove_account(profile: AccountProfile, revoke: bool) -> None:

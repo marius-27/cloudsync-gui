@@ -217,6 +217,8 @@ class QtProcessRunner(ProcessRunner):
                 environment.remove(name)
         for name, value in spec.environment.items():
             environment.insert(name, value)
+        for name, secret in spec.secret_environment.items():
+            environment.insert(name, secret.reveal())
         return environment
 
     def shutdown(self, *, grace_period: float = DEFAULT_GRACE_PERIOD) -> None:
