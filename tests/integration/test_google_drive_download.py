@@ -50,7 +50,11 @@ os.execv({rclone!r}, [{rclone!r}, *arguments])
 
 
 class Setup:
-    def __init__(self, tmp_path: Path) -> None:
+    def __init__(
+        self,
+        tmp_path: Path,
+        direction: SyncDirection = SyncDirection.DOWNLOAD_ONLY,
+    ) -> None:
         assert REAL_RCLONE is not None
         self.remote = tmp_path / "online"
         self.local = tmp_path / "GoogleDrive"
@@ -91,12 +95,15 @@ class Setup:
                 local_path=self.local,
                 # The local remote reads this absolute path.
                 remote_path=PurePosixPath(self.remote.as_posix()),
-                direction=SyncDirection.DOWNLOAD_ONLY,
+                direction=direction,
             ),
         )
-        config = self.store.write(
-            self.account.id, DriveSettings(scope=DriveScope.READ_ONLY)
+        scope = (
+            DriveScope.READ_ONLY
+            if direction is SyncDirection.DOWNLOAD_ONLY
+            else DriveScope.FULL
         )
+        config = self.store.write(self.account.id, DriveSettings(scope=scope))
         config.write_text(
             config.read_text().rstrip() + '\ntoken = {"access_token":"x"}\n'
         )

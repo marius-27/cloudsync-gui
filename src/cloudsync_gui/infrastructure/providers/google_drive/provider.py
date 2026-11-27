@@ -74,8 +74,8 @@ SIGN_IN_EXPIRED = (
 )
 
 SYNC_NOT_AVAILABLE = (
-    "Google Drive synchronization in this direction is not available in this "
-    "version yet. Download-only accounts can already be synchronized."
+    "Two-way Google Drive synchronization is not available in this version "
+    "yet. Download-only and upload-only accounts can already be synchronized."
 )
 
 LOCK_FILE_NAME = ".cloudsync.lock"
@@ -86,14 +86,34 @@ STOP_GRACE_PERIOD = 10.0
 and deletes its unfinished ``.partial`` file, so this is plenty."""
 
 _EXIT_REASONS = {
-    1: "rclone did not accept the download command.",
-    3: "The Google Drive folder {remote} does not exist.",
-    5: "The download failed with a temporary error, such as a lost connection. "
-    "Try again later.",
-    6: "Some files could not be downloaded.",
-    7: "The download failed with an error that retrying cannot fix.",
+    1: "rclone did not accept the {operation} command.",
+    3: "{missing}",
+    5: "The {operation} failed with a temporary error, such as a lost "
+    "connection. Try again later.",
+    6: "Some files could not be {done}.",
+    7: "The {operation} failed with an error that retrying cannot fix.",
 }
 """rclone's documented exit codes that have a clearer explanation."""
+
+
+@dataclass(frozen=True, slots=True)
+class _Operation:
+    """The words a one-way transfer is described with."""
+
+    name: str
+    done: str
+    missing_source: str
+    """Exit code 3: the folder copied from was not found."""
+
+
+DOWNLOAD = _Operation(
+    "download", "downloaded", "The Google Drive folder {remote} does not exist."
+)
+UPLOAD = _Operation(
+    "upload",
+    "uploaded",
+    "The local folder {local} does not exist or is not available.",
+)
 
 
 def utc_now() -> datetime:
@@ -125,7 +145,10 @@ class _Run:
     handle: ProcessHandle
     lock: Lock
     account: CloudAccount
-    backup_dir: Path
+    operation: _Operation
+    backup_dir: Path | None
+    """Where a download moves the local files it replaces; None for uploads,
+    whose replaced versions stay in Google Drive's version history (D14)."""
     sign_in_lost: bool = False
 
 
@@ -133,10 +156,12 @@ class GoogleDriveProvider(CloudProvider):
     """Runs rclone for Google Drive accounts.
 
     rclone has no continuous monitor mode like the OneDrive client: every
-    operation is a single run. Download-only accounts are synchronized with
-    ``rclone copy``, which never deletes anything; two-way and upload-only
-    synchronization come in the next steps. Until the scheduler (stage 11)
-    repeats runs, :meth:`start_sync` performs one run, like :meth:`sync_now`.
+    operation is a single run. One-way accounts are synchronized with
+    ``rclone copy``, which never deletes anything on either side: from Drive
+    for download-only accounts, to Drive for upload-only ones. Two-way
+    synchronization (``rclone bisync``) comes in the next steps. Until the
+    scheduler (stage 11) repeats runs, :meth:`start_sync` performs one run,
+    like :meth:`sync_now`.
     """
 
     def __init__(
@@ -190,9 +215,9 @@ class GoogleDriveProvider(CloudProvider):
     def sync_now(self, account: CloudAccount) -> None:
         """Synchronize the account once, then stop.
 
-        A download-only account runs ``rclone copy`` from Drive into the
-        local folder. Every precondition is checked first, in an order that
-        gives the most useful explanation if one fails.
+        A one-way account runs ``rclone copy`` in its direction. Every
+        precondition is checked first, in an order that gives the most
+        useful explanation if one fails.
         """
         self._run(account)
 
@@ -243,8 +268,17 @@ class GoogleDriveProvider(CloudProvider):
             )
             return
 
-        if account.sync_target.direction is not SyncDirection.DOWNLOAD_ONLY:
+        direction = account.sync_target.direction
+        if direction is SyncDirection.BIDIRECTIONAL:
             self._book.fail(account.id, SYNC_NOT_AVAILABLE)
+            return
+        if direction is SyncDirection.UPLOAD_ONLY and not local_folder.is_dir():
+            # An unmounted disk or a deleted folder: nothing to upload, and
+            # rclone would only fail later with a vaguer message.
+            self._book.fail(
+                account.id,
+                UPLOAD.missing_source.format(local=local_folder),
+            )
             return
 
         try:
@@ -259,13 +293,22 @@ class GoogleDriveProvider(CloudProvider):
             self._book.fail(account.id, conflict)
             return
 
+        builder = GoogleDriveCommandBuilder(detection.executable)
+        remote_folder = account.sync_target.remote_path
+        operation = DOWNLOAD if direction is SyncDirection.DOWNLOAD_ONLY else UPLOAD
+        backup_dir: Path | None = None
         try:
-            backup_dir = new_backup_dir(self._backup_root, account.id, self._clock())
-            spec = GoogleDriveCommandBuilder(detection.executable).download(
-                files, account.sync_target.remote_path, local_folder, backup_dir
-            )
+            if operation is DOWNLOAD:
+                backup_dir = new_backup_dir(
+                    self._backup_root, account.id, self._clock()
+                )
+                spec = builder.download(files, remote_folder, local_folder, backup_dir)
+            else:
+                spec = builder.upload(files, local_folder, remote_folder)
         except (OSError, ValueError) as error:
-            self._book.fail(account.id, f"Could not prepare the download: {error}")
+            self._book.fail(
+                account.id, f"Could not prepare the {operation.name}: {error}"
+            )
             return
 
         try:
@@ -280,14 +323,14 @@ class GoogleDriveProvider(CloudProvider):
             )
             return
 
-        _log.info("Downloading Google Drive files for %s", account.id)
+        _log.info("Starting the Google Drive %s for %s", operation.name, account.id)
         self._book.set(self.get_status(account).transition_to(SyncState.SYNCING))
         handle = self._runner.start(
             spec,
             on_output=lambda line: self._on_output(account.id, line),
             on_finished=lambda result: self._on_finished(account.id, result),
         )
-        self._runs[account.id] = _Run(handle, lock, account, backup_dir)
+        self._runs[account.id] = _Run(handle, lock, account, operation, backup_dir)
 
     def _conflict(self, config_file: Path) -> str | None:
         """Why another rclone process makes starting a transfer unsafe."""
@@ -339,7 +382,7 @@ class GoogleDriveProvider(CloudProvider):
         if sign_in_required:
             message = SIGN_IN_EXPIRED
         elif result.exit_status is ExitStatus.STOPPED:
-            message = "The download was stopped."
+            message = "The synchronization was stopped."
         else:
             message = self._failure_message(run, result)
         if restore_error is not None:
@@ -359,7 +402,7 @@ class GoogleDriveProvider(CloudProvider):
     @staticmethod
     def _restore(run: _Run | None) -> str | None:
         """Bring back files an unfinished run moved away; why not, if it failed."""
-        if run is None:
+        if run is None or run.backup_dir is None:
             return None
         try:
             restore_interrupted(run.backup_dir, run.account.sync_target.local_path)
@@ -377,12 +420,18 @@ class GoogleDriveProvider(CloudProvider):
             reason = "rclone could not be started."
         elif result.exit_status is ExitStatus.CRASHED:
             reason = "rclone stopped unexpectedly."
+        elif run is None:
+            reason = f"rclone exited with code {result.exit_code}."
         else:
-            remote = run.account.sync_target.remote_path if run is not None else ""
+            target = run.account.sync_target
+            operation = run.operation
+            missing = operation.missing_source.format(
+                remote=target.remote_path, local=target.local_path
+            )
             reason = _EXIT_REASONS.get(
                 result.exit_code or 0,
-                f"The download failed (rclone exit code {result.exit_code}).",
-            ).format(remote=remote)
+                f"The {{operation}} failed (rclone exit code {result.exit_code}).",
+            ).format(operation=operation.name, done=operation.done, missing=missing)
         details = result.error_output[-1] if result.error_output else None
         return f"{reason} {details}" if details else reason
 

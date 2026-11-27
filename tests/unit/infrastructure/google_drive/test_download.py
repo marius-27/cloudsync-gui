@@ -232,13 +232,8 @@ class TestProviderDownload:
         harness.provider.sync_now(account)
         assert len(harness.runner.runs) == 2  # the lock was released
 
-    @pytest.mark.parametrize(
-        "direction", [SyncDirection.BIDIRECTIONAL, SyncDirection.UPLOAD_ONLY]
-    )
-    def test_other_directions_are_not_available_yet(
-        self, harness: Harness, direction: SyncDirection
-    ) -> None:
-        account = harness.account(direction)
+    def test_two_way_is_not_available_yet(self, harness: Harness) -> None:
+        account = harness.account(SyncDirection.BIDIRECTIONAL)
         harness.sign_in(account)
         harness.provider.sync_now(account)
         assert harness.provider.get_status(account).error_message == SYNC_NOT_AVAILABLE

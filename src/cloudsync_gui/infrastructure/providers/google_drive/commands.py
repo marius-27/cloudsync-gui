@@ -159,6 +159,27 @@ class GoogleDriveCommandBuilder:
             ],
         )
 
+    def upload(
+        self,
+        files: RcloneAccountFiles,
+        local_path: Path,
+        remote_path: PurePosixPath,
+    ) -> ProcessSpec:
+        """Send the local folder's files to the Drive folder.
+
+        ``rclone copy`` adds and updates files online but never deletes or
+        trashes any: a file removed locally stays in Drive. A Drive file that
+        differs from the local one is updated in place, so Google Drive keeps
+        the previous content in the file's version history (D14).
+
+        Raises:
+            ValueError: The local path is relative, or the remote path is
+                not absolute or climbs with ``..``.
+        """
+        if not local_path.is_absolute():
+            raise ValueError(f"Local paths must be absolute: {local_path}")
+        return self._spec(files, ["copy", str(local_path), remote_spec(remote_path)])
+
     def authorize(
         self, files: RcloneAccountFiles, settings: DriveSettings
     ) -> ProcessSpec:
