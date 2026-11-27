@@ -51,6 +51,7 @@ from cloudsync_gui.infrastructure.providers.onedrive.output import (
     is_authentication_failure,
     is_resync_request,
 )
+from cloudsync_gui.infrastructure.providers.statuses import StatusBook, StatusListener
 from cloudsync_gui.infrastructure.timers import Cancel, Scheduler, qt_schedule
 
 LOCK_FILE_NAME = ".cloudsync.lock"
@@ -85,7 +86,6 @@ TOKEN_FILE_NAME = "refresh_token"
 
 type Detector = Callable[[], ClientDetection]
 type Clock = Callable[[], datetime]
-type StatusListener = Callable[[SyncStatus], None]
 
 
 def utc_now() -> datetime:
@@ -126,9 +126,8 @@ class OneDriveProvider(CloudProvider):
         self._config_store = config_store
         self._detect = detect
         self._clock = clock
-        self._on_status_changed = on_status_changed
+        self._book = StatusBook(on_status_changed)
         self._detection: ClientDetection | None = None
-        self._statuses: dict[AccountId, SyncStatus] = {}
         self._processes: dict[AccountId, ProcessHandle] = {}
         self._sign_in_lost: set[AccountId] = set()
         self._resync_requested: set[AccountId] = set()
@@ -150,7 +149,7 @@ class OneDriveProvider(CloudProvider):
         return self.check_engine()
 
     def get_status(self, account: CloudAccount) -> SyncStatus:
-        return self._statuses.get(account.id, SyncStatus(account_id=account.id))
+        return self._book.get(account.id)
 
     def start_sync(self, account: CloudAccount) -> None:
         """Write the account's configuration and start ``onedrive --monitor``.
@@ -174,11 +173,13 @@ class OneDriveProvider(CloudProvider):
         status = self.get_status(account)
         if status.is_active:
             return
-        self._set(status.transition_to(SyncState.STARTING))
+        self._book.set(status.transition_to(SyncState.STARTING))
 
         detection = self._detection_result()
         if detection.executable is None or not detection.info.usable:
-            self._fail(account.id, "The OneDrive client is missing or unsupported.")
+            self._book.fail(
+                account.id, "The OneDrive client is missing or unsupported."
+            )
             return
 
         # Checked again here, not only in the wizard: the accounts file can
@@ -186,7 +187,7 @@ class OneDriveProvider(CloudProvider):
         if touches_private_data(
             account.sync_target.local_path, self._protected_folders
         ):
-            self._fail(
+            self._book.fail(
                 account.id,
                 "The local folder holds or is inside private settings and "
                 "sign-in data, which must never be uploaded.",
@@ -198,31 +199,31 @@ class OneDriveProvider(CloudProvider):
                 account.id, OneDriveConfig.for_account(account)
             )
         except (OSError, ValueError) as error:
-            self._fail(account.id, f"Could not write the configuration: {error}")
+            self._book.fail(account.id, f"Could not write the configuration: {error}")
             return
 
         if written.resync_required:
-            self._fail(account.id, RESYNC_REQUIRED)
+            self._book.fail(account.id, RESYNC_REQUIRED)
             return
         if not (written.config_dir / TOKEN_FILE_NAME).exists():
             # Starting the client now would make it wait for an interactive
             # login on a terminal the user cannot see.
-            self._fail(
+            self._book.fail(
                 account.id, "This account is not signed in yet.", sign_in_required=True
             )
             return
 
         conflict = self._conflict(account, written.config_dir)
         if conflict is not None:
-            self._fail(account.id, conflict)
+            self._book.fail(account.id, conflict)
             return
         try:
             lock = try_lock(written.config_dir / LOCK_FILE_NAME)
         except OSError as error:
-            self._fail(account.id, f"Could not lock the account: {error}")
+            self._book.fail(account.id, f"Could not lock the account: {error}")
             return
         if lock is None:
-            self._fail(
+            self._book.fail(
                 account.id,
                 "This account is being synchronized by another CloudSync GUI window.",
             )
@@ -243,7 +244,7 @@ class OneDriveProvider(CloudProvider):
         status = self.get_status(account)
         if handle is None or not status.can_transition_to(SyncState.STOPPING):
             return
-        self._set(status.transition_to(SyncState.STOPPING))
+        self._book.set(status.transition_to(SyncState.STOPPING))
         _log.info("Stopping OneDrive for %s", account.id)
         handle.stop(grace_period=self._stop_grace_period)
 
@@ -255,7 +256,7 @@ class OneDriveProvider(CloudProvider):
         if is_resync_request(line.text):
             self._resync_requested.add(account_id)
         event = classify_line(line.text)
-        status = self._statuses.get(account_id)
+        status = self._book.find(account_id)
         if event is None or status is None:
             return
 
@@ -263,19 +264,19 @@ class OneDriveProvider(CloudProvider):
             self._in_cycle.add(account_id)
             self._cancel_quiet_timer(account_id)
             if status.can_transition_to(SyncState.SYNCING):
-                self._set(status.transition_to(SyncState.SYNCING))
+                self._book.set(status.transition_to(SyncState.SYNCING))
         elif event is OneDriveEvent.SYNC_COMPLETED:
             self._in_cycle.discard(account_id)
             self._cancel_quiet_timer(account_id)
             if status.state is SyncState.SYNCING:
-                self._set(status.finish_sync(self._clock()))
+                self._book.set(status.finish_sync(self._clock()))
             elif status.state is SyncState.STARTING:
                 # The start message can be missed; the completion still counts.
                 syncing = status.transition_to(SyncState.SYNCING)
-                self._set(syncing.finish_sync(self._clock()))
+                self._book.set(syncing.finish_sync(self._clock()))
         elif event is OneDriveEvent.ACTIVITY:
             if status.state in (SyncState.IDLE, SyncState.STARTING):
-                self._set(status.transition_to(SyncState.SYNCING))
+                self._book.set(status.transition_to(SyncState.SYNCING))
             if account_id not in self._in_cycle:
                 self._restart_quiet_timer(account_id)
 
@@ -315,13 +316,13 @@ class OneDriveProvider(CloudProvider):
 
         def quiet() -> None:
             self._quiet_timers.pop(account_id, None)
-            status = self._statuses.get(account_id)
+            status = self._book.find(account_id)
             if (
                 status is not None
                 and status.state is SyncState.SYNCING
                 and account_id not in self._in_cycle
             ):
-                self._set(status.finish_sync(self._clock()))
+                self._book.set(status.finish_sync(self._clock()))
 
         self._quiet_timers[account_id] = self._schedule(QUIET_PERIOD, quiet)
 
@@ -337,11 +338,11 @@ class OneDriveProvider(CloudProvider):
         lock = self._locks.pop(account_id, None)
         if lock is not None:
             lock.release()
-        status = self._statuses.get(account_id, SyncStatus(account_id=account_id))
+        status = self._book.get(account_id)
 
         if result.exit_status is ExitStatus.STOPPED or result.succeeded:
             # The process is gone either way; keep only the last sync time.
-            self._set(
+            self._book.set(
                 SyncStatus(account_id=account_id, last_sync_at=status.last_sync_at)
             )
             return
@@ -361,9 +362,9 @@ class OneDriveProvider(CloudProvider):
         elif account_id in self._resync_requested:
             message = RESYNC_REQUIRED
         if status.is_active:
-            self._set(status.fail(message, sign_in_required=sign_in_required))
+            self._book.set(status.fail(message, sign_in_required=sign_in_required))
         else:
-            self._set(
+            self._book.set(
                 replace(
                     status,
                     state=SyncState.ERROR,
@@ -371,19 +372,6 @@ class OneDriveProvider(CloudProvider):
                     sign_in_required=sign_in_required,
                 )
             )
-
-    def _fail(
-        self, account_id: AccountId, message: str, *, sign_in_required: bool = False
-    ) -> None:
-        self._set(
-            self._statuses[account_id].fail(message, sign_in_required=sign_in_required)
-        )
-
-    def _set(self, status: SyncStatus) -> None:
-        previous = self._statuses.get(status.account_id)
-        self._statuses[status.account_id] = status
-        if status != previous and self._on_status_changed is not None:
-            self._on_status_changed(status)
 
     def _detection_result(self) -> ClientDetection:
         if self._detection is None:

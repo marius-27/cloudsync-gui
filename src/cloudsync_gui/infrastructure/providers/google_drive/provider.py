@@ -4,7 +4,6 @@ from collections.abc import Callable
 
 from cloudsync_gui.domain.contracts import CloudProvider
 from cloudsync_gui.domain.models import (
-    AccountId,
     CloudAccount,
     EngineInfo,
     OAuthClient,
@@ -38,9 +37,9 @@ from cloudsync_gui.infrastructure.providers.google_drive.storage import (
     StorageResult,
     parse_about_json,
 )
+from cloudsync_gui.infrastructure.providers.statuses import StatusBook, StatusListener
 
 type Detector = Callable[[], RcloneDetection]
-type StatusListener = Callable[[SyncStatus], None]
 type StorageCallback = Callable[[StorageResult], None]
 
 SIGN_IN_EXPIRED = (
@@ -91,8 +90,7 @@ class GoogleDriveProvider(CloudProvider):
         self._config_store = config_store
         self._detect = detect
         self._detection: RcloneDetection | None = None
-        self._on_status_changed = on_status_changed
-        self._statuses: dict[AccountId, SyncStatus] = {}
+        self._book = StatusBook(on_status_changed)
 
     @property
     def provider_type(self) -> ProviderType:
@@ -107,7 +105,7 @@ class GoogleDriveProvider(CloudProvider):
         return self.check_engine()
 
     def get_status(self, account: CloudAccount) -> SyncStatus:
-        return self._statuses.get(account.id, SyncStatus(account_id=account.id))
+        return self._book.get(account.id)
 
     def start_sync(self, account: CloudAccount) -> None:
         """Prepare the account and report why synchronization cannot run yet.
@@ -118,28 +116,28 @@ class GoogleDriveProvider(CloudProvider):
         status = self.get_status(account)
         if status.is_active:
             return
-        self._set(status.transition_to(SyncState.STARTING))
+        self._book.set(status.transition_to(SyncState.STARTING))
 
         detection = self._detection_result()
         if detection.executable is None or not detection.info.usable:
             reason = detection.info.unsupported_reason
-            self._fail(account.id, reason or "rclone is missing or unsupported.")
+            self._book.fail(account.id, reason or "rclone is missing or unsupported.")
             return
 
         try:
             self._config_store.write(account.id, settings_for(account))
             signed_in = self._config_store.has_token(account.id)
         except (OSError, ValueError) as error:
-            self._fail(account.id, f"Could not write the configuration: {error}")
+            self._book.fail(account.id, f"Could not write the configuration: {error}")
             return
 
         if not signed_in:
-            self._fail(
+            self._book.fail(
                 account.id, "This account is not signed in yet.", sign_in_required=True
             )
             return
 
-        self._fail(account.id, SYNC_NOT_AVAILABLE)
+        self._book.fail(account.id, SYNC_NOT_AVAILABLE)
 
     def sync_now(self, account: CloudAccount) -> None:
         """The same checks as :meth:`start_sync`, and the same honest answer:
@@ -199,19 +197,6 @@ class GoogleDriveProvider(CloudProvider):
 
     def stop_sync(self, account: CloudAccount) -> None:
         """Nothing runs continuously yet, so there is nothing to stop."""
-
-    def _fail(
-        self, account_id: AccountId, message: str, *, sign_in_required: bool = False
-    ) -> None:
-        self._set(
-            self._statuses[account_id].fail(message, sign_in_required=sign_in_required)
-        )
-
-    def _set(self, status: SyncStatus) -> None:
-        previous = self._statuses.get(status.account_id)
-        self._statuses[status.account_id] = status
-        if status != previous and self._on_status_changed is not None:
-            self._on_status_changed(status)
 
     def _detection_result(self) -> RcloneDetection:
         if self._detection is None:
