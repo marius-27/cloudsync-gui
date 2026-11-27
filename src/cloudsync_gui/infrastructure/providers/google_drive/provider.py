@@ -2,7 +2,7 @@
 
 import logging
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -60,7 +60,10 @@ from cloudsync_gui.infrastructure.providers.google_drive.instances import (
     transfers_using,
 )
 from cloudsync_gui.infrastructure.providers.google_drive.output import (
+    MassDeletion,
+    conflict_name,
     is_authentication_failure,
+    mass_deletion,
 )
 from cloudsync_gui.infrastructure.providers.google_drive.storage import (
     StorageResult,
@@ -78,9 +81,12 @@ SIGN_IN_EXPIRED = (
     "The Google sign-in of this account has expired or was revoked. Sign in again."
 )
 
-SYNC_NOT_AVAILABLE = (
-    "Regular two-way Google Drive synchronization is not available in this "
-    "version yet; only the first, full synchronization can be run."
+MASS_DELETION = (
+    "The two-way synchronization stopped without changing anything: {count} "
+    "of {total} files disappeared {found}, more than {percent}%, and would "
+    "have been deleted {other} as well. This protects against a folder that "
+    "was emptied or not mounted by mistake. Check both folders before "
+    "synchronizing again."
 )
 
 RECONCILIATION_REQUIRED = (
@@ -88,6 +94,9 @@ RECONCILIATION_REQUIRED = (
     "comparison of the local and the Google Drive folder, which copies "
     "what is missing on each side. It runs only after you confirm it."
 )
+
+HERE = "on this computer"
+ONLINE = "in Google Drive"
 
 NOT_TWO_WAY = "Only two-way accounts have a first, full synchronization."
 
@@ -126,6 +135,11 @@ UPLOAD = _Operation(
     "upload",
     "uploaded",
     "The local folder {local} does not exist or is not available.",
+)
+TWO_WAY = _Operation(
+    "two-way synchronization",
+    "synchronized",
+    "The local folder {local} or the Google Drive folder {remote} does not exist.",
 )
 RECONCILE = _Operation(
     "first two-way synchronization",
@@ -170,6 +184,8 @@ class _Run:
     workdir: Path | None = None
     """bisync's state, for two-way runs."""
     sign_in_lost: bool = False
+    mass_deletion: MassDeletion | None = None
+    conflicts: list[str] = field(default_factory=list)
 
 
 class GoogleDriveProvider(ReconcilingProvider):
@@ -179,9 +195,11 @@ class GoogleDriveProvider(ReconcilingProvider):
     operation is a single run. One-way accounts are synchronized with
     ``rclone copy``, which never deletes anything on either side: from Drive
     for download-only accounts, to Drive for upload-only ones. Two-way
-    synchronization (``rclone bisync``) comes in the next steps. Until the
-    scheduler (stage 11) repeats runs, :meth:`start_sync` performs one run,
-    like :meth:`sync_now`.
+    accounts use ``rclone bisync``: once their initial reconciliation has
+    been confirmed and has succeeded (:meth:`reconcile`), every run is an
+    incremental bisync that carries changes and deletions both ways. Until
+    the scheduler (stage 11) repeats runs, :meth:`start_sync` performs one
+    run, like :meth:`sync_now`.
     """
 
     def __init__(
@@ -340,21 +358,20 @@ class GoogleDriveProvider(ReconcilingProvider):
                     account.id, f"Could not prepare the synchronization: {error}"
                 )
                 return
-            if not reconcile:
-                if not reconciled:
-                    self._book.fail(
-                        account.id,
-                        RECONCILIATION_REQUIRED,
-                        reconciliation_required=True,
-                    )
-                else:
-                    self._book.fail(account.id, SYNC_NOT_AVAILABLE)
+            if not reconcile and not reconciled:
+                self._book.fail(
+                    account.id,
+                    RECONCILIATION_REQUIRED,
+                    reconciliation_required=True,
+                )
                 return
 
         if direction is SyncDirection.UPLOAD_ONLY:
             operation = UPLOAD
+        elif workdir is None:
+            operation = DOWNLOAD
         else:
-            operation = DOWNLOAD if workdir is None else RECONCILE
+            operation = RECONCILE if reconcile else TWO_WAY
         backup_dir: Path | None = None
         try:
             if direction is SyncDirection.UPLOAD_ONLY:
@@ -368,7 +385,8 @@ class GoogleDriveProvider(ReconcilingProvider):
                         files, remote_folder, local_folder, backup_dir
                     )
                 else:
-                    spec = builder.reconcile(
+                    build = builder.reconcile if reconcile else builder.bisync
+                    spec = build(
                         files,
                         local_folder,
                         remote_folder,
@@ -420,14 +438,18 @@ class GoogleDriveProvider(ReconcilingProvider):
         )
 
     def _on_output(self, account_id: AccountId, line: OutputLine) -> None:
+        """Remember what the run reports: only its last lines reach the end."""
         run = self._runs.get(account_id)
-        if (
-            run is not None
-            and line.stream is OutputStream.STDERR
-            and is_authentication_failure(line.text)
-        ):
-            # Remembered: only the last lines are kept in the result.
+        if run is None or line.stream is not OutputStream.STDERR:
+            return
+        if is_authentication_failure(line.text):
             run.sign_in_lost = True
+        deletion = mass_deletion(line.text)
+        if deletion is not None:
+            run.mass_deletion = deletion
+        conflict = conflict_name(line.text)
+        if conflict is not None:
+            run.conflicts.append(conflict)
 
     def _on_finished(self, account_id: AccountId, result: ProcessResult) -> None:
         run = self._runs.pop(account_id, None)
@@ -437,7 +459,16 @@ class GoogleDriveProvider(ReconcilingProvider):
 
         if result.succeeded:
             now = self._clock()
-            if run is not None and run.workdir is not None:
+            if run is not None and run.conflicts:
+                # Both versions are kept (….conflict1 / ….conflict2); the
+                # user decides which to keep (stage 15).
+                _log.warning(
+                    "%d file(s) changed on both sides were kept twice for %s: %s",
+                    len(run.conflicts),
+                    account_id,
+                    ", ".join(run.conflicts),
+                )
+            if run is not None and run.operation is RECONCILE and run.workdir:
                 target = run.account.sync_target
                 try:
                     mark_reconciled(
@@ -475,6 +506,15 @@ class GoogleDriveProvider(ReconcilingProvider):
         )
         if sign_in_required:
             message = SIGN_IN_EXPIRED
+        elif run is not None and run.mass_deletion is not None:
+            deletion = run.mass_deletion
+            message = MASS_DELETION.format(
+                count=deletion.count,
+                total=deletion.total,
+                percent=deletion.percent,
+                found=HERE if deletion.found_locally else ONLINE,
+                other=ONLINE if deletion.found_locally else HERE,
+            )
         elif result.exit_status is ExitStatus.STOPPED:
             message = "The synchronization was stopped."
         else:

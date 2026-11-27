@@ -59,10 +59,10 @@ from cloudsync_gui.infrastructure.providers.google_drive.instances import (
     transfers_using,
 )
 from cloudsync_gui.infrastructure.providers.google_drive.provider import (
+    MASS_DELETION,
     NOT_TWO_WAY,
     RECONCILIATION_REQUIRED,
     STOP_GRACE_PERIOD,
-    SYNC_NOT_AVAILABLE,
     GoogleDriveProvider,
     settings_for,
 )
@@ -77,6 +77,7 @@ __all__ = [
     "FORBIDDEN_OPTIONS",
     "FORBIDDEN_SUBCOMMANDS",
     "ISOLATED_ENVIRONMENT_PREFIXES",
+    "MASS_DELETION",
     "MINIMUM_SUPPORTED_VERSION",
     "NOT_TWO_WAY",
     "RCLONE_EXECUTABLE",
@@ -87,7 +88,6 @@ __all__ = [
     "RESYNC_MODE",
     "REVOKE_URL",
     "STOP_GRACE_PERIOD",
-    "SYNC_NOT_AVAILABLE",
     "BisyncPolicy",
     "ConflictResolution",
     "DriveScope",

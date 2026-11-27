@@ -127,14 +127,15 @@ def test_authorize_command(tmp_path: Path) -> None:
     spec = GoogleDriveCommandBuilder(EXECUTABLE).authorize(
         files, DriveSettings(scope=DriveScope.READ_ONLY)
     )
-    assert spec.arguments[:5] == (
+    assert spec.arguments[:6] == (
         "--config",
         str(files.config_file),
         "--cache-dir",
         str(files.cache_dir),
         "--ask-password=false",
+        "--color=NEVER",
     )
-    assert spec.arguments[5:7] == ("authorize", "drive")
+    assert spec.arguments[6:8] == ("authorize", "drive")
     assert spec.arguments[-1] == "--auth-no-open-browser"
     assert blob_of(spec.arguments) == {"scope": "drive.readonly"}
     assert spec.removed_environment_prefixes == ("RCLONE_",)

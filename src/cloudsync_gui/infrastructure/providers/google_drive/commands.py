@@ -41,11 +41,13 @@ and the rest remove or move data directly.
 FORBIDDEN_OPTIONS = frozenset({"--resync", "--force", "--drive-use-trash=false"})
 """Options that skip bisync's safety checks or delete without the trash."""
 
-GLOBAL_OPTIONS: tuple[str, ...] = ("--ask-password=false",)
+GLOBAL_OPTIONS: tuple[str, ...] = ("--ask-password=false", "--color=NEVER")
 """Added to every command.
 
 rclone asks for a password on the terminal if a configuration is encrypted;
 from a GUI nobody would see the question and the process would wait forever.
+Colours are off: v1.76.0 writes ANSI codes into bisync's messages even when
+its output is not a terminal, which would end up in errors and logs.
 """
 
 CLIENT_ID_VARIABLE = "RCLONE_DRIVE_CLIENT_ID"

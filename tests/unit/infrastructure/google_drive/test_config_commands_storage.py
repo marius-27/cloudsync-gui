@@ -191,6 +191,7 @@ class TestCommands:
             "--cache-dir",
             str(self.CACHE),
             "--ask-password=false",
+            "--color=NEVER",
             "about",
             "gdrive:",
             "--json",

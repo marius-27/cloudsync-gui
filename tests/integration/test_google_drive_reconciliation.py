@@ -11,10 +11,7 @@ from pathlib import Path
 from PySide6.QtCore import QCoreApplication
 
 from cloudsync_gui.domain.models import SyncDirection, SyncState
-from cloudsync_gui.infrastructure.providers.google_drive import (
-    SYNC_NOT_AVAILABLE,
-    is_reconciled,
-)
+from cloudsync_gui.infrastructure.providers.google_drive import is_reconciled
 from tests.integration.test_google_drive_download import Setup, pytestmark
 from tests.integration.test_qt_process_runner import wait_until
 
@@ -64,7 +61,6 @@ def test_first_two_way_run_merges_without_deleting(
     assert is_reconciled(workdir, setup.local, f"gdrive:{setup.remote}")
     assert any(workdir.glob("*.path1.lst"))
 
-    # Regular runs no longer ask for consent; they come with the next step.
+    # Regular runs follow without asking again.
     setup.run()
-    assert setup.status().error_message == SYNC_NOT_AVAILABLE
-    assert not setup.status().reconciliation_required
+    assert setup.status().state is SyncState.STOPPED, setup.status().error_message

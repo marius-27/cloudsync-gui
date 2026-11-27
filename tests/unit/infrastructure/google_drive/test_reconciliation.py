@@ -14,7 +14,6 @@ from cloudsync_gui.infrastructure.providers.google_drive import (
     RECONCILIATION_REQUIRED,
     REQUIRED_BISYNC_OPTIONS,
     RESYNC_MODE,
-    SYNC_NOT_AVAILABLE,
     BisyncPolicy,
     GoogleDriveCommandBuilder,
     is_reconciled,
@@ -137,11 +136,12 @@ class TestProviderReconciliation:
         assert is_reconciled(
             harness.store.workdir(account.id), harness.root / "GoogleDrive", "gdrive:/"
         )
-        # Regular runs no longer ask for consent (they come with commit 5).
+        # Regular runs follow, without asking again and without --resync.
         harness.provider.sync_now(account)
-        status = harness.provider.get_status(account)
-        assert not status.reconciliation_required
-        assert status.error_message == SYNC_NOT_AVAILABLE
+        assert harness.provider.get_status(account).state is SyncState.SYNCING
+        arguments = harness.runner.last.spec.arguments
+        assert "bisync" in arguments
+        assert "--resync" not in arguments
 
     def test_another_folder_needs_its_own_reconciliation(
         self, harness: Harness
