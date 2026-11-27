@@ -45,6 +45,7 @@ from cloudsync_gui.infrastructure.persistence import (
 from cloudsync_gui.infrastructure.processes import QtProcessRunner
 from cloudsync_gui.infrastructure.providers import ProviderFactory
 from cloudsync_gui.infrastructure.providers.google_drive import (
+    TWO_WAY_STOP_GRACE_PERIOD,
     GoogleAccessRevoker,
     GoogleDriveAccountCleanup,
     GoogleDriveAuthorization,
@@ -339,7 +340,8 @@ def main() -> int:
         status_listeners.append(quit_when_done)
         # Engines that ignore the request are killed after their grace
         # period; this is only the last resort if something never reports.
-        QTimer.singleShot(int((STOP_GRACE_PERIOD + 5) * 1000), app.quit)
+        longest_grace = max(STOP_GRACE_PERIOD, TWO_WAY_STOP_GRACE_PERIOD)
+        QTimer.singleShot(int((longest_grace + 5) * 1000), app.quit)
         quit_when_done()
 
     def start_automatically() -> None:

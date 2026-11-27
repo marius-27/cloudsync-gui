@@ -32,6 +32,7 @@ from cloudsync_gui.infrastructure.processes import (
 )
 from cloudsync_gui.infrastructure.processes.inspection import (
     ProcessLister,
+    RunningProcess,
     list_processes,
 )
 from cloudsync_gui.infrastructure.providers.google_drive.backups import (
@@ -40,8 +41,11 @@ from cloudsync_gui.infrastructure.providers.google_drive.backups import (
     restore_interrupted,
 )
 from cloudsync_gui.infrastructure.providers.google_drive.bisync import (
+    DEFAULT_MAX_LOCK_MINUTES,
+    forget_reconciliation,
     is_reconciled,
     mark_reconciled,
+    remove_stale_locks,
     sign_in_fingerprint,
 )
 from cloudsync_gui.infrastructure.providers.google_drive.commands import (
@@ -64,7 +68,9 @@ from cloudsync_gui.infrastructure.providers.google_drive.output import (
     MassDeletion,
     conflict_name,
     is_authentication_failure,
+    lock_found,
     mass_deletion,
+    needs_resync,
 )
 from cloudsync_gui.infrastructure.providers.google_drive.storage import (
     StorageResult,
@@ -97,6 +103,19 @@ RECONCILIATION_REQUIRED = (
     "folders. It runs only after you confirm it."
 )
 
+STATE_LOST = (
+    "The saved state of this account's two-way synchronization is missing or "
+    "damaged, so changes can no longer be told apart from deletions. A new "
+    "full comparison of both folders is needed; it runs only after you "
+    "confirm it."
+)
+
+LOCKED_BY_EARLIER_RUN = (
+    "An earlier two-way synchronization of this account did not finish and "
+    "left its lock behind. It is released automatically within "
+    f"{DEFAULT_MAX_LOCK_MINUTES} minutes; try again then."
+)
+
 HERE = "on this computer"
 ONLINE = "in Google Drive"
 
@@ -106,8 +125,16 @@ LOCK_FILE_NAME = ".cloudsync.lock"
 """Held in the account's configuration directory while rclone transfers."""
 
 STOP_GRACE_PERIOD = 10.0
-"""Seconds rclone gets to exit by itself. On SIGTERM v1.76.0 exits at once
-and deletes its unfinished ``.partial`` file, so this is plenty."""
+"""Seconds ``rclone copy`` gets to exit by itself. On SIGTERM v1.76.0 exits
+at once and deletes its unfinished ``.partial`` file, so this is plenty."""
+
+TWO_WAY_STOP_GRACE_PERIOD = 60.0
+"""Seconds ``rclone bisync`` gets to exit by itself.
+
+On SIGTERM bisync shuts down gracefully: it cancels the transfers in
+progress, removes their partial files, saves usable listings and deletes its
+lock, so the next run continues normally. With v1.76.0 that took about 30 s.
+Killing it earlier leaves a lock, unsaved listings and partial files."""
 
 _EXIT_REASONS = {
     1: "rclone did not accept the {operation} command.",
@@ -189,6 +216,8 @@ class _Run:
     """The sign-in the two-way run's listings belong to."""
     sign_in_lost: bool = False
     mass_deletion: MassDeletion | None = None
+    state_lost: bool = False
+    locked: bool = False
     conflicts: list[str] = field(default_factory=list)
 
 
@@ -218,6 +247,7 @@ class GoogleDriveProvider(ReconcilingProvider):
         protected_folders: Sequence[Path] | None = None,
         find_processes: ProcessLister = list_processes,
         stop_grace_period: float = STOP_GRACE_PERIOD,
+        two_way_stop_grace_period: float = TWO_WAY_STOP_GRACE_PERIOD,
     ) -> None:
         self._runner = runner
         self._config_store = config_store
@@ -233,6 +263,7 @@ class GoogleDriveProvider(ReconcilingProvider):
         )
         self._find_processes = find_processes
         self._stop_grace_period = stop_grace_period
+        self._two_way_stop_grace_period = two_way_stop_grace_period
         self._runs: dict[AccountId, _Run] = {}
 
     @property
@@ -281,7 +312,12 @@ class GoogleDriveProvider(ReconcilingProvider):
             return
         self._book.set(status.transition_to(SyncState.STOPPING))
         _log.info("Stopping rclone for %s", account.id)
-        run.handle.stop(grace_period=self._stop_grace_period)
+        grace = (
+            self._two_way_stop_grace_period
+            if run.workdir is not None
+            else self._stop_grace_period
+        )
+        run.handle.stop(grace_period=grace)
 
     def _run(self, account: CloudAccount, *, reconcile: bool = False) -> None:
         status = self.get_status(account)
@@ -341,11 +377,6 @@ class GoogleDriveProvider(ReconcilingProvider):
         except OSError as error:
             # E.g. the keyring holding the configuration password is locked.
             self._book.fail(account.id, str(error))
-            return
-
-        conflict = self._conflict(files.config_file)
-        if conflict is not None:
-            self._book.fail(account.id, conflict)
             return
 
         builder = GoogleDriveCommandBuilder(detection.executable)
@@ -427,6 +458,35 @@ class GoogleDriveProvider(ReconcilingProvider):
             )
             return
 
+        # Checked while holding the account's lock, so no other window of
+        # this application can start an rclone for the account meanwhile.
+        try:
+            processes: list[RunningProcess] | None = self._find_processes()
+        except OSError as error:
+            _log.warning("Could not list running rclone processes: %s", error)
+            processes = None
+        others = (
+            transfers_using(files.config_file, processes)
+            if processes is not None
+            else []
+        )
+        if others:
+            lock.release()
+            self._book.fail(
+                account.id,
+                f"Another rclone process ({others[0].pid}) is already transferring "
+                "this account's files, perhaps one left running by an earlier "
+                "session. Stop it before synchronizing.",
+            )
+            return
+        if workdir is not None and processes is not None:
+            # No bisync can be running on this account now: any lock file
+            # left in its state is from a run that was killed or crashed.
+            try:
+                remove_stale_locks(workdir)
+            except OSError as error:
+                _log.warning("Could not remove a stale bisync lock: %s", error)
+
         _log.info("Starting the Google Drive %s for %s", operation.name, account.id)
         self._book.set(self.get_status(account).transition_to(SyncState.SYNCING))
         handle = self._runner.start(
@@ -436,21 +496,6 @@ class GoogleDriveProvider(ReconcilingProvider):
         )
         self._runs[account.id] = _Run(
             handle, lock, account, operation, backup_dir, workdir, sign_in
-        )
-
-    def _conflict(self, config_file: Path) -> str | None:
-        """Why another rclone process makes starting a transfer unsafe."""
-        try:
-            others = transfers_using(config_file, self._find_processes())
-        except OSError as error:
-            _log.warning("Could not list running rclone processes: %s", error)
-            return None
-        if not others:
-            return None
-        return (
-            f"Another rclone process ({others[0].pid}) is already transferring "
-            "this account's files, perhaps one left running by an earlier "
-            "session. Stop it before synchronizing."
         )
 
     def _on_output(self, account_id: AccountId, line: OutputLine) -> None:
@@ -466,6 +511,10 @@ class GoogleDriveProvider(ReconcilingProvider):
         conflict = conflict_name(line.text)
         if conflict is not None:
             run.conflicts.append(conflict)
+        if needs_resync(line.text):
+            run.state_lost = True
+        if lock_found(line.text):
+            run.locked = True
 
     def _on_finished(self, account_id: AccountId, result: ProcessResult) -> None:
         run = self._runs.pop(account_id, None)
@@ -526,8 +575,18 @@ class GoogleDriveProvider(ReconcilingProvider):
         sign_in_required = (run is not None and run.sign_in_lost) or any(
             map(is_authentication_failure, result.error_output)
         )
+        reconciliation_required = False
         if sign_in_required:
             message = SIGN_IN_EXPIRED
+        elif run is not None and run.state_lost and run.workdir is not None:
+            message = STATE_LOST
+            reconciliation_required = True
+            try:
+                forget_reconciliation(run.workdir)
+            except OSError as error:
+                _log.error("Could not drop the reconciliation marker: %s", error)
+        elif run is not None and run.locked:
+            message = LOCKED_BY_EARLIER_RUN
         elif run is not None and run.mass_deletion is not None:
             deletion = run.mass_deletion
             message = MASS_DELETION.format(
@@ -544,7 +603,13 @@ class GoogleDriveProvider(ReconcilingProvider):
         if restore_error is not None:
             message = f"{message} {restore_error}"
         if status.is_active:
-            self._book.set(status.fail(message, sign_in_required=sign_in_required))
+            self._book.set(
+                status.fail(
+                    message,
+                    sign_in_required=sign_in_required,
+                    reconciliation_required=reconciliation_required,
+                )
+            )
         else:
             self._book.set(
                 replace(
@@ -552,6 +617,7 @@ class GoogleDriveProvider(ReconcilingProvider):
                     state=SyncState.ERROR,
                     error_message=message,
                     sign_in_required=sign_in_required,
+                    reconciliation_required=reconciliation_required,
                 )
             )
 

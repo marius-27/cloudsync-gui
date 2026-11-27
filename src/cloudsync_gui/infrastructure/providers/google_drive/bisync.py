@@ -6,12 +6,15 @@ in rclone's options and messages always mean local and online.
 
 import hashlib
 import json
+import logging
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
 
 from cloudsync_gui.infrastructure.permissions import write_private_file
+
+_log = logging.getLogger(__name__)
 
 DEFAULT_MAX_DELETE_PERCENT = 50
 """bisync's own default, made explicit: a run that would delete more than
@@ -181,3 +184,42 @@ def mark_reconciled(
         indent=2,
     )
     write_private_file(workdir / RECONCILED_MARKER, content + "\n")
+
+
+def forget_reconciliation(workdir: Path) -> None:
+    """Drop the marker, so the next run asks for a new reconciliation.
+
+    Raises:
+        OSError: The marker exists but could not be removed.
+    """
+    (workdir / RECONCILED_MARKER).unlink(missing_ok=True)
+
+
+LOCK_SUFFIX = ".lck"
+
+
+def remove_stale_locks(workdir: Path) -> list[Path]:
+    """Delete the lock files left by bisync runs that no longer exist.
+
+    bisync writes ``<session>.lck`` (JSON with its PID) while it runs and
+    deletes it at the end; a run that was killed or crashed leaves it, and
+    every later run then refuses to start until it expires (``--max-lock``).
+    Call this only while holding the account's own lock and after checking
+    that no rclone process uses the account: then no bisync can be running
+    on this working directory, and every lock in it is stale.
+
+    Raises:
+        OSError: A lock file could not be deleted.
+    """
+    removed: list[Path] = []
+    for lock in sorted(workdir.glob(f"*{LOCK_SUFFIX}")):
+        if not lock.is_file() or lock.is_symlink():
+            continue
+        try:
+            owner = json.loads(lock.read_text()).get("PID", "?")
+        except OSError, ValueError, AttributeError:
+            owner = "?"
+        lock.unlink()
+        removed.append(lock)
+        _log.info("Removed the lock left by bisync process %s: %s", owner, lock.name)
+    return removed

@@ -64,6 +64,7 @@ from cloudsync_gui.infrastructure.providers.google_drive.provider import (
     NOT_TWO_WAY,
     RECONCILIATION_REQUIRED,
     STOP_GRACE_PERIOD,
+    TWO_WAY_STOP_GRACE_PERIOD,
     GoogleDriveProvider,
     settings_for,
 )
@@ -89,6 +90,7 @@ __all__ = [
     "RESYNC_MODE",
     "REVOKE_URL",
     "STOP_GRACE_PERIOD",
+    "TWO_WAY_STOP_GRACE_PERIOD",
     "BisyncPolicy",
     "ConflictResolution",
     "DriveScope",

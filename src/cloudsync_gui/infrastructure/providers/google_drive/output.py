@@ -72,3 +72,27 @@ def conflict_name(text: str) -> str | None:
         return None
     name = text.rsplit(" - ", 1)[-1].strip()
     return name or None
+
+
+_STATE_LOST_MARKERS = (
+    "cannot find prior Path1 or Path2 listings",
+    "must run --resync",
+)
+"""v1.76.0, when the listings of the last run are missing or were set aside
+after a critical error: "Bisync critical error: cannot find prior Path1 or
+Path2 listings, likely due to critical error on prior run". It still adds
+"Error is retryable without --resync due to --resilient mode", but every
+retry fails the same way until a --resync."""
+
+_LOCK_FOUND_MARKER = "prior lock file found"
+
+
+def needs_resync(text: str) -> bool:
+    """Whether bisync says its saved state is gone and only --resync helps."""
+    lowered = text.lower()
+    return any(marker.lower() in lowered for marker in _STATE_LOST_MARKERS)
+
+
+def lock_found(text: str) -> bool:
+    """Whether bisync refused to run because of another run's lock file."""
+    return _LOCK_FOUND_MARKER in text
