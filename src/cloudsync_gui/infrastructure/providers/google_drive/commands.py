@@ -6,6 +6,10 @@ from pathlib import Path, PurePosixPath
 
 from cloudsync_gui.domain.models import Secret, paths_overlap
 from cloudsync_gui.infrastructure.processes import ProcessSpec
+from cloudsync_gui.infrastructure.providers.google_drive.bisync import (
+    BisyncPolicy,
+    paths_fit_state_names,
+)
 from cloudsync_gui.infrastructure.providers.google_drive.config import (
     REMOTE_NAME,
     DriveSettings,
@@ -179,6 +183,58 @@ class GoogleDriveCommandBuilder:
         if not local_path.is_absolute():
             raise ValueError(f"Local paths must be absolute: {local_path}")
         return self._spec(files, ["copy", str(local_path), remote_spec(remote_path)])
+
+    def bisync(
+        self,
+        files: RcloneAccountFiles,
+        local_path: Path,
+        remote_path: PurePosixPath,
+        *,
+        workdir: Path,
+        local_backup_dir: Path,
+        policy: BisyncPolicy | None = None,
+    ) -> ProcessSpec:
+        """Synchronize the local and the Drive folder in both directions.
+
+        A regular (incremental) run: it needs the listings of an earlier
+        run in ``workdir`` and stops without changing anything if there are
+        none. ``--resync`` and ``--force`` are never added here.
+
+        Local files that bisync replaces or deletes are moved into
+        ``local_backup_dir`` (as for downloads, D13). Online, a replaced
+        file keeps its old content in Drive's version history and a deleted
+        one goes to the Drive trash (D14), so no online backup folder is used.
+
+        Raises:
+            ValueError: A path is relative; the state or backup folder
+                overlaps the local folder (it would be synchronized too);
+                or the paths are too long for bisync's state file names.
+        """
+        for path in (local_path, workdir, local_backup_dir):
+            if not path.is_absolute():
+                raise ValueError(f"Local paths must be absolute: {path}")
+        for name, path in (("state", workdir), ("backup", local_backup_dir)):
+            if paths_overlap(local_path, path):
+                raise ValueError(f"The {name} folder {path} overlaps the local folder")
+        remote = remote_spec(remote_path)
+        if not paths_fit_state_names(str(local_path), remote):
+            raise ValueError(
+                "The local and Drive folder paths are too long together for "
+                "two-way synchronization; choose folders with shorter paths."
+            )
+        return self._spec(
+            files,
+            [
+                "bisync",
+                str(local_path),
+                remote,
+                "--workdir",
+                str(workdir),
+                "--backup-dir1",
+                str(local_backup_dir),
+                *(policy or BisyncPolicy()).options(),
+            ],
+        )
 
     def authorize(
         self, files: RcloneAccountFiles, settings: DriveSettings

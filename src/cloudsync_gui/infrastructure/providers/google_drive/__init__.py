@@ -9,6 +9,12 @@ from cloudsync_gui.infrastructure.providers.google_drive.backups import (
     new_backup_dir,
     restore_interrupted,
 )
+from cloudsync_gui.infrastructure.providers.google_drive.bisync import (
+    DEFAULT_MAX_DELETE_PERCENT,
+    BisyncPolicy,
+    ConflictResolution,
+    paths_fit_state_names,
+)
 from cloudsync_gui.infrastructure.providers.google_drive.capabilities import (
     MINIMUM_SUPPORTED_VERSION,
     REQUIRED_BISYNC_OPTIONS,
@@ -61,6 +67,7 @@ from cloudsync_gui.infrastructure.providers.google_drive.storage import (
 
 __all__ = [
     "CONFIG_PASSWORD_VARIABLE",
+    "DEFAULT_MAX_DELETE_PERCENT",
     "FORBIDDEN_OPTIONS",
     "FORBIDDEN_SUBCOMMANDS",
     "ISOLATED_ENVIRONMENT_PREFIXES",
@@ -71,6 +78,8 @@ __all__ = [
     "REVOKE_URL",
     "STOP_GRACE_PERIOD",
     "SYNC_NOT_AVAILABLE",
+    "BisyncPolicy",
+    "ConflictResolution",
     "DriveScope",
     "DriveSettings",
     "GoogleAccessRevoker",
@@ -93,6 +102,7 @@ __all__ = [
     "new_backup_dir",
     "parse_about_json",
     "parse_token",
+    "paths_fit_state_names",
     "probe_capabilities",
     "remote_spec",
     "restore_interrupted",
