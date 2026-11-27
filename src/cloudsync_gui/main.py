@@ -50,6 +50,7 @@ from cloudsync_gui.infrastructure.providers.google_drive import (
     GoogleDriveAuthorization,
     GoogleDriveProvider,
     RcloneConfigStore,
+    default_backup_root,
     detect_rclone,
     settings_for,
 )
@@ -68,6 +69,7 @@ from cloudsync_gui.infrastructure.providers.onedrive.provider import (
     STOP_GRACE_PERIOD,
 )
 from cloudsync_gui.presentation.application import configure_application
+from cloudsync_gui.presentation.dialogs import ReconciliationDialog
 from cloudsync_gui.presentation.dialogs.account_wizard import direction_labels
 from cloudsync_gui.presentation.labels import status_message
 from cloudsync_gui.presentation.views import MainWindow
@@ -263,13 +265,18 @@ def main() -> int:
         name = profile.display_name if profile is not None else status.account_id
         window.statusBar().showMessage(status_message(name, status))
 
+    asked_to_reconcile: set[AccountId] = set()
+
     def sync_now(profile: AccountProfile) -> None:
+        # Asked for by the user: a needed reconciliation is offered again.
+        asked_to_reconcile.discard(profile.id)
         try:
             sync.sync_now(profile.account)
         except ApplicationError as error:
             QMessageBox.warning(window, window.tr("Cannot synchronize"), str(error))
 
     def start_sync(profile: AccountProfile) -> None:
+        asked_to_reconcile.discard(profile.id)
         try:
             sync.start(profile.account)
         except ApplicationError as error:
@@ -372,10 +379,38 @@ def main() -> int:
         if answer == QMessageBox.StandardButton.Yes:
             sign_in(profile, renew=True)
 
+    def offer_reconciliation(status: SyncStatus) -> None:
+        """Explain the first two-way run and start it only if confirmed."""
+        if (
+            not status.reconciliation_required
+            or status.account_id in asked_to_reconcile
+        ):
+            return
+        asked_to_reconcile.add(status.account_id)
+        try:
+            profile = accounts.get(status.account_id)
+        except AccountStorageError:
+            return
+        if profile is None:
+            return
+        dialog = ReconciliationDialog(profile, default_backup_root(), parent=window)
+        accepted = dialog.exec() == ReconciliationDialog.DialogCode.Accepted
+        confirmed = dialog.confirmed
+        dialog.deleteLater()
+        if not (accepted and confirmed):
+            return
+        try:
+            sync.reconcile(profile.account, confirmed=True)
+        except ApplicationError as error:
+            QMessageBox.warning(window, window.tr("Cannot synchronize"), str(error))
+
     # Engines report from inside process callbacks: ask from the event loop
     # instead, never from the middle of one.
     status_listeners.append(
         lambda status: QTimer.singleShot(0, lambda: offer_sign_in(status))
+    )
+    status_listeners.append(
+        lambda status: QTimer.singleShot(0, lambda: offer_reconciliation(status))
     )
 
     window.account_created.connect(save_account)

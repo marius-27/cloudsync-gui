@@ -6,6 +6,9 @@ from cloudsync_gui.presentation.dialogs.interval_dialog import IntervalDialog
 from cloudsync_gui.presentation.dialogs.provider_selection_dialog import (
     ProviderSelectionDialog,
 )
+from cloudsync_gui.presentation.dialogs.reconciliation_dialog import (
+    ReconciliationDialog,
+)
 from cloudsync_gui.presentation.dialogs.remove_account_dialog import (
     RemoveAccountDialog,
 )
@@ -19,6 +22,7 @@ __all__ = [
     "DirectionDialog",
     "IntervalDialog",
     "ProviderSelectionDialog",
+    "ReconciliationDialog",
     "RemoveAccountDialog",
     "SelectAccountDialog",
     "SignInDialog",

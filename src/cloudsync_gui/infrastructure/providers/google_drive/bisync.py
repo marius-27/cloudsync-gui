@@ -4,8 +4,13 @@ Path1 is always the local folder and Path2 the Drive folder, so "1" and "2"
 in rclone's options and messages always mean local and online.
 """
 
+import json
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
+from pathlib import Path
+
+from cloudsync_gui.infrastructure.permissions import write_private_file
 
 DEFAULT_MAX_DELETE_PERCENT = 50
 """bisync's own default, made explicit: a run that would delete more than
@@ -25,6 +30,15 @@ STATE_FILE_NAME_LIMIT = 255
 LONGEST_STATE_FILE_SUFFIX = 32
 """Room kept for what bisync appends to the session name, such as
 ``.path1.lst-dry-new`` or ``.lck``, with a margin for future versions."""
+
+
+RESYNC_MODE = "newer"
+"""Which version wins in the initial reconciliation when a file differs on
+the two sides (D15): the most recently modified one. The local loser goes to
+the backup folder, the online one stays in Drive's version history."""
+
+RECONCILED_MARKER = "cloudsync-reconciled.json"
+"""Written into the working directory after a successful reconciliation."""
 
 
 class ConflictResolution(StrEnum):
@@ -114,3 +128,34 @@ def paths_fit_state_names(path1: str, path2: str) -> bool:
         state_name_length(path1, path2) + LONGEST_STATE_FILE_SUFFIX
         <= STATE_FILE_NAME_LIMIT
     )
+
+
+def is_reconciled(workdir: Path, local_path: Path, remote: str) -> bool:
+    """Whether this exact folder pair has completed its initial reconciliation.
+
+    A marker for other folders (the account was pointed elsewhere) does not
+    count: those listings say nothing about the new pair. An unreadable or
+    damaged marker counts as missing, so the safe answer is always "no".
+    """
+    try:
+        data = json.loads((workdir / RECONCILED_MARKER).read_text())
+    except OSError, ValueError:
+        return False
+    return (
+        isinstance(data, dict)
+        and data.get("local") == str(local_path)
+        and data.get("remote") == remote
+    )
+
+
+def mark_reconciled(workdir: Path, local_path: Path, remote: str, at: datetime) -> None:
+    """Record that the pair's initial reconciliation succeeded (0600 file).
+
+    Raises:
+        OSError: The marker could not be written.
+    """
+    content = json.dumps(
+        {"local": str(local_path), "remote": remote, "reconciled_at": at.isoformat()},
+        indent=2,
+    )
+    write_private_file(workdir / RECONCILED_MARKER, content + "\n")

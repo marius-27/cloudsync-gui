@@ -7,6 +7,7 @@ from pathlib import Path, PurePosixPath
 from cloudsync_gui.domain.models import Secret, paths_overlap
 from cloudsync_gui.infrastructure.processes import ProcessSpec
 from cloudsync_gui.infrastructure.providers.google_drive.bisync import (
+    RESYNC_MODE,
     BisyncPolicy,
     paths_fit_state_names,
 )
@@ -210,6 +211,50 @@ class GoogleDriveCommandBuilder:
                 overlaps the local folder (it would be synchronized too);
                 or the paths are too long for bisync's state file names.
         """
+        return self._spec(
+            files,
+            self._bisync_arguments(
+                local_path, remote_path, workdir, local_backup_dir, policy
+            ),
+        )
+
+    def reconcile(
+        self,
+        files: RcloneAccountFiles,
+        local_path: Path,
+        remote_path: PurePosixPath,
+        *,
+        workdir: Path,
+        local_backup_dir: Path,
+        policy: BisyncPolicy | None = None,
+    ) -> ProcessSpec:
+        """The initial reconciliation: ``bisync --resync`` (D15).
+
+        Merges both folders without deleting anything: a file found on one
+        side only is copied to the other, and where both differ the newer
+        version wins. Only ever built for a run the user has confirmed; the
+        same paths are checked as for :meth:`bisync`.
+
+        Raises:
+            ValueError: As for :meth:`bisync`.
+        """
+        arguments = self._bisync_arguments(
+            local_path, remote_path, workdir, local_backup_dir, policy
+        )
+        return self._spec(
+            files,
+            [*arguments, "--resync", "--resync-mode", RESYNC_MODE],
+            allow_resync=True,
+        )
+
+    @staticmethod
+    def _bisync_arguments(
+        local_path: Path,
+        remote_path: PurePosixPath,
+        workdir: Path,
+        local_backup_dir: Path,
+        policy: BisyncPolicy | None,
+    ) -> list[str]:
         for path in (local_path, workdir, local_backup_dir):
             if not path.is_absolute():
                 raise ValueError(f"Local paths must be absolute: {path}")
@@ -222,19 +267,16 @@ class GoogleDriveCommandBuilder:
                 "The local and Drive folder paths are too long together for "
                 "two-way synchronization; choose folders with shorter paths."
             )
-        return self._spec(
-            files,
-            [
-                "bisync",
-                str(local_path),
-                remote,
-                "--workdir",
-                str(workdir),
-                "--backup-dir1",
-                str(local_backup_dir),
-                *(policy or BisyncPolicy()).options(),
-            ],
-        )
+        return [
+            "bisync",
+            str(local_path),
+            remote,
+            "--workdir",
+            str(workdir),
+            "--backup-dir1",
+            str(local_backup_dir),
+            *(policy or BisyncPolicy()).options(),
+        ]
 
     def authorize(
         self, files: RcloneAccountFiles, settings: DriveSettings
@@ -270,6 +312,7 @@ class GoogleDriveCommandBuilder:
         *,
         environment: dict[str, str] | None = None,
         secret_environment: dict[str, Secret] | None = None,
+        allow_resync: bool = False,
     ) -> ProcessSpec:
         for path in (files.config_file, files.cache_dir):
             if not path.is_absolute():
@@ -283,9 +326,11 @@ class GoogleDriveCommandBuilder:
             *arguments,
         )
         # A last line of defence: no code path here may ever emit these.
-        if FORBIDDEN_SUBCOMMANDS.intersection(
+        # Only the confirmed initial reconciliation may carry --resync.
+        forbidden = FORBIDDEN_OPTIONS - ({"--resync"} if allow_resync else set())
+        if FORBIDDEN_SUBCOMMANDS.intersection(arguments) or forbidden.intersection(
             arguments
-        ) or FORBIDDEN_OPTIONS.intersection(arguments):
+        ):
             raise RuntimeError("Refusing to build a destructive rclone command")
         secrets = dict(secret_environment or {})
         if files.config_password is not None:

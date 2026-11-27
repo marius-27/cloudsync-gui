@@ -1,0 +1,86 @@
+"""Confirming the first, full two-way synchronization of an account."""
+
+from html import escape
+from pathlib import Path
+
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QDialog,
+    QDialogButtonBox,
+    QLabel,
+    QVBoxLayout,
+    QWidget,
+)
+
+from cloudsync_gui.domain.models import AccountProfile
+
+
+class ReconciliationDialog(QDialog):
+    """Explains the initial reconciliation and asks for explicit consent.
+
+    It is the only way such a run starts (FR-03: resync operations are
+    confirmed). Cancel is the default button, and the start button stays
+    disabled until the user ticks that they have read what will happen.
+    """
+
+    def __init__(
+        self,
+        profile: AccountProfile,
+        backup_folder: Path,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        target = profile.account.sync_target
+        self.setWindowTitle(self.tr("First Two-Way Synchronization"))
+        self.setMinimumWidth(520)
+
+        self.explanation = QLabel(
+            self.tr(
+                "<p><b>{name}</b> synchronizes both ways. Before regular "
+                "synchronization can start, these folders are compared "
+                "completely and merged:</p>"
+                "<p>On this computer: <code>{local}</code><br>"
+                "In Google Drive: <code>{remote}</code></p>"
+                "<ul>"
+                "<li>Files found on only one side are copied to the other. "
+                "<b>Nothing is deleted.</b></li>"
+                "<li>Where the same file differs, the more recently changed "
+                "version is kept on both sides. A replaced version from this "
+                "computer is moved to <code>{backups}</code>; a replaced online "
+                "version stays in Google Drive's version history.</li>"
+                "</ul>"
+                "<p>This can transfer a lot of data and take a while.</p>"
+            ).format(
+                name=escape(profile.display_name),
+                local=escape(str(target.local_path)),
+                remote=escape(str(target.remote_path)),
+                backups=escape(str(backup_folder)),
+            )
+        )
+        self.explanation.setWordWrap(True)
+        self.understood = QCheckBox(
+            self.tr("I understand that differing files are replaced by the newer one.")
+        )
+
+        self._buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        self.start_button = self._buttons.addButton(
+            self.tr("Start First Synchronization"),
+            QDialogButtonBox.ButtonRole.AcceptRole,
+        )
+        cancel = self._buttons.button(QDialogButtonBox.StandardButton.Cancel)
+        cancel.setDefault(True)
+        self.start_button.setAutoDefault(False)
+        self.start_button.setEnabled(False)
+        self.understood.toggled.connect(self.start_button.setEnabled)
+        self._buttons.accepted.connect(self.accept)
+        self._buttons.rejected.connect(self.reject)
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(self.explanation)
+        layout.addWidget(self.understood)
+        layout.addStretch()
+        layout.addWidget(self._buttons)
+
+    @property
+    def confirmed(self) -> bool:
+        return self.understood.isChecked()

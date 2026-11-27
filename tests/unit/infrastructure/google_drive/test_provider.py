@@ -22,7 +22,7 @@ from cloudsync_gui.infrastructure.processes import (
 )
 from cloudsync_gui.infrastructure.processes.inspection import RunningProcess
 from cloudsync_gui.infrastructure.providers.google_drive import (
-    SYNC_NOT_AVAILABLE,
+    RECONCILIATION_REQUIRED,
     DriveScope,
     DriveSettings,
     GoogleDriveProvider,
@@ -106,15 +106,19 @@ class TestStartSync:
         assert status.error_message == "This account is not signed in yet."
         assert harness.runner.runs == []
 
-    def test_signed_in_explains_sync_is_not_available_yet(
+    def test_two_way_asks_for_the_initial_reconciliation(
         self, harness: Harness
     ) -> None:
         account = harness.account()
         harness.sign_in(account)
+        (harness.root / "GoogleDrive").mkdir()
         harness.provider.start_sync(account)
 
-        assert harness.provider.get_status(account).error_message == SYNC_NOT_AVAILABLE
-        assert harness.runner.runs == []  # nothing pretends to synchronize
+        status = harness.provider.get_status(account)
+        assert status.error_message == RECONCILIATION_REQUIRED
+        assert status.reconciliation_required
+        assert not status.sign_in_required
+        assert harness.runner.runs == []  # never started without consent
         assert [change.state for change in harness.changes] == [
             SyncState.STARTING,
             SyncState.ERROR,
@@ -160,8 +164,9 @@ class TestStartSync:
         account = harness.account()
         harness.provider.start_sync(account)
         harness.sign_in(account)
+        (harness.root / "GoogleDrive").mkdir()
         harness.provider.start_sync(account)
-        assert harness.provider.get_status(account).error_message == SYNC_NOT_AVAILABLE
+        assert harness.provider.get_status(account).reconciliation_required
 
     def test_engine_detection_is_cached_until_refreshed(self, tmp_path: Path) -> None:
         calls: list[int] = []
@@ -261,12 +266,13 @@ class TestFetchStorage:
         assert harness.runner.runs == []
 
 
-def test_sync_now_explains_that_it_is_not_available_yet(tmp_path: Path) -> None:
+def test_sync_now_asks_for_the_initial_reconciliation_too(tmp_path: Path) -> None:
     harness = Harness(tmp_path)
     account = harness.account()
     harness.sign_in(account)
+    (harness.root / "GoogleDrive").mkdir()
     harness.provider.sync_now(account)
     status = harness.provider.get_status(account)
     assert status.state is SyncState.ERROR
-    assert status.error_message == SYNC_NOT_AVAILABLE
+    assert status.reconciliation_required
     assert harness.runner.runs == []

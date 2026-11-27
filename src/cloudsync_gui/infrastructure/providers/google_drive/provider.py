@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
-from cloudsync_gui.domain.contracts import CloudProvider
+from cloudsync_gui.domain.contracts import ReconcilingProvider
 from cloudsync_gui.domain.models import (
     AccountId,
     CloudAccount,
@@ -39,8 +39,13 @@ from cloudsync_gui.infrastructure.providers.google_drive.backups import (
     new_backup_dir,
     restore_interrupted,
 )
+from cloudsync_gui.infrastructure.providers.google_drive.bisync import (
+    is_reconciled,
+    mark_reconciled,
+)
 from cloudsync_gui.infrastructure.providers.google_drive.commands import (
     GoogleDriveCommandBuilder,
+    remote_spec,
 )
 from cloudsync_gui.infrastructure.providers.google_drive.config import (
     DriveScope,
@@ -74,9 +79,17 @@ SIGN_IN_EXPIRED = (
 )
 
 SYNC_NOT_AVAILABLE = (
-    "Two-way Google Drive synchronization is not available in this version "
-    "yet. Download-only and upload-only accounts can already be synchronized."
+    "Regular two-way Google Drive synchronization is not available in this "
+    "version yet; only the first, full synchronization can be run."
 )
+
+RECONCILIATION_REQUIRED = (
+    "Two-way synchronization of this account starts with a first, full "
+    "comparison of the local and the Google Drive folder, which copies "
+    "what is missing on each side. It runs only after you confirm it."
+)
+
+NOT_TWO_WAY = "Only two-way accounts have a first, full synchronization."
 
 LOCK_FILE_NAME = ".cloudsync.lock"
 """Held in the account's configuration directory while rclone transfers."""
@@ -114,6 +127,11 @@ UPLOAD = _Operation(
     "uploaded",
     "The local folder {local} does not exist or is not available.",
 )
+RECONCILE = _Operation(
+    "first two-way synchronization",
+    "synchronized",
+    "The local folder {local} or the Google Drive folder {remote} does not exist.",
+)
 
 
 def utc_now() -> datetime:
@@ -149,10 +167,12 @@ class _Run:
     backup_dir: Path | None
     """Where a download moves the local files it replaces; None for uploads,
     whose replaced versions stay in Google Drive's version history (D14)."""
+    workdir: Path | None = None
+    """bisync's state, for two-way runs."""
     sign_in_lost: bool = False
 
 
-class GoogleDriveProvider(CloudProvider):
+class GoogleDriveProvider(ReconcilingProvider):
     """Runs rclone for Google Drive accounts.
 
     rclone has no continuous monitor mode like the OneDrive client: every
@@ -221,6 +241,16 @@ class GoogleDriveProvider(CloudProvider):
         """
         self._run(account)
 
+    def reconcile(self, account: CloudAccount) -> None:
+        """Run the first two-way synchronization (``bisync --resync``, D15).
+
+        Called only once the user has confirmed it. Nothing is deleted on
+        either side; where a file differs, the newer version wins, and the
+        replaced local one is kept in the run's backup folder. Afterwards
+        the pair is marked as reconciled, so regular runs can follow.
+        """
+        self._run(account, reconcile=True)
+
     def stop_sync(self, account: CloudAccount) -> None:
         """Ask a running transfer to stop; it is killed after a grace period."""
         run = self._runs.get(account.id)
@@ -231,11 +261,17 @@ class GoogleDriveProvider(CloudProvider):
         _log.info("Stopping rclone for %s", account.id)
         run.handle.stop(grace_period=self._stop_grace_period)
 
-    def _run(self, account: CloudAccount) -> None:
+    def _run(self, account: CloudAccount, *, reconcile: bool = False) -> None:
         status = self.get_status(account)
         if status.is_active:
             return
         self._book.set(status.transition_to(SyncState.STARTING))
+
+        direction = account.sync_target.direction
+        two_way = direction is SyncDirection.BIDIRECTIONAL
+        if reconcile and not two_way:
+            self._book.fail(account.id, NOT_TWO_WAY)
+            return
 
         detection = self._detection_result()
         if detection.executable is None or not detection.info.usable:
@@ -268,13 +304,10 @@ class GoogleDriveProvider(CloudProvider):
             )
             return
 
-        direction = account.sync_target.direction
-        if direction is SyncDirection.BIDIRECTIONAL:
-            self._book.fail(account.id, SYNC_NOT_AVAILABLE)
-            return
-        if direction is SyncDirection.UPLOAD_ONLY and not local_folder.is_dir():
+        if direction is not SyncDirection.DOWNLOAD_ONLY and not local_folder.is_dir():
             # An unmounted disk or a deleted folder: nothing to upload, and
-            # rclone would only fail later with a vaguer message.
+            # rclone would only fail later with a vaguer message. A two-way
+            # run would even download everything into a new, empty folder.
             self._book.fail(
                 account.id,
                 UPLOAD.missing_source.format(local=local_folder),
@@ -295,16 +328,53 @@ class GoogleDriveProvider(CloudProvider):
 
         builder = GoogleDriveCommandBuilder(detection.executable)
         remote_folder = account.sync_target.remote_path
-        operation = DOWNLOAD if direction is SyncDirection.DOWNLOAD_ONLY else UPLOAD
+        workdir: Path | None = None
+        if two_way:
+            try:
+                workdir = self._config_store.prepare_workdir(account.id)
+                reconciled = is_reconciled(
+                    workdir, local_folder, remote_spec(remote_folder)
+                )
+            except (OSError, ValueError) as error:
+                self._book.fail(
+                    account.id, f"Could not prepare the synchronization: {error}"
+                )
+                return
+            if not reconcile:
+                if not reconciled:
+                    self._book.fail(
+                        account.id,
+                        RECONCILIATION_REQUIRED,
+                        reconciliation_required=True,
+                    )
+                else:
+                    self._book.fail(account.id, SYNC_NOT_AVAILABLE)
+                return
+
+        if direction is SyncDirection.UPLOAD_ONLY:
+            operation = UPLOAD
+        else:
+            operation = DOWNLOAD if workdir is None else RECONCILE
         backup_dir: Path | None = None
         try:
-            if operation is DOWNLOAD:
+            if direction is SyncDirection.UPLOAD_ONLY:
+                spec = builder.upload(files, local_folder, remote_folder)
+            else:
                 backup_dir = new_backup_dir(
                     self._backup_root, account.id, self._clock()
                 )
-                spec = builder.download(files, remote_folder, local_folder, backup_dir)
-            else:
-                spec = builder.upload(files, local_folder, remote_folder)
+                if workdir is None:
+                    spec = builder.download(
+                        files, remote_folder, local_folder, backup_dir
+                    )
+                else:
+                    spec = builder.reconcile(
+                        files,
+                        local_folder,
+                        remote_folder,
+                        workdir=workdir,
+                        local_backup_dir=backup_dir,
+                    )
         except (OSError, ValueError) as error:
             self._book.fail(
                 account.id, f"Could not prepare the {operation.name}: {error}"
@@ -330,7 +400,9 @@ class GoogleDriveProvider(CloudProvider):
             on_output=lambda line: self._on_output(account.id, line),
             on_finished=lambda result: self._on_finished(account.id, result),
         )
-        self._runs[account.id] = _Run(handle, lock, account, operation, backup_dir)
+        self._runs[account.id] = _Run(
+            handle, lock, account, operation, backup_dir, workdir
+        )
 
     def _conflict(self, config_file: Path) -> str | None:
         """Why another rclone process makes starting a transfer unsafe."""
@@ -364,9 +436,31 @@ class GoogleDriveProvider(CloudProvider):
         status = self._book.get(account_id)
 
         if result.succeeded:
-            self._book.set(
-                SyncStatus(account_id=account_id, last_sync_at=self._clock())
-            )
+            now = self._clock()
+            if run is not None and run.workdir is not None:
+                target = run.account.sync_target
+                try:
+                    mark_reconciled(
+                        run.workdir,
+                        target.local_path,
+                        remote_spec(target.remote_path),
+                        now,
+                    )
+                except OSError as error:
+                    _log.error("Could not record the reconciliation: %s", error)
+                    self._book.set(
+                        replace(
+                            SyncStatus(account_id=account_id, last_sync_at=now),
+                            state=SyncState.ERROR,
+                            error_message=(
+                                "The first two-way synchronization finished, but "
+                                f"could not be recorded ({error}); it will be "
+                                "asked for again."
+                            ),
+                        )
+                    )
+                    return
+            self._book.set(SyncStatus(account_id=account_id, last_sync_at=now))
             return
 
         restore_error = self._restore(run)

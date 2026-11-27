@@ -1,7 +1,10 @@
 """Interfaces that the outer layers must implement."""
 
 from cloudsync_gui.domain.contracts.account_repository import AccountRepository
-from cloudsync_gui.domain.contracts.cloud_provider import CloudProvider
+from cloudsync_gui.domain.contracts.cloud_provider import (
+    CloudProvider,
+    ReconcilingProvider,
+)
 from cloudsync_gui.domain.contracts.credential_store import (
     CredentialAccessDeniedError,
     CredentialStore,
@@ -16,4 +19,5 @@ __all__ = [
     "CredentialStore",
     "CredentialStoreError",
     "CredentialStoreUnavailableError",
+    "ReconcilingProvider",
 ]

@@ -3,7 +3,11 @@
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from cloudsync_gui.domain.contracts import CloudProvider, CredentialStore
+from cloudsync_gui.domain.contracts import (
+    CloudProvider,
+    CredentialStore,
+    ReconcilingProvider,
+)
 from cloudsync_gui.domain.models import (
     AccountId,
     CloudAccount,
@@ -71,6 +75,16 @@ class FakeProvider(CloudProvider):
 
     def get_status(self, account: CloudAccount) -> SyncStatus:
         return self._statuses.get(account.id, SyncStatus(account_id=account.id))
+
+
+class FakeReconcilingProvider(FakeProvider, ReconcilingProvider):
+    """A fake provider whose two-way runs start with a reconciliation."""
+
+    def reconcile(self, account: CloudAccount) -> None:
+        self.calls.append(("reconcile", account.id))
+        self._statuses[account.id] = self.get_status(account).transition_to(
+            SyncState.STARTING
+        )
 
 
 class FakeProcessHandle(ProcessHandle):

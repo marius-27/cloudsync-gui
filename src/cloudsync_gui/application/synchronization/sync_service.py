@@ -5,10 +5,12 @@ from collections.abc import Callable, Collection, Iterable
 from cloudsync_gui.application.errors import (
     ApplicationError,
     EngineNotInstalledError,
+    ReconciliationNotConfirmedError,
+    ReconciliationNotSupportedError,
     SyncAlreadyRunningError,
     UnsupportedEngineVersionError,
 )
-from cloudsync_gui.domain.contracts import CloudProvider
+from cloudsync_gui.domain.contracts import CloudProvider, ReconcilingProvider
 from cloudsync_gui.domain.models import (
     AccountId,
     AccountProfile,
@@ -78,6 +80,32 @@ class SyncService:
                 continuously or once; one engine run per account at a time.
         """
         self._ready_provider(account).sync_now(account)
+
+    def reconcile(self, account: CloudAccount, *, confirmed: bool = False) -> None:
+        """Run the account's initial reconciliation, once the user agreed.
+
+        The first two-way run compares both sides completely and copies or
+        replaces many files, so it is never started without ``confirmed``.
+
+        Raises:
+            ReconciliationNotConfirmedError: ``confirmed`` is not set.
+            ReconciliationNotSupportedError: The account's engine has no
+                initial reconciliation.
+            EngineNotInstalledError: The account's engine is missing.
+            UnsupportedEngineVersionError: The engine is too old or unknown.
+            SyncAlreadyRunningError: The account is already synchronizing.
+        """
+        if not confirmed:
+            raise ReconciliationNotConfirmedError(
+                f"The first two-way synchronization of '{account.display_name}' "
+                "must be confirmed before it runs."
+            )
+        provider = self._ready_provider(account)
+        if not isinstance(provider, ReconcilingProvider):
+            raise ReconciliationNotSupportedError(
+                f"'{account.display_name}' needs no initial reconciliation."
+            )
+        provider.reconcile(account)
 
     def _ready_provider(self, account: CloudAccount) -> CloudProvider:
         """The account's provider, after checking it can run right now."""

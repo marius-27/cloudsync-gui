@@ -11,8 +11,12 @@ from cloudsync_gui.infrastructure.providers.google_drive.backups import (
 )
 from cloudsync_gui.infrastructure.providers.google_drive.bisync import (
     DEFAULT_MAX_DELETE_PERCENT,
+    RECONCILED_MARKER,
+    RESYNC_MODE,
     BisyncPolicy,
     ConflictResolution,
+    is_reconciled,
+    mark_reconciled,
     paths_fit_state_names,
 )
 from cloudsync_gui.infrastructure.providers.google_drive.capabilities import (
@@ -55,6 +59,8 @@ from cloudsync_gui.infrastructure.providers.google_drive.instances import (
     transfers_using,
 )
 from cloudsync_gui.infrastructure.providers.google_drive.provider import (
+    NOT_TWO_WAY,
+    RECONCILIATION_REQUIRED,
     STOP_GRACE_PERIOD,
     SYNC_NOT_AVAILABLE,
     GoogleDriveProvider,
@@ -72,9 +78,13 @@ __all__ = [
     "FORBIDDEN_SUBCOMMANDS",
     "ISOLATED_ENVIRONMENT_PREFIXES",
     "MINIMUM_SUPPORTED_VERSION",
+    "NOT_TWO_WAY",
     "RCLONE_EXECUTABLE",
+    "RECONCILED_MARKER",
+    "RECONCILIATION_REQUIRED",
     "REMOTE_NAME",
     "REQUIRED_BISYNC_OPTIONS",
+    "RESYNC_MODE",
     "REVOKE_URL",
     "STOP_GRACE_PERIOD",
     "SYNC_NOT_AVAILABLE",
@@ -99,6 +109,8 @@ __all__ = [
     "default_config_root",
     "default_state_root",
     "detect_rclone",
+    "is_reconciled",
+    "mark_reconciled",
     "new_backup_dir",
     "parse_about_json",
     "parse_token",

@@ -35,7 +35,12 @@ class StatusBook:
             self._on_changed(status)
 
     def fail(
-        self, account_id: AccountId, message: str, *, sign_in_required: bool = False
+        self,
+        account_id: AccountId,
+        message: str,
+        *,
+        sign_in_required: bool = False,
+        reconciliation_required: bool = False,
     ) -> None:
         """Move an account whose status was set before into the error state.
 
@@ -43,5 +48,9 @@ class StatusBook:
             KeyError: No status was ever set for the account.
         """
         self.set(
-            self._statuses[account_id].fail(message, sign_in_required=sign_in_required)
+            self._statuses[account_id].fail(
+                message,
+                sign_in_required=sign_in_required,
+                reconciliation_required=reconciliation_required,
+            )
         )
