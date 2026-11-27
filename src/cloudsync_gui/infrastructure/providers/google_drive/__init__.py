@@ -4,6 +4,11 @@ from cloudsync_gui.infrastructure.providers.google_drive.authorization import (
     GoogleDriveAuthorization,
     parse_token,
 )
+from cloudsync_gui.infrastructure.providers.google_drive.backups import (
+    default_backup_root,
+    new_backup_dir,
+    restore_interrupted,
+)
 from cloudsync_gui.infrastructure.providers.google_drive.capabilities import (
     MINIMUM_SUPPORTED_VERSION,
     REQUIRED_BISYNC_OPTIONS,
@@ -40,7 +45,11 @@ from cloudsync_gui.infrastructure.providers.google_drive.disconnection import (
     GoogleAccessRevoker,
     GoogleDriveAccountCleanup,
 )
+from cloudsync_gui.infrastructure.providers.google_drive.instances import (
+    transfers_using,
+)
 from cloudsync_gui.infrastructure.providers.google_drive.provider import (
+    STOP_GRACE_PERIOD,
     SYNC_NOT_AVAILABLE,
     GoogleDriveProvider,
     settings_for,
@@ -60,6 +69,7 @@ __all__ = [
     "REMOTE_NAME",
     "REQUIRED_BISYNC_OPTIONS",
     "REVOKE_URL",
+    "STOP_GRACE_PERIOD",
     "SYNC_NOT_AVAILABLE",
     "DriveScope",
     "DriveSettings",
@@ -75,13 +85,17 @@ __all__ = [
     "RcloneDetection",
     "StorageResult",
     "authorization_blob",
+    "default_backup_root",
     "default_cache_root",
     "default_config_root",
     "default_state_root",
     "detect_rclone",
+    "new_backup_dir",
     "parse_about_json",
     "parse_token",
     "probe_capabilities",
     "remote_spec",
+    "restore_interrupted",
     "settings_for",
+    "transfers_using",
 ]

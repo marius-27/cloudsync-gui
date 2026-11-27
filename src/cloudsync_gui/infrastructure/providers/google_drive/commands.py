@@ -4,7 +4,7 @@ import base64
 import json
 from pathlib import Path, PurePosixPath
 
-from cloudsync_gui.domain.models import Secret
+from cloudsync_gui.domain.models import Secret, paths_overlap
 from cloudsync_gui.infrastructure.processes import ProcessSpec
 from cloudsync_gui.infrastructure.providers.google_drive.config import (
     REMOTE_NAME,
@@ -119,6 +119,43 @@ class GoogleDriveCommandBuilder:
                 "1",
                 "--no-modtime",
                 "--no-mimetype",
+            ],
+        )
+
+    def download(
+        self,
+        files: RcloneAccountFiles,
+        remote_path: PurePosixPath,
+        local_path: Path,
+        backup_dir: Path,
+    ) -> ProcessSpec:
+        """Bring the Drive folder's files into the local folder.
+
+        ``rclone copy`` adds and updates files but never deletes any: a file
+        removed online stays on the computer. A local file that differs from
+        the online one is replaced, after being moved into ``backup_dir``
+        (D13), so no local version is ever lost.
+
+        Raises:
+            ValueError: A path is relative, or ``backup_dir`` overlaps the
+                local folder (rclone would refuse, and backups would end
+                up among the synchronized files).
+        """
+        for path in (local_path, backup_dir):
+            if not path.is_absolute():
+                raise ValueError(f"Local paths must be absolute: {path}")
+        if paths_overlap(local_path, backup_dir):
+            raise ValueError(
+                f"The backup folder {backup_dir} overlaps the local folder"
+            )
+        return self._spec(
+            files,
+            [
+                "copy",
+                remote_spec(remote_path),
+                str(local_path),
+                "--backup-dir",
+                str(backup_dir),
             ],
         )
 

@@ -1,5 +1,6 @@
 """GoogleDriveProvider driven by a fake process runner."""
 
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -19,8 +20,10 @@ from cloudsync_gui.infrastructure.processes import (
     OutputStream,
     ProcessResult,
 )
+from cloudsync_gui.infrastructure.processes.inspection import RunningProcess
 from cloudsync_gui.infrastructure.providers.google_drive import (
     SYNC_NOT_AVAILABLE,
+    DriveScope,
     DriveSettings,
     GoogleDriveProvider,
     RcloneConfigStore,
@@ -39,16 +42,26 @@ USABLE = RcloneDetection(
 )
 
 
+NOW = datetime(2026, 11, 27, 9, 30, tzinfo=UTC)
+
+
 class Harness:
     def __init__(self, root: Path, detection: RcloneDetection = USABLE) -> None:
         self.runner = FakeProcessRunner()
         self.store = RcloneConfigStore(root / "config", root / "state", root / "cache")
         self.changes: list[SyncStatus] = []
+        self.processes: list[RunningProcess] = []
+        self.backup_root = root / "data" / "backups"
+        self.protected = root / "protected"
         self.provider = GoogleDriveProvider(
             self.runner,
             self.store,
             detect=lambda: detection,
             on_status_changed=self.changes.append,
+            clock=lambda: NOW,
+            backup_root=self.backup_root,
+            protected_folders=[self.protected],
+            find_processes=lambda: self.processes,
         )
         self.root = root
 
@@ -66,8 +79,10 @@ class Harness:
             ),
         )
 
-    def sign_in(self, account: CloudAccount) -> None:
-        path = self.store.write(account.id, DriveSettings())
+    def sign_in(
+        self, account: CloudAccount, scope: DriveScope = DriveScope.FULL
+    ) -> None:
+        path = self.store.write(account.id, DriveSettings(scope=scope))
         path.write_text(path.read_text().rstrip() + '\ntoken = {"access_token":"x"}\n')
 
     def storage(self, account: CloudAccount) -> list[StorageResult]:
