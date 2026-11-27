@@ -145,3 +145,25 @@ def test_closing_the_window_when_idle_is_allowed(
     event = QCloseEvent()
     window.closeEvent(event)
     assert event.isAccepted()
+
+
+def test_scheduled_accounts_between_runs_can_be_stopped(qtbot: QtBot) -> None:
+    # Kept in sync by the scheduler, but no run is going right now.
+    window = MainWindow(
+        list_accounts=lambda: PROFILES,
+        active_accounts=list,
+        stoppable_accounts=lambda: [PROFILES[0]],
+    )
+    qtbot.addWidget(window)
+    with qtbot.waitSignal(window.stop_sync_requested) as blocker:
+        window.stop_sync_action.trigger()
+    assert blocker.args == [PROFILES[0]]
+
+    # Nothing is running, so quitting needs no confirmation.
+    with (
+        patch.object(QMessageBox, "question") as question,
+        patch.object(QApplication, "quit") as quit_application,
+    ):
+        assert window.request_quit()
+    question.assert_not_called()
+    quit_application.assert_called_once()

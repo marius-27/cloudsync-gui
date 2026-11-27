@@ -1,0 +1,190 @@
+"""Keeping accounts in sync whose engine has no continuous mode (FR-04).
+
+rclone performs one run and exits. While such an account is "started",
+this scheduler starts a run, waits for it to end, and plans the next one
+from the account's :class:`SchedulePolicy`. The account is looked up again
+before every run, so a changed interval or direction applies at once and a
+removed account is never synchronized again.
+"""
+
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+
+from cloudsync_gui.application.errors import (
+    ApplicationError,
+    SyncAlreadyRunningError,
+)
+from cloudsync_gui.application.synchronization import SyncService
+from cloudsync_gui.domain.models import (
+    AccountId,
+    CloudAccount,
+    SchedulePolicy,
+    SyncStatus,
+    needs_the_user,
+)
+
+_log = logging.getLogger(__name__)
+
+type Cancel = Callable[[], None]
+type Schedule = Callable[[float, Callable[[], None]], Cancel]
+"""``schedule(seconds, callback)`` runs ``callback`` once later, unless
+cancelled (the infrastructure provides one built on Qt timers)."""
+type Clock = Callable[[], datetime]
+type AccountLookup = Callable[[AccountId], CloudAccount | None]
+"""The account as currently saved; None once it has been removed."""
+
+
+@dataclass(slots=True)
+class _Entry:
+    """One scheduled account."""
+
+    cancel: Cancel | None = None
+    """The pending timer, if a run is planned."""
+    next_run_at: datetime | None = None
+    running: bool = False
+    """A run of the account (scheduled or started by the user) is going."""
+    waiting_for_user: bool = False
+    """The last run needs the user (sign-in, reconciliation); no timer."""
+
+
+class PeriodicScheduler:
+    """Repeats single runs for the accounts it was asked to keep in sync."""
+
+    def __init__(
+        self,
+        sync: SyncService,
+        accounts: AccountLookup,
+        *,
+        schedule: Schedule,
+        clock: Clock,
+    ) -> None:
+        self._sync = sync
+        self._accounts = accounts
+        self._schedule = schedule
+        self._clock = clock
+        self._entries: dict[AccountId, _Entry] = {}
+
+    def enable(self, account: CloudAccount) -> None:
+        """Synchronize ``account`` now and then keep it synchronized.
+
+        The first run is started right away, so a problem is reported to
+        the caller instead of being hidden in a timer. Enabling an account
+        that is already scheduled does nothing.
+
+        Raises:
+            ApplicationError: The first run could not be started (engine
+                missing or too old, account already synchronizing); the
+                account is then not scheduled.
+        """
+        if account.id in self._entries:
+            return
+        # Marked before starting: the provider reports statuses at once,
+        # and a run can even fail before sync_now returns.
+        entry = _Entry(running=True)
+        self._entries[account.id] = entry
+        try:
+            self._sync.sync_now(account)
+        except ApplicationError:
+            del self._entries[account.id]
+            raise
+        _log.info("Scheduled synchronization enabled for %s", account.id)
+
+    def disable(self, account_id: AccountId) -> None:
+        """Stop planning runs for the account; a run in progress continues."""
+        entry = self._entries.pop(account_id, None)
+        if entry is None:
+            return
+        if entry.cancel is not None:
+            entry.cancel()
+        _log.info("Scheduled synchronization disabled for %s", account_id)
+
+    def disable_all(self) -> None:
+        """Stop planning runs for every account, e.g. when quitting."""
+        for account_id in list(self._entries):
+            self.disable(account_id)
+
+    def is_scheduled(self, account_id: AccountId) -> bool:
+        return account_id in self._entries
+
+    def scheduled(self) -> list[AccountId]:
+        """The scheduled accounts, in the order they were enabled."""
+        return list(self._entries)
+
+    def next_run_at(self, account_id: AccountId) -> datetime | None:
+        """When the account's next run is planned, if one is."""
+        entry = self._entries.get(account_id)
+        return entry.next_run_at if entry is not None else None
+
+    def is_waiting_for_user(self, account_id: AccountId) -> bool:
+        entry = self._entries.get(account_id)
+        return entry is not None and entry.waiting_for_user
+
+    def on_status(self, status: SyncStatus) -> None:
+        """Follow the account's runs: plan the next one when one ends.
+
+        Runs started by the user count too: a manual "Sync Now" moves the
+        next scheduled run to one interval after it.
+        """
+        entry = self._entries.get(status.account_id)
+        if entry is None:
+            return
+        if status.is_active:
+            if not entry.running:
+                entry.running = True
+                self._cancel_timer(entry)
+            return
+        if not entry.running:
+            return
+        entry.running = False
+        if needs_the_user(status):
+            # Retrying would only repeat the question; a successful run
+            # (after the user signed in or confirmed) resumes the schedule.
+            entry.waiting_for_user = True
+            _log.info("Scheduled runs of %s wait for the user", status.account_id)
+            return
+        entry.waiting_for_user = False
+        self._plan(status.account_id, entry)
+
+    def _plan(self, account_id: AccountId, entry: _Entry) -> None:
+        account = self._accounts(account_id)
+        if account is None:
+            self.disable(account_id)
+            return
+        now = self._clock()
+        due = SchedulePolicy.for_account(account).next_run(now=now, last_run_at=now)
+        self._cancel_timer(entry)
+        entry.next_run_at = due
+        entry.cancel = self._schedule(
+            (due - now).total_seconds(), lambda: self._fire(account_id)
+        )
+
+    def _fire(self, account_id: AccountId) -> None:
+        entry = self._entries.get(account_id)
+        if entry is None:
+            return
+        entry.cancel = None
+        entry.next_run_at = None
+        account = self._accounts(account_id)
+        if account is None:
+            # Removed since: never synchronize it again.
+            self.disable(account_id)
+            return
+        entry.running = True  # before starting, as in enable()
+        try:
+            self._sync.sync_now(account)
+        except SyncAlreadyRunningError:
+            # Started by the user meanwhile; its end plans the next run.
+            return
+        except ApplicationError as error:
+            entry.running = False
+            _log.warning("Scheduled run of %s did not start: %s", account_id, error)
+            self._plan(account_id, entry)
+
+    @staticmethod
+    def _cancel_timer(entry: _Entry) -> None:
+        if entry.cancel is not None:
+            entry.cancel()
+            entry.cancel = None
+            entry.next_run_at = None
