@@ -64,9 +64,18 @@ def test_lock_left_by_a_killed_run_is_cleared(
     assert not any(workdir.glob("*.lck"))
 
 
-def test_a_stopped_run_recovers_by_itself(
+def test_a_stopped_run_leaves_a_safe_state(
     qapp: QCoreApplication, tmp_path: Path
 ) -> None:
+    """Stop in the middle of a transfer, then synchronize again.
+
+    bisync's graceful shutdown (v1.76.0) usually saves usable listings, and
+    the next run continues with --recover. Now and then, depending on the
+    moment it is stopped, it ends with "bisync aborted" instead and keeps no
+    listings (seen about once in ten full test runs). Either way nothing is
+    left half-done, and without listings the next run never guesses: it asks
+    for a confirmed reconciliation.
+    """
     setup = reconciled(tmp_path)
     (setup.local / "big.bin").write_bytes(b"x" * (8 * 1024 * 1024))
     setup.extra.write_text("--bwlimit 512k")
@@ -81,15 +90,23 @@ def test_a_stopped_run_recovers_by_itself(
     wait_until(lambda: not setup.status().is_active, timeout_ms=70_000)
     assert setup.status().state is SyncState.STOPPED
     workdir = setup.store.workdir(setup.account.id)
-    # It cleaned up by itself: no lock, no partial file, usable listings.
+    # It cleaned up by itself: no lock and no partial file.
     assert not any(workdir.glob("*.lck"))
     assert not any(setup.remote.glob("*.partial"))
-    assert any(workdir.glob("*.path1.lst"))
+    listings_kept = any(workdir.glob("*.path1.lst"))
 
     setup.extra.unlink()
-    setup.run()  # --recover: no --resync and no confirmation needed
+    setup.run()
 
     status = setup.status()
-    assert status.state is SyncState.STOPPED, status.error_message
-    assert not status.reconciliation_required
+    if listings_kept:
+        # --recover: no --resync and no confirmation needed.
+        assert status.state is SyncState.STOPPED, status.error_message
+        assert not status.reconciliation_required
+    else:
+        assert status.error_message == STATE_LOST
+        assert status.reconciliation_required
+        setup.provider.reconcile(setup.account)
+        wait_until(lambda: not setup.status().is_active, timeout_ms=20_000)
+        assert setup.status().state is SyncState.STOPPED
     assert (setup.remote / "big.bin").stat().st_size == 8 * 1024 * 1024
