@@ -1,5 +1,6 @@
 """GoogleDriveProvider driven by a fake process runner."""
 
+import json
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
@@ -43,6 +44,7 @@ USABLE = RcloneDetection(
 
 
 NOW = datetime(2026, 11, 27, 9, 30, tzinfo=UTC)
+REFRESH_TOKEN = "1//first-sign-in"
 
 
 class Harness:
@@ -80,10 +82,14 @@ class Harness:
         )
 
     def sign_in(
-        self, account: CloudAccount, scope: DriveScope = DriveScope.FULL
+        self,
+        account: CloudAccount,
+        scope: DriveScope = DriveScope.FULL,
+        refresh_token: str = REFRESH_TOKEN,
     ) -> None:
         path = self.store.write(account.id, DriveSettings(scope=scope))
-        path.write_text(path.read_text().rstrip() + '\ntoken = {"access_token":"x"}\n')
+        token = json.dumps({"access_token": "x", "refresh_token": refresh_token})
+        path.write_text(path.read_text().rstrip() + f"\ntoken = {token}\n")
 
     def storage(self, account: CloudAccount) -> list[StorageResult]:
         results: list[StorageResult] = []

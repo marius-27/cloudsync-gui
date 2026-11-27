@@ -4,6 +4,7 @@ Path1 is always the local folder and Path2 the Drive folder, so "1" and "2"
 in rclone's options and messages always mean local and online.
 """
 
+import hashlib
 import json
 from dataclasses import dataclass
 from datetime import datetime
@@ -130,11 +131,24 @@ def paths_fit_state_names(path1: str, path2: str) -> bool:
     )
 
 
-def is_reconciled(workdir: Path, local_path: Path, remote: str) -> bool:
-    """Whether this exact folder pair has completed its initial reconciliation.
+def sign_in_fingerprint(refresh_token: str) -> str:
+    """A one-way digest identifying one sign-in of an account.
 
-    A marker for other folders (the account was pointed elsewhere) does not
-    count: those listings say nothing about the new pair. An unreadable or
+    Every account's remote is called ``gdrive``, so bisync's listings do not
+    say which Google account they describe. A new sign-in, possibly with a
+    different Google user, gets a new refresh token; comparing digests tells
+    the two apart without keeping a copy of the secret next to the listings.
+    """
+    return hashlib.sha256(refresh_token.encode()).hexdigest()
+
+
+def is_reconciled(workdir: Path, local_path: Path, remote: str, sign_in: str) -> bool:
+    """Whether this exact pair, under this sign-in, has been reconciled.
+
+    A marker for other folders (the account was pointed elsewhere) or for an
+    earlier sign-in (perhaps another Google user's Drive) does not count:
+    those listings say nothing about what is compared now, and using them
+    would turn every difference into a copy or a deletion. An unreadable or
     damaged marker counts as missing, so the safe answer is always "no".
     """
     try:
@@ -145,17 +159,25 @@ def is_reconciled(workdir: Path, local_path: Path, remote: str) -> bool:
         isinstance(data, dict)
         and data.get("local") == str(local_path)
         and data.get("remote") == remote
+        and data.get("sign_in") == sign_in
     )
 
 
-def mark_reconciled(workdir: Path, local_path: Path, remote: str, at: datetime) -> None:
+def mark_reconciled(
+    workdir: Path, local_path: Path, remote: str, sign_in: str, at: datetime
+) -> None:
     """Record that the pair's initial reconciliation succeeded (0600 file).
 
     Raises:
         OSError: The marker could not be written.
     """
     content = json.dumps(
-        {"local": str(local_path), "remote": remote, "reconciled_at": at.isoformat()},
+        {
+            "local": str(local_path),
+            "remote": remote,
+            "sign_in": sign_in,
+            "reconciled_at": at.isoformat(),
+        },
         indent=2,
     )
     write_private_file(workdir / RECONCILED_MARKER, content + "\n")

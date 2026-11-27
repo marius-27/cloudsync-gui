@@ -105,7 +105,8 @@ class Setup:
         )
         config = self.store.write(self.account.id, DriveSettings(scope=scope))
         config.write_text(
-            config.read_text().rstrip() + '\ntoken = {"access_token":"x"}\n'
+            config.read_text().rstrip()
+            + '\ntoken = {"access_token":"x","refresh_token":"1//r"}\n'
         )
 
     def run(self) -> None:

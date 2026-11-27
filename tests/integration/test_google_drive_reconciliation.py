@@ -11,7 +11,10 @@ from pathlib import Path
 from PySide6.QtCore import QCoreApplication
 
 from cloudsync_gui.domain.models import SyncDirection, SyncState
-from cloudsync_gui.infrastructure.providers.google_drive import is_reconciled
+from cloudsync_gui.infrastructure.providers.google_drive import (
+    is_reconciled,
+    sign_in_fingerprint,
+)
 from tests.integration.test_google_drive_download import Setup, pytestmark
 from tests.integration.test_qt_process_runner import wait_until
 
@@ -58,7 +61,9 @@ def test_first_two_way_run_merges_without_deleting(
     # Only the losing local version is kept aside (D13, D15).
     assert setup.backed_up() == {"notes.txt": "old here"}
     workdir = setup.store.workdir(setup.account.id)
-    assert is_reconciled(workdir, setup.local, f"gdrive:{setup.remote}")
+    assert is_reconciled(
+        workdir, setup.local, f"gdrive:{setup.remote}", sign_in_fingerprint("1//r")
+    )
     assert any(workdir.glob("*.path1.lst"))
 
     # Regular runs follow without asking again.

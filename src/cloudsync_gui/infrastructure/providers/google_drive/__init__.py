@@ -18,6 +18,7 @@ from cloudsync_gui.infrastructure.providers.google_drive.bisync import (
     is_reconciled,
     mark_reconciled,
     paths_fit_state_names,
+    sign_in_fingerprint,
 )
 from cloudsync_gui.infrastructure.providers.google_drive.capabilities import (
     MINIMUM_SUPPORTED_VERSION,
@@ -119,5 +120,6 @@ __all__ = [
     "remote_spec",
     "restore_interrupted",
     "settings_for",
+    "sign_in_fingerprint",
     "transfers_using",
 ]

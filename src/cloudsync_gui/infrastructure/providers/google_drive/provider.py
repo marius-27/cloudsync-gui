@@ -42,6 +42,7 @@ from cloudsync_gui.infrastructure.providers.google_drive.backups import (
 from cloudsync_gui.infrastructure.providers.google_drive.bisync import (
     is_reconciled,
     mark_reconciled,
+    sign_in_fingerprint,
 )
 from cloudsync_gui.infrastructure.providers.google_drive.commands import (
     GoogleDriveCommandBuilder,
@@ -90,9 +91,10 @@ MASS_DELETION = (
 )
 
 RECONCILIATION_REQUIRED = (
-    "Two-way synchronization of this account starts with a first, full "
-    "comparison of the local and the Google Drive folder, which copies "
-    "what is missing on each side. It runs only after you confirm it."
+    "Two-way synchronization of this account needs a full comparison of the "
+    "local and the Google Drive folder, which copies what is missing on each "
+    "side: the first time, and again after signing in anew or choosing other "
+    "folders. It runs only after you confirm it."
 )
 
 HERE = "on this computer"
@@ -183,6 +185,8 @@ class _Run:
     whose replaced versions stay in Google Drive's version history (D14)."""
     workdir: Path | None = None
     """bisync's state, for two-way runs."""
+    sign_in: str | None = None
+    """The sign-in the two-way run's listings belong to."""
     sign_in_lost: bool = False
     mass_deletion: MassDeletion | None = None
     conflicts: list[str] = field(default_factory=list)
@@ -347,17 +351,29 @@ class GoogleDriveProvider(ReconcilingProvider):
         builder = GoogleDriveCommandBuilder(detection.executable)
         remote_folder = account.sync_target.remote_path
         workdir: Path | None = None
+        sign_in: str | None = None
         if two_way:
             try:
+                refresh_token = self._config_store.refresh_token(account.id)
                 workdir = self._config_store.prepare_workdir(account.id)
-                reconciled = is_reconciled(
-                    workdir, local_folder, remote_spec(remote_folder)
-                )
             except (OSError, ValueError) as error:
                 self._book.fail(
                     account.id, f"Could not prepare the synchronization: {error}"
                 )
                 return
+            if refresh_token is None:
+                # Without it rclone cannot stay signed in, and the listings
+                # could not be tied to this sign-in.
+                self._book.fail(
+                    account.id,
+                    "The Google sign-in of this account is incomplete. Sign in again.",
+                    sign_in_required=True,
+                )
+                return
+            sign_in = sign_in_fingerprint(refresh_token)
+            reconciled = is_reconciled(
+                workdir, local_folder, remote_spec(remote_folder), sign_in
+            )
             if not reconcile and not reconciled:
                 self._book.fail(
                     account.id,
@@ -419,7 +435,7 @@ class GoogleDriveProvider(ReconcilingProvider):
             on_finished=lambda result: self._on_finished(account.id, result),
         )
         self._runs[account.id] = _Run(
-            handle, lock, account, operation, backup_dir, workdir
+            handle, lock, account, operation, backup_dir, workdir, sign_in
         )
 
     def _conflict(self, config_file: Path) -> str | None:
@@ -468,13 +484,19 @@ class GoogleDriveProvider(ReconcilingProvider):
                     account_id,
                     ", ".join(run.conflicts),
                 )
-            if run is not None and run.operation is RECONCILE and run.workdir:
+            if (
+                run is not None
+                and run.operation is RECONCILE
+                and run.workdir is not None
+                and run.sign_in is not None
+            ):
                 target = run.account.sync_target
                 try:
                     mark_reconciled(
                         run.workdir,
                         target.local_path,
                         remote_spec(target.remote_path),
+                        run.sign_in,
                         now,
                     )
                 except OSError as error:

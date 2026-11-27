@@ -18,6 +18,7 @@ from cloudsync_gui.infrastructure.providers.google_drive import (
     BisyncPolicy,
     GoogleDriveCommandBuilder,
     mark_reconciled,
+    sign_in_fingerprint,
 )
 from cloudsync_gui.infrastructure.providers.google_drive.output import (
     MassDeletion,
@@ -25,8 +26,14 @@ from cloudsync_gui.infrastructure.providers.google_drive.output import (
     mass_deletion,
 )
 from tests.unit.infrastructure.google_drive.test_download import FILES, OK
-from tests.unit.infrastructure.google_drive.test_provider import NOW, RCLONE, Harness
+from tests.unit.infrastructure.google_drive.test_provider import (
+    NOW,
+    RCLONE,
+    REFRESH_TOKEN,
+    Harness,
+)
 
+SIGN_IN = sign_in_fingerprint(REFRESH_TOKEN)
 ABORT_ONLINE = (
     'ERROR : Safety abort: too many deletes (>50%, 5 of 7) on Path2 "/r/". '
     "Run with --force if desired."
@@ -44,7 +51,7 @@ def reconciled(harness: Harness) -> CloudAccount:
     local = harness.root / "GoogleDrive"
     local.mkdir()
     workdir = harness.store.prepare_workdir(account.id)
-    mark_reconciled(workdir, local, "gdrive:/", NOW)
+    mark_reconciled(workdir, local, "gdrive:/", SIGN_IN, NOW)
     return account
 
 

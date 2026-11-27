@@ -18,11 +18,18 @@ from cloudsync_gui.infrastructure.providers.google_drive import (
     GoogleDriveCommandBuilder,
     is_reconciled,
     mark_reconciled,
+    sign_in_fingerprint,
 )
 from tests.unit.infrastructure.google_drive.test_download import FILES, OK
-from tests.unit.infrastructure.google_drive.test_provider import NOW, RCLONE, Harness
+from tests.unit.infrastructure.google_drive.test_provider import (
+    NOW,
+    RCLONE,
+    REFRESH_TOKEN,
+    Harness,
+)
 
 LOCAL = Path("/home/u/Drive")
+SIGN_IN = sign_in_fingerprint(REFRESH_TOKEN)
 
 
 @pytest.fixture
@@ -75,24 +82,38 @@ class TestReconcileCommand:
 
 class TestMarker:
     def test_missing_means_not_reconciled(self, tmp_path: Path) -> None:
-        assert not is_reconciled(tmp_path, LOCAL, "gdrive:/Work")
+        assert not is_reconciled(tmp_path, LOCAL, "gdrive:/Work", SIGN_IN)
 
     def test_written_marker_counts_for_its_pair_only(self, tmp_path: Path) -> None:
-        mark_reconciled(tmp_path, LOCAL, "gdrive:/Work", NOW)
+        mark_reconciled(tmp_path, LOCAL, "gdrive:/Work", SIGN_IN, NOW)
 
-        assert is_reconciled(tmp_path, LOCAL, "gdrive:/Work")
-        assert not is_reconciled(tmp_path, Path("/home/u/Other"), "gdrive:/Work")
-        assert not is_reconciled(tmp_path, LOCAL, "gdrive:/Elsewhere")
+        assert is_reconciled(tmp_path, LOCAL, "gdrive:/Work", SIGN_IN)
+        assert not is_reconciled(
+            tmp_path, Path("/home/u/Other"), "gdrive:/Work", SIGN_IN
+        )
+        assert not is_reconciled(tmp_path, LOCAL, "gdrive:/Elsewhere", SIGN_IN)
         marker = tmp_path / RECONCILED_MARKER
         assert stat.S_IMODE(marker.stat().st_mode) == 0o600
         assert json.loads(marker.read_text())["reconciled_at"] == NOW.isoformat()
+
+    def test_counts_for_its_sign_in_only(self, tmp_path: Path) -> None:
+        mark_reconciled(tmp_path, LOCAL, "gdrive:/Work", SIGN_IN, NOW)
+        other = sign_in_fingerprint("1//another-google-user")
+        assert not is_reconciled(tmp_path, LOCAL, "gdrive:/Work", other)
+
+    def test_keeps_no_copy_of_the_token(self, tmp_path: Path) -> None:
+        mark_reconciled(tmp_path, LOCAL, "gdrive:/Work", SIGN_IN, NOW)
+        text = (tmp_path / RECONCILED_MARKER).read_text()
+        assert REFRESH_TOKEN not in text
+        assert sign_in_fingerprint(REFRESH_TOKEN) == SIGN_IN
+        assert len(SIGN_IN) == 64
 
     @pytest.mark.parametrize("content", ["not json", "[1, 2]", '{"local": 3}', ""])
     def test_damaged_marker_means_not_reconciled(
         self, tmp_path: Path, content: str
     ) -> None:
         (tmp_path / RECONCILED_MARKER).write_text(content)
-        assert not is_reconciled(tmp_path, LOCAL, "gdrive:/Work")
+        assert not is_reconciled(tmp_path, LOCAL, "gdrive:/Work", SIGN_IN)
 
 
 class TestProviderReconciliation:
@@ -134,7 +155,10 @@ class TestProviderReconciliation:
         assert status.state is SyncState.STOPPED
         assert status.last_sync_at == NOW
         assert is_reconciled(
-            harness.store.workdir(account.id), harness.root / "GoogleDrive", "gdrive:/"
+            harness.store.workdir(account.id),
+            harness.root / "GoogleDrive",
+            "gdrive:/",
+            SIGN_IN,
         )
         # Regular runs follow, without asking again and without --resync.
         harness.provider.sync_now(account)

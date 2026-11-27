@@ -38,7 +38,8 @@ class ReconciliationDialog(QDialog):
             self.tr(
                 "<p><b>{name}</b> synchronizes both ways. Before regular "
                 "synchronization can start, these folders are compared "
-                "completely and merged:</p>"
+                "completely and merged. This is needed the first time, and "
+                "again after signing in anew or choosing other folders:</p>"
                 "<p>On this computer: <code>{local}</code><br>"
                 "In Google Drive: <code>{remote}</code></p>"
                 "<ul>"
