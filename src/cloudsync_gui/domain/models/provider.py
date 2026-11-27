@@ -23,7 +23,9 @@ _MINIMUM_SYNC_INTERVALS = {
     # The onedrive client (v2.5.12) ignores anything shorter, silently
     # falling back to 300 ("Invalid value … using default value").
     ProviderType.ONEDRIVE: 300,
-    # Placeholder until the Google Drive scheduler (stage 11) settles it.
+    # Decided in stage 11 (D17): every bisync run lists the whole Drive
+    # folder, so more often would mostly spend API quota; local changes
+    # trigger an earlier run anyway.
     ProviderType.GOOGLE_DRIVE: 300,
 }
 

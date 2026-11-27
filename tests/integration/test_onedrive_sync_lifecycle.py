@@ -172,7 +172,10 @@ def profile(world: World) -> AccountProfile:
         provider=ProviderType.ONEDRIVE,
         sync_target=SyncTarget(local_path=folder, remote_path=PurePosixPath("/")),
     )
-    created = AccountProfile(account=account, created_at=datetime.now(UTC))
+    # The user ticked "Start synchronizing when CloudSync GUI starts".
+    created = AccountProfile(
+        account=account, created_at=datetime.now(UTC), start_automatically=True
+    )
     world.accounts.save(created)
 
     results: list[AuthorizationResult] = []

@@ -165,7 +165,7 @@ def test_hand_written_record_is_read(path: Path) -> None:
     path.parent.mkdir(parents=True)
     path.write_text(valid_record())
     (profile,) = TomlAccountRepository(path).list_all()
-    assert profile.start_automatically is True
+    assert profile.start_automatically is False  # missing: the safe default
     assert profile.created_at == datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
 
 

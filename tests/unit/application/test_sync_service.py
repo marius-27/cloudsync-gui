@@ -176,13 +176,17 @@ def test_start_automatically_starts_only_flagged_profiles(
     google_account: CloudAccount,
 ) -> None:
     now = datetime(2026, 11, 25, tzinfo=UTC)
-    flagged = AccountProfile(account=onedrive_account, created_at=now)
+    flagged = AccountProfile(
+        account=onedrive_account, created_at=now, start_automatically=True
+    )
     manual = AccountProfile(
         account=replace(onedrive_account, id=AccountId("onedrive-manual")),
         created_at=now,
         start_automatically=False,
     )
-    broken = AccountProfile(account=google_account, created_at=now)
+    broken = AccountProfile(
+        account=google_account, created_at=now, start_automatically=True
+    )
 
     failures = service.start_automatically([broken, manual, flagged])
 
@@ -195,11 +199,15 @@ def test_start_automatically_can_be_limited_to_some_services(
     service: SyncService, onedrive: FakeProvider, google_account: CloudAccount
 ) -> None:
     profile = AccountProfile(
-        account=google_account, created_at=datetime(2026, 11, 25, tzinfo=UTC)
+        account=google_account,
+        created_at=datetime(2026, 11, 25, tzinfo=UTC),
+        start_automatically=True,
     )
+    # Flagged, and its engine is missing: only the filter keeps it from failing.
     assert (
         service.start_automatically([profile], providers={ProviderType.ONEDRIVE}) == {}
     )
+    assert service.start_automatically([profile]) != {}
 
 
 # --- stopping ------------------------------------------------------------------

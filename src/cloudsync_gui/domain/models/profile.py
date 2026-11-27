@@ -35,8 +35,12 @@ class AccountProfile:
     created_at: datetime
     remote_identity: str | None = None
     """Who is signed in, e.g. ``ana@example.com``; known after sign-in."""
-    start_automatically: bool = True
-    """Whether synchronization starts with the application."""
+    start_automatically: bool = False
+    """Whether synchronization starts with the application.
+
+    Off unless the user asks for it (D16): a new account never starts
+    copying files merely because the application was opened.
+    """
 
     def __post_init__(self) -> None:
         if self.created_at.tzinfo is None:

@@ -85,7 +85,8 @@ def record_to_profile(record: dict[str, Any]) -> AccountProfile:
                 interval_seconds=_interval(record),
             ),
         )
-        start = record.get("start_automatically", True)
+        # Always written; a hand-edited file without it gets the safe default.
+        start = record.get("start_automatically", False)
         if not isinstance(start, bool):
             raise TypeError("start_automatically must be true or false")
         identity = record.get("remote_identity")
