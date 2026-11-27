@@ -4,8 +4,13 @@ import base64
 import json
 from pathlib import Path, PurePosixPath
 
-from cloudsync_gui.domain.models import Secret
+from cloudsync_gui.domain.models import Secret, paths_overlap
 from cloudsync_gui.infrastructure.processes import ProcessSpec
+from cloudsync_gui.infrastructure.providers.google_drive.bisync import (
+    RESYNC_MODE,
+    BisyncPolicy,
+    paths_fit_state_names,
+)
 from cloudsync_gui.infrastructure.providers.google_drive.config import (
     REMOTE_NAME,
     DriveSettings,
@@ -36,11 +41,13 @@ and the rest remove or move data directly.
 FORBIDDEN_OPTIONS = frozenset({"--resync", "--force", "--drive-use-trash=false"})
 """Options that skip bisync's safety checks or delete without the trash."""
 
-GLOBAL_OPTIONS: tuple[str, ...] = ("--ask-password=false",)
+GLOBAL_OPTIONS: tuple[str, ...] = ("--ask-password=false", "--color=NEVER")
 """Added to every command.
 
 rclone asks for a password on the terminal if a configuration is encrypted;
 from a GUI nobody would see the question and the process would wait forever.
+Colours are off: v1.76.0 writes ANSI codes into bisync's messages even when
+its output is not a terminal, which would end up in errors and logs.
 """
 
 CLIENT_ID_VARIABLE = "RCLONE_DRIVE_CLIENT_ID"
@@ -122,6 +129,157 @@ class GoogleDriveCommandBuilder:
             ],
         )
 
+    def download(
+        self,
+        files: RcloneAccountFiles,
+        remote_path: PurePosixPath,
+        local_path: Path,
+        backup_dir: Path,
+    ) -> ProcessSpec:
+        """Bring the Drive folder's files into the local folder.
+
+        ``rclone copy`` adds and updates files but never deletes any: a file
+        removed online stays on the computer. A local file that differs from
+        the online one is replaced, after being moved into ``backup_dir``
+        (D13), so no local version is ever lost.
+
+        Raises:
+            ValueError: A path is relative, or ``backup_dir`` overlaps the
+                local folder (rclone would refuse, and backups would end
+                up among the synchronized files).
+        """
+        for path in (local_path, backup_dir):
+            if not path.is_absolute():
+                raise ValueError(f"Local paths must be absolute: {path}")
+        if paths_overlap(local_path, backup_dir):
+            raise ValueError(
+                f"The backup folder {backup_dir} overlaps the local folder"
+            )
+        return self._spec(
+            files,
+            [
+                "copy",
+                remote_spec(remote_path),
+                str(local_path),
+                "--backup-dir",
+                str(backup_dir),
+            ],
+        )
+
+    def upload(
+        self,
+        files: RcloneAccountFiles,
+        local_path: Path,
+        remote_path: PurePosixPath,
+    ) -> ProcessSpec:
+        """Send the local folder's files to the Drive folder.
+
+        ``rclone copy`` adds and updates files online but never deletes or
+        trashes any: a file removed locally stays in Drive. A Drive file that
+        differs from the local one is updated in place, so Google Drive keeps
+        the previous content in the file's version history (D14).
+
+        Raises:
+            ValueError: The local path is relative, or the remote path is
+                not absolute or climbs with ``..``.
+        """
+        if not local_path.is_absolute():
+            raise ValueError(f"Local paths must be absolute: {local_path}")
+        return self._spec(files, ["copy", str(local_path), remote_spec(remote_path)])
+
+    def bisync(
+        self,
+        files: RcloneAccountFiles,
+        local_path: Path,
+        remote_path: PurePosixPath,
+        *,
+        workdir: Path,
+        local_backup_dir: Path,
+        policy: BisyncPolicy | None = None,
+    ) -> ProcessSpec:
+        """Synchronize the local and the Drive folder in both directions.
+
+        A regular (incremental) run: it needs the listings of an earlier
+        run in ``workdir`` and stops without changing anything if there are
+        none. ``--resync`` and ``--force`` are never added here.
+
+        Local files that bisync replaces or deletes are moved into
+        ``local_backup_dir`` (as for downloads, D13). Online, a replaced
+        file keeps its old content in Drive's version history and a deleted
+        one goes to the Drive trash (D14), so no online backup folder is used.
+
+        Raises:
+            ValueError: A path is relative; the state or backup folder
+                overlaps the local folder (it would be synchronized too);
+                or the paths are too long for bisync's state file names.
+        """
+        return self._spec(
+            files,
+            self._bisync_arguments(
+                local_path, remote_path, workdir, local_backup_dir, policy
+            ),
+        )
+
+    def reconcile(
+        self,
+        files: RcloneAccountFiles,
+        local_path: Path,
+        remote_path: PurePosixPath,
+        *,
+        workdir: Path,
+        local_backup_dir: Path,
+        policy: BisyncPolicy | None = None,
+    ) -> ProcessSpec:
+        """The initial reconciliation: ``bisync --resync`` (D15).
+
+        Merges both folders without deleting anything: a file found on one
+        side only is copied to the other, and where both differ the newer
+        version wins. Only ever built for a run the user has confirmed; the
+        same paths are checked as for :meth:`bisync`.
+
+        Raises:
+            ValueError: As for :meth:`bisync`.
+        """
+        arguments = self._bisync_arguments(
+            local_path, remote_path, workdir, local_backup_dir, policy
+        )
+        return self._spec(
+            files,
+            [*arguments, "--resync", "--resync-mode", RESYNC_MODE],
+            allow_resync=True,
+        )
+
+    @staticmethod
+    def _bisync_arguments(
+        local_path: Path,
+        remote_path: PurePosixPath,
+        workdir: Path,
+        local_backup_dir: Path,
+        policy: BisyncPolicy | None,
+    ) -> list[str]:
+        for path in (local_path, workdir, local_backup_dir):
+            if not path.is_absolute():
+                raise ValueError(f"Local paths must be absolute: {path}")
+        for name, path in (("state", workdir), ("backup", local_backup_dir)):
+            if paths_overlap(local_path, path):
+                raise ValueError(f"The {name} folder {path} overlaps the local folder")
+        remote = remote_spec(remote_path)
+        if not paths_fit_state_names(str(local_path), remote):
+            raise ValueError(
+                "The local and Drive folder paths are too long together for "
+                "two-way synchronization; choose folders with shorter paths."
+            )
+        return [
+            "bisync",
+            str(local_path),
+            remote,
+            "--workdir",
+            str(workdir),
+            "--backup-dir1",
+            str(local_backup_dir),
+            *(policy or BisyncPolicy()).options(),
+        ]
+
     def authorize(
         self, files: RcloneAccountFiles, settings: DriveSettings
     ) -> ProcessSpec:
@@ -156,6 +314,7 @@ class GoogleDriveCommandBuilder:
         *,
         environment: dict[str, str] | None = None,
         secret_environment: dict[str, Secret] | None = None,
+        allow_resync: bool = False,
     ) -> ProcessSpec:
         for path in (files.config_file, files.cache_dir):
             if not path.is_absolute():
@@ -169,9 +328,11 @@ class GoogleDriveCommandBuilder:
             *arguments,
         )
         # A last line of defence: no code path here may ever emit these.
-        if FORBIDDEN_SUBCOMMANDS.intersection(
+        # Only the confirmed initial reconciliation may carry --resync.
+        forbidden = FORBIDDEN_OPTIONS - ({"--resync"} if allow_resync else set())
+        if FORBIDDEN_SUBCOMMANDS.intersection(arguments) or forbidden.intersection(
             arguments
-        ) or FORBIDDEN_OPTIONS.intersection(arguments):
+        ):
             raise RuntimeError("Refusing to build a destructive rclone command")
         secrets = dict(secret_environment or {})
         if files.config_password is not None:

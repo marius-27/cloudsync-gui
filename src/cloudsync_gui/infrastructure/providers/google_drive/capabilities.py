@@ -21,6 +21,7 @@ DRIVE_BACKEND = "drive"
 
 REQUIRED_BISYNC_OPTIONS: tuple[str, ...] = (
     "--resync",
+    "--resync-mode",
     "--dry-run",
     "--check-access",
     "--max-delete",
@@ -28,6 +29,9 @@ REQUIRED_BISYNC_OPTIONS: tuple[str, ...] = (
     "--recover",
     "--max-lock",
     "--conflict-resolve",
+    "--conflict-loser",
+    "--conflict-suffix",
+    "--compare",
     "--backup-dir1",
     "--backup-dir2",
     "--workdir",

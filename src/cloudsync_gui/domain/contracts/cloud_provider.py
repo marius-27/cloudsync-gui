@@ -52,3 +52,22 @@ class CloudProvider(ABC):
     @abstractmethod
     def get_status(self, account: CloudAccount) -> SyncStatus:
         """Return the current synchronization status of the account."""
+
+
+class ReconcilingProvider(CloudProvider):
+    """A provider whose two-way synchronization starts with a full comparison.
+
+    Engines such as ``rclone bisync`` need a first run that compares both
+    sides completely and merges them before regular runs can follow. That
+    run copies a lot and replaces differing files, so it never starts by
+    itself: the application calls :meth:`reconcile` only after the user has
+    confirmed it, and the provider reports ``reconciliation_required`` in
+    the status until then.
+    """
+
+    @abstractmethod
+    def reconcile(self, account: CloudAccount) -> None:
+        """Run the initial reconciliation once, without blocking.
+
+        Its progress and end are reported through the account's status.
+        """

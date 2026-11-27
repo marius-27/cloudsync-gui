@@ -1,8 +1,12 @@
 """The Google Drive implementation of the CloudProvider contract."""
 
-from collections.abc import Callable
+import logging
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
+from pathlib import Path
 
-from cloudsync_gui.domain.contracts import CloudProvider
+from cloudsync_gui.domain.contracts import ReconcilingProvider
 from cloudsync_gui.domain.models import (
     AccountId,
     CloudAccount,
@@ -13,14 +17,40 @@ from cloudsync_gui.domain.models import (
     SyncState,
     SyncStatus,
 )
+from cloudsync_gui.infrastructure.locations import (
+    private_data_roots,
+    touches_private_data,
+)
+from cloudsync_gui.infrastructure.locks import Lock, try_lock
 from cloudsync_gui.infrastructure.processes import (
+    ExitStatus,
     OutputLine,
     OutputStream,
+    ProcessHandle,
     ProcessResult,
     ProcessRunner,
 )
+from cloudsync_gui.infrastructure.processes.inspection import (
+    ProcessLister,
+    RunningProcess,
+    list_processes,
+)
+from cloudsync_gui.infrastructure.providers.google_drive.backups import (
+    default_backup_root,
+    new_backup_dir,
+    restore_interrupted,
+)
+from cloudsync_gui.infrastructure.providers.google_drive.bisync import (
+    DEFAULT_MAX_LOCK_MINUTES,
+    forget_reconciliation,
+    is_reconciled,
+    mark_reconciled,
+    remove_stale_locks,
+    sign_in_fingerprint,
+)
 from cloudsync_gui.infrastructure.providers.google_drive.commands import (
     GoogleDriveCommandBuilder,
+    remote_spec,
 )
 from cloudsync_gui.infrastructure.providers.google_drive.config import (
     DriveScope,
@@ -31,25 +61,125 @@ from cloudsync_gui.infrastructure.providers.google_drive.detection import (
     RcloneDetection,
     detect_rclone,
 )
+from cloudsync_gui.infrastructure.providers.google_drive.instances import (
+    transfers_using,
+)
 from cloudsync_gui.infrastructure.providers.google_drive.output import (
+    MassDeletion,
+    conflict_name,
     is_authentication_failure,
+    lock_found,
+    mass_deletion,
+    needs_resync,
 )
 from cloudsync_gui.infrastructure.providers.google_drive.storage import (
     StorageResult,
     parse_about_json,
 )
+from cloudsync_gui.infrastructure.providers.statuses import StatusBook, StatusListener
 
 type Detector = Callable[[], RcloneDetection]
-type StatusListener = Callable[[SyncStatus], None]
 type StorageCallback = Callable[[StorageResult], None]
+type Clock = Callable[[], datetime]
+
+_log = logging.getLogger(__name__)
 
 SIGN_IN_EXPIRED = (
     "The Google sign-in of this account has expired or was revoked. Sign in again."
 )
 
-SYNC_NOT_AVAILABLE = (
-    "Google Drive synchronization is not available in this version yet."
+MASS_DELETION = (
+    "The two-way synchronization stopped without changing anything: {count} "
+    "of {total} files disappeared {found}, more than {percent}%, and would "
+    "have been deleted {other} as well. This protects against a folder that "
+    "was emptied or not mounted by mistake. Check both folders before "
+    "synchronizing again."
 )
+
+RECONCILIATION_REQUIRED = (
+    "Two-way synchronization of this account needs a full comparison of the "
+    "local and the Google Drive folder, which copies what is missing on each "
+    "side: the first time, and again after signing in anew or choosing other "
+    "folders. It runs only after you confirm it."
+)
+
+STATE_LOST = (
+    "The saved state of this account's two-way synchronization is missing or "
+    "damaged, so changes can no longer be told apart from deletions. A new "
+    "full comparison of both folders is needed; it runs only after you "
+    "confirm it."
+)
+
+LOCKED_BY_EARLIER_RUN = (
+    "An earlier two-way synchronization of this account did not finish and "
+    "left its lock behind. It is released automatically within "
+    f"{DEFAULT_MAX_LOCK_MINUTES} minutes; try again then."
+)
+
+HERE = "on this computer"
+ONLINE = "in Google Drive"
+
+NOT_TWO_WAY = "Only two-way accounts have a first, full synchronization."
+
+LOCK_FILE_NAME = ".cloudsync.lock"
+"""Held in the account's configuration directory while rclone transfers."""
+
+STOP_GRACE_PERIOD = 10.0
+"""Seconds ``rclone copy`` gets to exit by itself. On SIGTERM v1.76.0 exits
+at once and deletes its unfinished ``.partial`` file, so this is plenty."""
+
+TWO_WAY_STOP_GRACE_PERIOD = 60.0
+"""Seconds ``rclone bisync`` gets to exit by itself.
+
+On SIGTERM bisync shuts down gracefully: it cancels the transfers in
+progress, removes their partial files, saves usable listings and deletes its
+lock, so the next run continues normally. With v1.76.0 that took about 30 s.
+Killing it earlier leaves a lock, unsaved listings and partial files."""
+
+_EXIT_REASONS = {
+    1: "rclone did not accept the {operation} command.",
+    3: "{missing}",
+    5: "The {operation} failed with a temporary error, such as a lost "
+    "connection. Try again later.",
+    6: "Some files could not be {done}.",
+    7: "The {operation} failed with an error that retrying cannot fix.",
+}
+"""rclone's documented exit codes that have a clearer explanation."""
+
+
+@dataclass(frozen=True, slots=True)
+class _Operation:
+    """The words a one-way transfer is described with."""
+
+    name: str
+    done: str
+    missing_source: str
+    """Exit code 3: the folder copied from was not found."""
+
+
+DOWNLOAD = _Operation(
+    "download", "downloaded", "The Google Drive folder {remote} does not exist."
+)
+UPLOAD = _Operation(
+    "upload",
+    "uploaded",
+    "The local folder {local} does not exist or is not available.",
+)
+TWO_WAY = _Operation(
+    "two-way synchronization",
+    "synchronized",
+    "The local folder {local} or the Google Drive folder {remote} does not exist.",
+)
+RECONCILE = _Operation(
+    "first two-way synchronization",
+    "synchronized",
+    "The local folder {local} or the Google Drive folder {remote} does not exist.",
+)
+
+
+def utc_now() -> datetime:
+    """The current time, timezone-aware as the domain requires."""
+    return datetime.now(UTC)
 
 
 def settings_for(
@@ -69,14 +199,40 @@ def settings_for(
     return DriveSettings.with_client(scope, client)
 
 
-class GoogleDriveProvider(CloudProvider):
+@dataclass(slots=True)
+class _Run:
+    """A transfer in progress for one account."""
+
+    handle: ProcessHandle
+    lock: Lock
+    account: CloudAccount
+    operation: _Operation
+    backup_dir: Path | None
+    """Where a download moves the local files it replaces; None for uploads,
+    whose replaced versions stay in Google Drive's version history (D14)."""
+    workdir: Path | None = None
+    """bisync's state, for two-way runs."""
+    sign_in: str | None = None
+    """The sign-in the two-way run's listings belong to."""
+    sign_in_lost: bool = False
+    mass_deletion: MassDeletion | None = None
+    state_lost: bool = False
+    locked: bool = False
+    conflicts: list[str] = field(default_factory=list)
+
+
+class GoogleDriveProvider(ReconcilingProvider):
     """Runs rclone for Google Drive accounts.
 
     rclone has no continuous monitor mode like the OneDrive client: every
-    operation is a short run. Two-way synchronization with ``rclone bisync``
-    and the scheduler that repeats it come in later stages; until then,
-    ``start_sync`` checks everything it can and then explains that
-    synchronization is not available yet, instead of pretending to sync.
+    operation is a single run. One-way accounts are synchronized with
+    ``rclone copy``, which never deletes anything on either side: from Drive
+    for download-only accounts, to Drive for upload-only ones. Two-way
+    accounts use ``rclone bisync``: once their initial reconciliation has
+    been confirmed and has succeeded (:meth:`reconcile`), every run is an
+    incremental bisync that carries changes and deletions both ways. Until
+    the scheduler (stage 11) repeats runs, :meth:`start_sync` performs one
+    run, like :meth:`sync_now`.
     """
 
     def __init__(
@@ -86,13 +242,29 @@ class GoogleDriveProvider(CloudProvider):
         *,
         detect: Detector = detect_rclone,
         on_status_changed: StatusListener | None = None,
+        clock: Clock = utc_now,
+        backup_root: Path | None = None,
+        protected_folders: Sequence[Path] | None = None,
+        find_processes: ProcessLister = list_processes,
+        stop_grace_period: float = STOP_GRACE_PERIOD,
+        two_way_stop_grace_period: float = TWO_WAY_STOP_GRACE_PERIOD,
     ) -> None:
         self._runner = runner
         self._config_store = config_store
         self._detect = detect
         self._detection: RcloneDetection | None = None
-        self._on_status_changed = on_status_changed
-        self._statuses: dict[AccountId, SyncStatus] = {}
+        self._book = StatusBook(on_status_changed)
+        self._clock = clock
+        self._backup_root = backup_root or default_backup_root()
+        self._protected_folders = (
+            tuple(protected_folders)
+            if protected_folders is not None
+            else private_data_roots()
+        )
+        self._find_processes = find_processes
+        self._stop_grace_period = stop_grace_period
+        self._two_way_stop_grace_period = two_way_stop_grace_period
+        self._runs: dict[AccountId, _Run] = {}
 
     @property
     def provider_type(self) -> ProviderType:
@@ -107,44 +279,383 @@ class GoogleDriveProvider(CloudProvider):
         return self.check_engine()
 
     def get_status(self, account: CloudAccount) -> SyncStatus:
-        return self._statuses.get(account.id, SyncStatus(account_id=account.id))
+        return self._book.get(account.id)
 
     def start_sync(self, account: CloudAccount) -> None:
-        """Prepare the account and report why synchronization cannot run yet.
+        """Synchronize the account once; the scheduler will repeat it later."""
+        self._run(account)
 
-        Every precondition a real run will need is already checked here, in
-        the same order, so the error the user sees is the most useful one.
+    def sync_now(self, account: CloudAccount) -> None:
+        """Synchronize the account once, then stop.
+
+        A one-way account runs ``rclone copy`` in its direction. Every
+        precondition is checked first, in an order that gives the most
+        useful explanation if one fails.
         """
+        self._run(account)
+
+    def reconcile(self, account: CloudAccount) -> None:
+        """Run the first two-way synchronization (``bisync --resync``, D15).
+
+        Called only once the user has confirmed it. Nothing is deleted on
+        either side; where a file differs, the newer version wins, and the
+        replaced local one is kept in the run's backup folder. Afterwards
+        the pair is marked as reconciled, so regular runs can follow.
+        """
+        self._run(account, reconcile=True)
+
+    def stop_sync(self, account: CloudAccount) -> None:
+        """Ask a running transfer to stop; it is killed after a grace period."""
+        run = self._runs.get(account.id)
+        status = self.get_status(account)
+        if run is None or not status.can_transition_to(SyncState.STOPPING):
+            return
+        self._book.set(status.transition_to(SyncState.STOPPING))
+        _log.info("Stopping rclone for %s", account.id)
+        grace = (
+            self._two_way_stop_grace_period
+            if run.workdir is not None
+            else self._stop_grace_period
+        )
+        run.handle.stop(grace_period=grace)
+
+    def _run(self, account: CloudAccount, *, reconcile: bool = False) -> None:
         status = self.get_status(account)
         if status.is_active:
             return
-        self._set(status.transition_to(SyncState.STARTING))
+        self._book.set(status.transition_to(SyncState.STARTING))
+
+        direction = account.sync_target.direction
+        two_way = direction is SyncDirection.BIDIRECTIONAL
+        if reconcile and not two_way:
+            self._book.fail(account.id, NOT_TWO_WAY)
+            return
 
         detection = self._detection_result()
         if detection.executable is None or not detection.info.usable:
             reason = detection.info.unsupported_reason
-            self._fail(account.id, reason or "rclone is missing or unsupported.")
+            self._book.fail(account.id, reason or "rclone is missing or unsupported.")
+            return
+
+        # Checked again here, not only in the wizard: the accounts file can
+        # be edited by hand, and a download into ~/.config would overwrite
+        # the settings of other programs.
+        local_folder = account.sync_target.local_path
+        if touches_private_data(local_folder, self._protected_folders):
+            self._book.fail(
+                account.id,
+                "The local folder holds or is inside private settings and "
+                "sign-in data, which must never be synchronized.",
+            )
             return
 
         try:
             self._config_store.write(account.id, settings_for(account))
             signed_in = self._config_store.has_token(account.id)
         except (OSError, ValueError) as error:
-            self._fail(account.id, f"Could not write the configuration: {error}")
+            self._book.fail(account.id, f"Could not write the configuration: {error}")
             return
 
         if not signed_in:
-            self._fail(
+            self._book.fail(
                 account.id, "This account is not signed in yet.", sign_in_required=True
             )
             return
 
-        self._fail(account.id, SYNC_NOT_AVAILABLE)
+        if direction is not SyncDirection.DOWNLOAD_ONLY and not local_folder.is_dir():
+            # An unmounted disk or a deleted folder: nothing to upload, and
+            # rclone would only fail later with a vaguer message. A two-way
+            # run would even download everything into a new, empty folder.
+            self._book.fail(
+                account.id,
+                UPLOAD.missing_source.format(local=local_folder),
+            )
+            return
 
-    def sync_now(self, account: CloudAccount) -> None:
-        """The same checks as :meth:`start_sync`, and the same honest answer:
-        a Google Drive synchronization (``rclone bisync``) comes later."""
-        self.start_sync(account)
+        try:
+            files = self._config_store.files(account.id)
+        except OSError as error:
+            # E.g. the keyring holding the configuration password is locked.
+            self._book.fail(account.id, str(error))
+            return
+
+        builder = GoogleDriveCommandBuilder(detection.executable)
+        remote_folder = account.sync_target.remote_path
+        workdir: Path | None = None
+        sign_in: str | None = None
+        if two_way:
+            try:
+                refresh_token = self._config_store.refresh_token(account.id)
+                workdir = self._config_store.prepare_workdir(account.id)
+            except (OSError, ValueError) as error:
+                self._book.fail(
+                    account.id, f"Could not prepare the synchronization: {error}"
+                )
+                return
+            if refresh_token is None:
+                # Without it rclone cannot stay signed in, and the listings
+                # could not be tied to this sign-in.
+                self._book.fail(
+                    account.id,
+                    "The Google sign-in of this account is incomplete. Sign in again.",
+                    sign_in_required=True,
+                )
+                return
+            sign_in = sign_in_fingerprint(refresh_token)
+            reconciled = is_reconciled(
+                workdir, local_folder, remote_spec(remote_folder), sign_in
+            )
+            if not reconcile and not reconciled:
+                self._book.fail(
+                    account.id,
+                    RECONCILIATION_REQUIRED,
+                    reconciliation_required=True,
+                )
+                return
+
+        if direction is SyncDirection.UPLOAD_ONLY:
+            operation = UPLOAD
+        elif workdir is None:
+            operation = DOWNLOAD
+        else:
+            operation = RECONCILE if reconcile else TWO_WAY
+        backup_dir: Path | None = None
+        try:
+            if direction is SyncDirection.UPLOAD_ONLY:
+                spec = builder.upload(files, local_folder, remote_folder)
+            else:
+                backup_dir = new_backup_dir(
+                    self._backup_root, account.id, self._clock()
+                )
+                if workdir is None:
+                    spec = builder.download(
+                        files, remote_folder, local_folder, backup_dir
+                    )
+                else:
+                    build = builder.reconcile if reconcile else builder.bisync
+                    spec = build(
+                        files,
+                        local_folder,
+                        remote_folder,
+                        workdir=workdir,
+                        local_backup_dir=backup_dir,
+                    )
+        except (OSError, ValueError) as error:
+            self._book.fail(
+                account.id, f"Could not prepare the {operation.name}: {error}"
+            )
+            return
+
+        try:
+            lock = try_lock(files.config_file.parent / LOCK_FILE_NAME)
+        except OSError as error:
+            self._book.fail(account.id, f"Could not lock the account: {error}")
+            return
+        if lock is None:
+            self._book.fail(
+                account.id,
+                "This account is being synchronized by another CloudSync GUI window.",
+            )
+            return
+
+        # Checked while holding the account's lock, so no other window of
+        # this application can start an rclone for the account meanwhile.
+        try:
+            processes: list[RunningProcess] | None = self._find_processes()
+        except OSError as error:
+            _log.warning("Could not list running rclone processes: %s", error)
+            processes = None
+        others = (
+            transfers_using(files.config_file, processes)
+            if processes is not None
+            else []
+        )
+        if others:
+            lock.release()
+            self._book.fail(
+                account.id,
+                f"Another rclone process ({others[0].pid}) is already transferring "
+                "this account's files, perhaps one left running by an earlier "
+                "session. Stop it before synchronizing.",
+            )
+            return
+        if workdir is not None and processes is not None:
+            # No bisync can be running on this account now: any lock file
+            # left in its state is from a run that was killed or crashed.
+            try:
+                remove_stale_locks(workdir)
+            except OSError as error:
+                _log.warning("Could not remove a stale bisync lock: %s", error)
+
+        _log.info("Starting the Google Drive %s for %s", operation.name, account.id)
+        self._book.set(self.get_status(account).transition_to(SyncState.SYNCING))
+        handle = self._runner.start(
+            spec,
+            on_output=lambda line: self._on_output(account.id, line),
+            on_finished=lambda result: self._on_finished(account.id, result),
+        )
+        self._runs[account.id] = _Run(
+            handle, lock, account, operation, backup_dir, workdir, sign_in
+        )
+
+    def _on_output(self, account_id: AccountId, line: OutputLine) -> None:
+        """Remember what the run reports: only its last lines reach the end."""
+        run = self._runs.get(account_id)
+        if run is None or line.stream is not OutputStream.STDERR:
+            return
+        if is_authentication_failure(line.text):
+            run.sign_in_lost = True
+        deletion = mass_deletion(line.text)
+        if deletion is not None:
+            run.mass_deletion = deletion
+        conflict = conflict_name(line.text)
+        if conflict is not None:
+            run.conflicts.append(conflict)
+        if needs_resync(line.text):
+            run.state_lost = True
+        if lock_found(line.text):
+            run.locked = True
+
+    def _on_finished(self, account_id: AccountId, result: ProcessResult) -> None:
+        run = self._runs.pop(account_id, None)
+        if run is not None:
+            run.lock.release()
+        status = self._book.get(account_id)
+
+        if result.succeeded:
+            now = self._clock()
+            if run is not None and run.conflicts:
+                # Both versions are kept (….conflict1 / ….conflict2); the
+                # user decides which to keep (stage 15).
+                _log.warning(
+                    "%d file(s) changed on both sides were kept twice for %s: %s",
+                    len(run.conflicts),
+                    account_id,
+                    ", ".join(run.conflicts),
+                )
+            if (
+                run is not None
+                and run.operation is RECONCILE
+                and run.workdir is not None
+                and run.sign_in is not None
+            ):
+                target = run.account.sync_target
+                try:
+                    mark_reconciled(
+                        run.workdir,
+                        target.local_path,
+                        remote_spec(target.remote_path),
+                        run.sign_in,
+                        now,
+                    )
+                except OSError as error:
+                    _log.error("Could not record the reconciliation: %s", error)
+                    self._book.set(
+                        replace(
+                            SyncStatus(account_id=account_id, last_sync_at=now),
+                            state=SyncState.ERROR,
+                            error_message=(
+                                "The first two-way synchronization finished, but "
+                                f"could not be recorded ({error}); it will be "
+                                "asked for again."
+                            ),
+                        )
+                    )
+                    return
+            self._book.set(SyncStatus(account_id=account_id, last_sync_at=now))
+            return
+
+        restore_error = self._restore(run)
+        if result.exit_status is ExitStatus.STOPPED and restore_error is None:
+            self._book.set(
+                SyncStatus(account_id=account_id, last_sync_at=status.last_sync_at)
+            )
+            return
+
+        sign_in_required = (run is not None and run.sign_in_lost) or any(
+            map(is_authentication_failure, result.error_output)
+        )
+        reconciliation_required = False
+        if sign_in_required:
+            message = SIGN_IN_EXPIRED
+        elif run is not None and run.state_lost and run.workdir is not None:
+            message = STATE_LOST
+            reconciliation_required = True
+            try:
+                forget_reconciliation(run.workdir)
+            except OSError as error:
+                _log.error("Could not drop the reconciliation marker: %s", error)
+        elif run is not None and run.locked:
+            message = LOCKED_BY_EARLIER_RUN
+        elif run is not None and run.mass_deletion is not None:
+            deletion = run.mass_deletion
+            message = MASS_DELETION.format(
+                count=deletion.count,
+                total=deletion.total,
+                percent=deletion.percent,
+                found=HERE if deletion.found_locally else ONLINE,
+                other=ONLINE if deletion.found_locally else HERE,
+            )
+        elif result.exit_status is ExitStatus.STOPPED:
+            message = "The synchronization was stopped."
+        else:
+            message = self._failure_message(run, result)
+        if restore_error is not None:
+            message = f"{message} {restore_error}"
+        if status.is_active:
+            self._book.set(
+                status.fail(
+                    message,
+                    sign_in_required=sign_in_required,
+                    reconciliation_required=reconciliation_required,
+                )
+            )
+        else:
+            self._book.set(
+                replace(
+                    status,
+                    state=SyncState.ERROR,
+                    error_message=message,
+                    sign_in_required=sign_in_required,
+                    reconciliation_required=reconciliation_required,
+                )
+            )
+
+    @staticmethod
+    def _restore(run: _Run | None) -> str | None:
+        """Bring back files an unfinished run moved away; why not, if it failed."""
+        if run is None or run.backup_dir is None:
+            return None
+        try:
+            restore_interrupted(run.backup_dir, run.account.sync_target.local_path)
+        except OSError as error:
+            _log.error("Could not restore files from %s: %s", run.backup_dir, error)
+            return (
+                "Some replaced local files could not be put back; they are "
+                f"kept in {run.backup_dir}."
+            )
+        return None
+
+    @staticmethod
+    def _failure_message(run: _Run | None, result: ProcessResult) -> str:
+        if result.exit_status is ExitStatus.FAILED_TO_START:
+            reason = "rclone could not be started."
+        elif result.exit_status is ExitStatus.CRASHED:
+            reason = "rclone stopped unexpectedly."
+        elif run is None:
+            reason = f"rclone exited with code {result.exit_code}."
+        else:
+            target = run.account.sync_target
+            operation = run.operation
+            missing = operation.missing_source.format(
+                remote=target.remote_path, local=target.local_path
+            )
+            reason = _EXIT_REASONS.get(
+                result.exit_code or 0,
+                f"The {{operation}} failed (rclone exit code {result.exit_code}).",
+            ).format(operation=operation.name, done=operation.done, missing=missing)
+        details = result.error_output[-1] if result.error_output else None
+        return f"{reason} {details}" if details else reason
 
     def fetch_storage(self, account: CloudAccount, on_result: StorageCallback) -> None:
         """Ask Google how much space the account has; answer through ``on_result``.
@@ -196,22 +707,6 @@ class GoogleDriveProvider(CloudProvider):
 
         spec = GoogleDriveCommandBuilder(detection.executable).about(files)
         self._runner.start(spec, on_output=collect, on_finished=finished)
-
-    def stop_sync(self, account: CloudAccount) -> None:
-        """Nothing runs continuously yet, so there is nothing to stop."""
-
-    def _fail(
-        self, account_id: AccountId, message: str, *, sign_in_required: bool = False
-    ) -> None:
-        self._set(
-            self._statuses[account_id].fail(message, sign_in_required=sign_in_required)
-        )
-
-    def _set(self, status: SyncStatus) -> None:
-        previous = self._statuses.get(status.account_id)
-        self._statuses[status.account_id] = status
-        if status != previous and self._on_status_changed is not None:
-            self._on_status_changed(status)
 
     def _detection_result(self) -> RcloneDetection:
         if self._detection is None:

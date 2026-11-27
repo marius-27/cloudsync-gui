@@ -238,6 +238,19 @@ class RcloneConfigStore:
         """The directory passed to ``rclone bisync`` as ``--workdir``."""
         return self._state_root / self._checked(account_id) / "bisync"
 
+    def prepare_workdir(self, account_id: AccountId) -> Path:
+        """Create the account's bisync directory, private (0700), and return it.
+
+        It holds listings of every file name in the account, which are as
+        private as the files themselves.
+
+        Raises:
+            OSError: It cannot be created safely.
+        """
+        path = self.workdir(account_id)
+        make_private_directory(path, private_from=self._state_root)
+        return path
+
     def write(self, account_id: AccountId, settings: DriveSettings) -> Path:
         """Write the remote's settings, keeping everything rclone added.
 

@@ -15,3 +15,11 @@ class UnsupportedEngineVersionError(ApplicationError):
 
 class SyncAlreadyRunningError(ApplicationError):
     """A synchronization is already active for the account."""
+
+
+class ReconciliationNotSupportedError(ApplicationError):
+    """The account's engine has no initial reconciliation to run."""
+
+
+class ReconciliationNotConfirmedError(ApplicationError):
+    """The initial reconciliation was requested without the user's consent."""

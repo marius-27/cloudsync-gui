@@ -4,6 +4,22 @@ from cloudsync_gui.infrastructure.providers.google_drive.authorization import (
     GoogleDriveAuthorization,
     parse_token,
 )
+from cloudsync_gui.infrastructure.providers.google_drive.backups import (
+    default_backup_root,
+    new_backup_dir,
+    restore_interrupted,
+)
+from cloudsync_gui.infrastructure.providers.google_drive.bisync import (
+    DEFAULT_MAX_DELETE_PERCENT,
+    RECONCILED_MARKER,
+    RESYNC_MODE,
+    BisyncPolicy,
+    ConflictResolution,
+    is_reconciled,
+    mark_reconciled,
+    paths_fit_state_names,
+    sign_in_fingerprint,
+)
 from cloudsync_gui.infrastructure.providers.google_drive.capabilities import (
     MINIMUM_SUPPORTED_VERSION,
     REQUIRED_BISYNC_OPTIONS,
@@ -40,8 +56,15 @@ from cloudsync_gui.infrastructure.providers.google_drive.disconnection import (
     GoogleAccessRevoker,
     GoogleDriveAccountCleanup,
 )
+from cloudsync_gui.infrastructure.providers.google_drive.instances import (
+    transfers_using,
+)
 from cloudsync_gui.infrastructure.providers.google_drive.provider import (
-    SYNC_NOT_AVAILABLE,
+    MASS_DELETION,
+    NOT_TWO_WAY,
+    RECONCILIATION_REQUIRED,
+    STOP_GRACE_PERIOD,
+    TWO_WAY_STOP_GRACE_PERIOD,
     GoogleDriveProvider,
     settings_for,
 )
@@ -52,15 +75,24 @@ from cloudsync_gui.infrastructure.providers.google_drive.storage import (
 
 __all__ = [
     "CONFIG_PASSWORD_VARIABLE",
+    "DEFAULT_MAX_DELETE_PERCENT",
     "FORBIDDEN_OPTIONS",
     "FORBIDDEN_SUBCOMMANDS",
     "ISOLATED_ENVIRONMENT_PREFIXES",
+    "MASS_DELETION",
     "MINIMUM_SUPPORTED_VERSION",
+    "NOT_TWO_WAY",
     "RCLONE_EXECUTABLE",
+    "RECONCILED_MARKER",
+    "RECONCILIATION_REQUIRED",
     "REMOTE_NAME",
     "REQUIRED_BISYNC_OPTIONS",
+    "RESYNC_MODE",
     "REVOKE_URL",
-    "SYNC_NOT_AVAILABLE",
+    "STOP_GRACE_PERIOD",
+    "TWO_WAY_STOP_GRACE_PERIOD",
+    "BisyncPolicy",
+    "ConflictResolution",
     "DriveScope",
     "DriveSettings",
     "GoogleAccessRevoker",
@@ -75,13 +107,21 @@ __all__ = [
     "RcloneDetection",
     "StorageResult",
     "authorization_blob",
+    "default_backup_root",
     "default_cache_root",
     "default_config_root",
     "default_state_root",
     "detect_rclone",
+    "is_reconciled",
+    "mark_reconciled",
+    "new_backup_dir",
     "parse_about_json",
     "parse_token",
+    "paths_fit_state_names",
     "probe_capabilities",
     "remote_spec",
+    "restore_interrupted",
     "settings_for",
+    "sign_in_fingerprint",
+    "transfers_using",
 ]
