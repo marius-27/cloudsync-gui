@@ -6,6 +6,7 @@ import pytest
 
 from cloudsync_gui.domain.models import paths_overlap
 from cloudsync_gui.infrastructure.locations import (
+    folders_overlap,
     private_data_roots,
     touches_private_data,
 )
@@ -63,3 +64,16 @@ def test_symbolic_link_to_private_data_is_caught(tmp_path: Path) -> None:
     link = tmp_path / "Innocent"
     link.symlink_to(private)
     assert touches_private_data(link, [private])
+
+
+def test_a_link_to_a_folder_overlaps_it(tmp_path: Path) -> None:
+    drive = tmp_path / "Drive"
+    (drive / "Team").mkdir(parents=True)
+    link = tmp_path / "Shortcut"
+    link.symlink_to(drive / "Team")
+    assert folders_overlap(link, drive)
+    assert not paths_overlap(link, drive)  # by name alone it would not
+
+
+def test_folders_side_by_side_do_not_overlap(tmp_path: Path) -> None:
+    assert not folders_overlap(tmp_path / "Drive", tmp_path / "Drive 2")

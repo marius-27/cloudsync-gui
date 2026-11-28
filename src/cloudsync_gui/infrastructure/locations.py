@@ -58,6 +58,14 @@ def touches_private_data(folder: Path, protected: Iterable[Path]) -> bool:
     return any(paths_overlap(real_folder, root.resolve()) for root in protected)
 
 
+def folders_overlap(first: Path, second: Path) -> bool:
+    """Whether two folders share files, once symbolic links are resolved.
+
+    ``~/Drive`` and a link to it count as the same folder.
+    """
+    return paths_overlap(first.resolve(), second.resolve())
+
+
 _SAFE_ACCOUNT_ID = re.compile(r"[A-Za-z0-9_-]+")
 
 

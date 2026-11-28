@@ -35,6 +35,7 @@ from cloudsync_gui.domain.models import (
 from cloudsync_gui.infrastructure.credentials import KeyringCredentialStore
 from cloudsync_gui.infrastructure.locations import (
     application_directories,
+    folders_overlap,
     private_data_roots,
 )
 from cloudsync_gui.infrastructure.logs import LOGGER_NAME, configure_logging
@@ -143,7 +144,12 @@ def main() -> int:
             runner, rclone_configs, on_status_changed=status_changed
         ),
     )
-    sync = SyncService(providers.get)
+    # Never two runs on the same files, whichever accounts or engines.
+    sync = SyncService(
+        providers.get,
+        accounts=lambda: [profile.account for profile in list_accounts()],
+        folders_overlap=folders_overlap,
+    )
 
     def saved_account(account_id: AccountId) -> CloudAccount | None:
         try:
