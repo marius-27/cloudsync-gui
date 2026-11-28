@@ -22,6 +22,10 @@ CONFIG_FILE_NAME = "config"
 DATABASE_FILE_NAME = "items.sqlite3"
 """The client's sync database inside a configuration directory."""
 
+TWO_WAY_MARKER_NAME = "cloudsync-two-way-ready"
+"""Written once the first two-way synchronization, confirmed by the user,
+has completed. It holds the local folder it was made for."""
+
 MINIMUM_MONITOR_INTERVAL = 300
 """Seconds; the client enforces this minimum in monitor mode."""
 
@@ -94,6 +98,9 @@ class OneDriveConfig:
             # account's status out of date for an hour.
             "monitor_log_frequency": str(MONITOR_LOG_FREQUENCY),
             "classify_as_big_delete": str(self.classify_as_big_delete),
+            # The client's default, written out so it can never be lost: a
+            # local file about to be replaced is kept as "-safeBackup-".
+            "bypass_data_preservation": "false",
         }
         if self.direction is SyncDirection.DOWNLOAD_ONLY:
             # Never add cleanup_local_files: it deletes local data.
@@ -167,6 +174,17 @@ class OneDriveConfigStore:
         previous = parse_config(config_file.read_text()) if config_file.exists() else {}
         has_synced = (directory / DATABASE_FILE_NAME).exists()
         sync_dir_changed = previous.get("sync_dir") not in (None, str(config.sync_dir))
+        was_two_way = (
+            has_synced
+            and bool(previous)
+            and not sync_dir_changed
+            and previous.get("download_only") != "true"
+            and previous.get("upload_only") != "true"
+        )
+        if was_two_way and not self.is_two_way_ready(account_id, config.sync_dir):
+            # Synchronized both ways before the first run needed confirming:
+            # that merge has long been done.
+            self.mark_two_way_ready(account_id, config.sync_dir)
 
         write_private_file(config_file, config.render())
 
@@ -174,6 +192,27 @@ class OneDriveConfigStore:
             config_dir=directory,
             resync_required=has_synced and sync_dir_changed,
         )
+
+    def is_two_way_ready(self, account_id: AccountId, sync_dir: Path) -> bool:
+        """Whether the first two-way synchronization of ``sync_dir`` was done.
+
+        Until then, a two-way run would merge both sides (upload every local
+        file, download every online one), which the user must confirm.
+        """
+        marker = self.config_dir(account_id) / TWO_WAY_MARKER_NAME
+        try:
+            return marker.read_text() == str(sync_dir)
+        except OSError:
+            return False
+
+    def mark_two_way_ready(self, account_id: AccountId, sync_dir: Path) -> None:
+        write_private_file(
+            self.config_dir(account_id) / TWO_WAY_MARKER_NAME, str(sync_dir)
+        )
+
+    def forget_two_way(self, account_id: AccountId) -> None:
+        """After a one-way period, two-way runs must be confirmed again."""
+        (self.config_dir(account_id) / TWO_WAY_MARKER_NAME).unlink(missing_ok=True)
 
     def remove(self, account_id: AccountId) -> None:
         """Delete the account's whole configuration directory.

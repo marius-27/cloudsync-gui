@@ -1,6 +1,7 @@
 """A OneDrive account through every synchronization feature of stage 9.
 
-Sign in, synchronize once, synchronize continuously with a local change,
+Sign in, wait for the first two-way run to be confirmed (stage 12), then
+synchronize it once, synchronize continuously with a local change,
 refuse to change the direction while running, keep a second window out,
 stop, change direction (confirmed) and interval, restart with the new
 settings, and quit cleanly. Real processes, the real stores and a real Qt
@@ -201,14 +202,34 @@ def test_the_whole_synchronization_lifecycle(
     directions = DirectionChange(repository=world.accounts, status_of=world.sync.status)
     intervals = IntervalChange(repository=world.accounts)
 
-    # 1. One manual synchronization: runs once and stops with its time.
-    world.sync.sync_now(profile.account)
+    # 1. The first two-way run merges both sides: nothing runs, manually or
+    #    continuously, until the user confirms it; then it runs once.
+    for first in (world.sync.sync_now, world.sync.start):
+        first(profile.account)
+        status = world.sync.status(profile.account)
+        assert status.reconciliation_required, status
+
+    def syncs() -> int:
+        return sum(
+            "--sync" in arguments or "--monitor" in arguments
+            for arguments in (run["arguments"] for run in world.runs(profile))
+            if isinstance(arguments, list)
+        )
+
+    assert syncs() == 0  # only the sign-in ran the client
+    world.sync.reconcile(profile.account, confirmed=True)
     wait_until(lambda: world.state(profile) is SyncState.STOPPED)
     first_sync = world.sync.status(profile.account).last_sync_at
     assert first_sync is not None
     manual = world.runs(profile)[-1]["arguments"]
     assert isinstance(manual, list)
     assert "--sync" in manual and "--monitor" not in manual
+    assert world.last_config(profile)["bypass_data_preservation"] == "false"
+
+    # 1b. Afterwards a manual synchronization simply runs.
+    world.sync.sync_now(profile.account)
+    wait_until(lambda: world.state(profile) is SyncState.STOPPED)
+    assert syncs() == 2
 
     # 2. Continuous synchronization; a local change between cycles ends
     #    up to date again once it has been quiet.
@@ -279,6 +300,9 @@ def test_the_whole_synchronization_lifecycle(
 def test_the_application_restarted_finds_the_account_as_it_was(
     world: World, profile: AccountProfile
 ) -> None:
+    # An account used before: its first two-way run was confirmed then.
+    world.sync.reconcile(profile.account, confirmed=True)
+    wait_until(lambda: world.state(profile) is SyncState.STOPPED)
     IntervalChange(repository=world.accounts).change(profile, 1800)
     (again,) = TomlAccountRepository(world.accounts.path).list_all()
     assert again.account.sync_target.interval_seconds == 1800

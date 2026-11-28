@@ -31,6 +31,7 @@ from cloudsync_gui.domain.models import (
     OAuthClient,
     ProviderType,
     SyncDirection,
+    SyncState,
     SyncStatus,
     has_continuous_mode,
 )
@@ -348,6 +349,7 @@ def main() -> int:
             QMessageBox.warning(window, window.tr("Account not removed"), str(error))
             return
         scheduler.disable(profile.id)
+        start_after_first_run.discard(profile.id)
         window.statusBar().showMessage(
             window.tr(
                 "Account '{name}' removed. Its files were kept in {folder}."
@@ -375,10 +377,15 @@ def main() -> int:
         except ApplicationError as error:
             QMessageBox.warning(window, window.tr("Cannot synchronize"), str(error))
 
+    # Continuous accounts asked to start: if their first two-way run has to
+    # be confirmed first, they start once it has completed.
+    start_after_first_run: set[AccountId] = set()
+
     def start_sync(profile: AccountProfile) -> None:
         asked_to_reconcile.discard(profile.id)
         try:
             if has_continuous_mode(profile.provider):
+                start_after_first_run.add(profile.id)
                 sync.start(profile.account)
             else:
                 scheduler.enable(profile.account)
@@ -429,6 +436,7 @@ def main() -> int:
         )
 
     def stop_sync(profile: AccountProfile) -> None:
+        start_after_first_run.discard(profile.id)
         scheduler.disable(profile.id)
         sync.stop(profile.account)
 
@@ -455,6 +463,11 @@ def main() -> int:
             profiles = accounts.list_all()
         except AccountStorageError:
             return
+        start_after_first_run.update(
+            profile.id
+            for profile in profiles
+            if profile.start_automatically and profile.provider in continuous
+        )
         failures = sync.start_automatically(profiles, providers=continuous)
         for account_id, error in failures.items():
             log.warning("Account %s did not start: %s", account_id, error)
@@ -513,6 +526,27 @@ def main() -> int:
             sync.reconcile(profile.account, confirmed=True)
         except ApplicationError as error:
             QMessageBox.warning(window, window.tr("Cannot synchronize"), str(error))
+            return
+        first_runs.add(profile.id)
+
+    # Confirmed first two-way runs going on, to start continuous ones after.
+    first_runs: set[AccountId] = set()
+
+    def start_after_confirmed_first_run(status: SyncStatus) -> None:
+        if status.account_id not in first_runs or status.is_active:
+            return
+        first_runs.discard(status.account_id)
+        if (
+            status.state is not SyncState.STOPPED
+            or status.account_id not in start_after_first_run
+        ):
+            return
+        try:
+            profile = accounts.get(status.account_id)
+        except AccountStorageError:
+            return
+        if profile is not None:
+            start_sync(profile)
 
     # Engines report from inside process callbacks: ask from the event loop
     # instead, never from the middle of one.
@@ -521,6 +555,11 @@ def main() -> int:
     )
     status_listeners.append(
         lambda status: QTimer.singleShot(0, lambda: offer_reconciliation(status))
+    )
+    status_listeners.append(
+        lambda status: QTimer.singleShot(
+            0, lambda: start_after_confirmed_first_run(status)
+        )
     )
 
     window.account_created.connect(save_account)

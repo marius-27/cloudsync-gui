@@ -6,12 +6,13 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
-from cloudsync_gui.domain.contracts import CloudProvider
+from cloudsync_gui.domain.contracts import ReconcilingProvider
 from cloudsync_gui.domain.models import (
     AccountId,
     CloudAccount,
     EngineInfo,
     ProviderType,
+    SyncDirection,
     SyncState,
     SyncStatus,
     paths_overlap,
@@ -74,6 +75,12 @@ RESYNC_REQUIRED = (
     "be confirmed first; this will be possible in a later version."
 )
 
+FIRST_TWO_WAY_REQUIRED = (
+    "The first two-way synchronization of this account merges this computer's "
+    "folder with OneDrive: every file found on only one side is copied to the "
+    "other. It starts only once you have confirmed it."
+)
+
 type CommandChoice = Callable[[OneDriveCommandBuilder, Path], ProcessSpec]
 """Which client command a run uses: continuous monitor or a single sync."""
 
@@ -93,11 +100,15 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-class OneDriveProvider(CloudProvider):
+class OneDriveProvider(ReconcilingProvider):
     """Runs one ``onedrive --monitor`` process per account.
 
     Translates the generic CloudProvider calls into configuration files and
     client commands, and keeps a SyncStatus for every account it handles.
+
+    A two-way account's first synchronization merges both sides. It runs
+    only through :meth:`reconcile`, once the user has confirmed it (FR-07);
+    until it has completed, other runs report ``reconciliation_required``.
     """
 
     def __init__(
@@ -133,6 +144,9 @@ class OneDriveProvider(CloudProvider):
         self._resync_requested: set[AccountId] = set()
         self._in_cycle: set[AccountId] = set()
         """Accounts in a monitor cycle the client reports the end of."""
+        self._reconciling: dict[AccountId, Path] = {}
+        """Accounts running their confirmed first two-way synchronization,
+        with the folder it is made for."""
         self._quiet_timers: dict[AccountId, Cancel] = {}
         """For activity between cycles, which has no end message."""
 
@@ -169,7 +183,24 @@ class OneDriveProvider(CloudProvider):
         """
         self._run(account, lambda builder, confdir: builder.sync_once(confdir))
 
-    def _run(self, account: CloudAccount, command: CommandChoice) -> None:
+    def reconcile(self, account: CloudAccount) -> None:
+        """Run the confirmed first two-way synchronization: ``--sync`` once.
+
+        Nothing is deleted on either side (the client has no record of
+        earlier files yet). Where the same file differs, the OneDrive
+        version is kept and the local one is preserved beside it as
+        ``name-computer-safeBackup-1.ext`` (the client's ``safeBackup``).
+        Once it completes, regular runs and the monitor may follow.
+        """
+        self._run(
+            account,
+            lambda builder, confdir: builder.sync_once(confdir),
+            reconcile=True,
+        )
+
+    def _run(
+        self, account: CloudAccount, command: CommandChoice, *, reconcile: bool = False
+    ) -> None:
         status = self.get_status(account)
         if status.is_active:
             return
@@ -213,6 +244,19 @@ class OneDriveProvider(CloudProvider):
             )
             return
 
+        target = account.sync_target
+        if target.direction is not SyncDirection.BIDIRECTIONAL:
+            # After a one-way period both sides differ again: merging them
+            # must be confirmed anew.
+            self._config_store.forget_two_way(account.id)
+        elif not reconcile and not self._config_store.is_two_way_ready(
+            account.id, target.local_path
+        ):
+            self._book.fail(
+                account.id, FIRST_TWO_WAY_REQUIRED, reconciliation_required=True
+            )
+            return
+
         conflict = self._conflict(account, written.config_dir)
         if conflict is not None:
             self._book.fail(account.id, conflict)
@@ -233,6 +277,8 @@ class OneDriveProvider(CloudProvider):
         spec = command(OneDriveCommandBuilder(detection.executable), written.config_dir)
         self._sign_in_lost.discard(account.id)
         self._resync_requested.discard(account.id)
+        if reconcile and target.direction is SyncDirection.BIDIRECTIONAL:
+            self._reconciling[account.id] = target.local_path
         self._processes[account.id] = self._runner.start(
             spec,
             on_output=lambda line: self._on_output(account.id, line),
@@ -339,6 +385,13 @@ class OneDriveProvider(CloudProvider):
         if lock is not None:
             lock.release()
         status = self._book.get(account_id)
+        reconciled_folder = self._reconciling.pop(account_id, None)
+        if reconciled_folder is not None and result.succeeded:
+            # Only a complete run counts; a stopped one is confirmed again.
+            try:
+                self._config_store.mark_two_way_ready(account_id, reconciled_folder)
+            except OSError as error:
+                _log.error("Could not record the first two-way run: %s", error)
 
         if result.exit_status is ExitStatus.STOPPED or result.succeeded:
             # The process is gone either way; keep only the last sync time.

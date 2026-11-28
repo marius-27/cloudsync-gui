@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from cloudsync_gui.domain.models import AccountProfile
+from cloudsync_gui.domain.models import AccountProfile, ProviderType
 
 
 class ReconciliationDialog(QDialog):
@@ -34,8 +34,30 @@ class ReconciliationDialog(QDialog):
         self.setWindowTitle(self.tr("First Two-Way Synchronization"))
         self.setMinimumWidth(520)
 
-        self.explanation = QLabel(
-            self.tr(
+        if profile.provider is ProviderType.ONEDRIVE:
+            text = self.tr(
+                "<p><b>{name}</b> synchronizes both ways. Its first "
+                "synchronization compares this folder with your OneDrive "
+                "completely and merges them. This is needed the first time, "
+                "and again after it synchronized in one direction only:</p>"
+                "<p>On this computer: <code>{local}</code><br>"
+                "In OneDrive: everything</p>"
+                "<ul>"
+                "<li>Files found on only one side are copied to the other: "
+                "<b>every file in this folder is uploaded</b>. "
+                "<b>Nothing is deleted.</b></li>"
+                "<li>Where the same file differs, the OneDrive version is kept, "
+                "and the version from this computer is kept beside it as "
+                "<code>name-computer-safeBackup-1.ext</code> (also uploaded)."
+                "</li>"
+                "</ul>"
+                "<p>This can transfer a lot of data and take a while.</p>"
+            )
+            understood = self.tr(
+                "I understand that this folder and OneDrive are merged."
+            )
+        else:
+            text = self.tr(
                 "<p><b>{name}</b> synchronizes both ways. Before regular "
                 "synchronization can start, these folders are compared "
                 "completely and merged. This is needed the first time, and "
@@ -51,7 +73,12 @@ class ReconciliationDialog(QDialog):
                 "version stays in Google Drive's version history.</li>"
                 "</ul>"
                 "<p>This can transfer a lot of data and take a while.</p>"
-            ).format(
+            )
+            understood = self.tr(
+                "I understand that differing files are replaced by the newer one."
+            )
+        self.explanation = QLabel(
+            text.format(
                 name=escape(profile.display_name),
                 local=escape(str(target.local_path)),
                 remote=escape(str(target.remote_path)),
@@ -59,9 +86,7 @@ class ReconciliationDialog(QDialog):
             )
         )
         self.explanation.setWordWrap(True)
-        self.understood = QCheckBox(
-            self.tr("I understand that differing files are replaced by the newer one.")
-        )
+        self.understood = QCheckBox(understood)
 
         self._buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
         self.start_button = self._buttons.addButton(
