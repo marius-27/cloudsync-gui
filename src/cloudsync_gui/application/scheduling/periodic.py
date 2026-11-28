@@ -7,8 +7,9 @@ before every run, so a changed interval or direction applies at once and a
 removed account is never synchronized again.
 
 Where local changes are sent online (not download-only), the account's
-folder is also watched while it is scheduled, and the time of the last
-local change is recorded.
+folder is also watched while it is scheduled. A local change brings the
+next run forward to a quiet moment after it (debounce): every further
+change moves that moment later, so a burst of changes is sent in one run.
 """
 
 import logging
@@ -49,6 +50,12 @@ class _Entry:
     cancel: Cancel | None = None
     """The pending timer, if a run is planned."""
     next_run_at: datetime | None = None
+    """When the pending timer fires: the regular run, or earlier for changes."""
+    regular_run_at: datetime | None = None
+    """When the next regular (interval) run is due."""
+    run_ended_at: datetime | None = None
+    """When the last run of the account ended; changes right after it are
+    the engine's own writes."""
     running: bool = False
     """A run of the account (scheduled or started by the user) is going."""
     waiting_for_user: bool = False
@@ -56,7 +63,7 @@ class _Entry:
     watched_folder: Path | None = None
     """The folder whose local changes are being reported, if any."""
     last_change_at: datetime | None = None
-    """When a local change was last noticed outside of a run."""
+    """When a local change was last noticed since the last run started."""
 
 
 class PeriodicScheduler:
@@ -147,16 +154,38 @@ class PeriodicScheduler:
         return entry.last_change_at if entry is not None else None
 
     def on_local_change(self, account_id: AccountId) -> None:
-        """Record that something changed in the account's folder.
+        """Send the account's local changes once they have stopped coming.
 
-        Changes noticed during a run are not recorded: they are mostly the
-        engine's own downloads, and the run already compares the folder.
+        Ignored during a run and right after it (the engine's own writes:
+        the run compares the folder anyway), and while the account waits
+        for the user (a run would only ask the same question again).
         """
         entry = self._entries.get(account_id)
-        if entry is None or entry.watched_folder is None or entry.running:
+        if (
+            entry is None
+            or entry.watched_folder is None
+            or entry.running
+            or entry.waiting_for_user
+        ):
             return
-        entry.last_change_at = self._clock()
-        _log.debug("Local change noticed for %s", account_id)
+        account = self._accounts(account_id)
+        if account is None:
+            self.disable(account_id)
+            return
+        policy = SchedulePolicy.for_account(account)
+        now = self._clock()
+        if entry.run_ended_at is not None and policy.is_engine_echo(
+            changed_at=now, run_ended_at=entry.run_ended_at
+        ):
+            return
+        entry.last_change_at = now
+        due = policy.change_run(last_change_at=now, regular_run_at=entry.regular_run_at)
+        self._cancel_timer(entry)
+        entry.next_run_at = due
+        entry.cancel = self._schedule(
+            (due - now).total_seconds(), lambda: self._fire(account_id)
+        )
+        _log.debug("Local change of %s: run planned at %s", account_id, due)
 
     def on_status(self, status: SyncStatus) -> None:
         """Follow the account's runs: plan the next one when one ends.
@@ -170,11 +199,13 @@ class PeriodicScheduler:
         if status.is_active:
             if not entry.running:
                 entry.running = True
+                entry.last_change_at = None  # the run sends them
                 self._cancel_timer(entry)
             return
         if not entry.running:
             return
         entry.running = False
+        entry.run_ended_at = self._clock()
         if needs_the_user(status):
             # Retrying would only repeat the question; a successful run
             # (after the user signed in or confirmed) resumes the schedule.
@@ -195,6 +226,7 @@ class PeriodicScheduler:
         now = self._clock()
         due = SchedulePolicy.for_account(account).next_run(now=now, last_run_at=now)
         self._cancel_timer(entry)
+        entry.regular_run_at = due
         entry.next_run_at = due
         entry.cancel = self._schedule(
             (due - now).total_seconds(), lambda: self._fire(account_id)
@@ -212,6 +244,7 @@ class PeriodicScheduler:
             self.disable(account_id)
             return
         entry.running = True  # before starting, as in enable()
+        entry.last_change_at = None  # this run sends them
         try:
             self._sync.sync_now(account)
         except SyncAlreadyRunningError:

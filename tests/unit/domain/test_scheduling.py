@@ -8,6 +8,7 @@ import pytest
 from cloudsync_gui.domain.errors import DomainValidationError
 from cloudsync_gui.domain.models import (
     DEFAULT_CHANGE_DELAY,
+    DEFAULT_RUN_ECHO,
     AccountId,
     CloudAccount,
     ProviderType,
@@ -139,12 +140,43 @@ class TestSchedulePolicy:
             seconds=DEFAULT_CHANGE_DELAY
         )
 
+    def test_a_later_change_moves_the_change_run(self) -> None:
+        policy = SchedulePolicy(interval_seconds=600, watch_local_changes=True)
+        later = NOW + timedelta(seconds=10)
+        assert policy.change_run(last_change_at=later) == later + timedelta(
+            seconds=DEFAULT_CHANGE_DELAY
+        )
+
+    def test_a_change_run_is_never_later_than_the_regular_run(self) -> None:
+        policy = SchedulePolicy(interval_seconds=600, watch_local_changes=True)
+        regular = NOW + timedelta(seconds=5)
+        assert policy.change_run(last_change_at=NOW, regular_run_at=regular) == (
+            regular
+        )
+        far = NOW + timedelta(seconds=500)
+        assert policy.change_run(last_change_at=NOW, regular_run_at=far) == (
+            NOW + timedelta(seconds=DEFAULT_CHANGE_DELAY)
+        )
+
+    def test_changes_right_after_a_run_are_the_engines_echo(self) -> None:
+        policy = SchedulePolicy(interval_seconds=600, watch_local_changes=True)
+        assert policy.run_echo_seconds == DEFAULT_RUN_ECHO
+        assert policy.is_engine_echo(changed_at=NOW, run_ended_at=NOW)
+        assert policy.is_engine_echo(
+            changed_at=NOW + timedelta(seconds=DEFAULT_RUN_ECHO - 0.1),
+            run_ended_at=NOW,
+        )
+        assert not policy.is_engine_echo(
+            changed_at=NOW + timedelta(seconds=DEFAULT_RUN_ECHO), run_ended_at=NOW
+        )
+
     @pytest.mark.parametrize(
         "values",
         [
             {"interval_seconds": 0},
             {"interval_seconds": True},
             {"interval_seconds": 60, "change_delay_seconds": -1},
+            {"interval_seconds": 60, "run_echo_seconds": -1},
         ],
     )
     def test_invalid_values_are_refused(self, values: dict[str, object]) -> None:

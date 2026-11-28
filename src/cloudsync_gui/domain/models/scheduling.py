@@ -23,6 +23,12 @@ Saving a document often writes several files in a row (a temporary file,
 the document, a backup); waiting for a quiet moment sends them in one run.
 """
 
+DEFAULT_RUN_ECHO = 2
+"""Seconds after a run during which local changes are taken for the
+engine's own writes. They reach the application just before the engine
+ends (measured with rclone v1.76.0), but both pass through the same event
+loop; a user's edit in this short moment is sent at the next interval."""
+
 _CONTINUOUS_ENGINES = frozenset({ProviderType.ONEDRIVE})
 """Services whose engine runs continuously by itself (``onedrive --monitor``)."""
 
@@ -85,11 +91,13 @@ class SchedulePolicy:
     """Whether a local change triggers an earlier run. Only useful when
     local changes are sent online, i.e. not for download-only accounts."""
     change_delay_seconds: int = DEFAULT_CHANGE_DELAY
+    run_echo_seconds: int = DEFAULT_RUN_ECHO
     retry: RetryPolicy = field(default_factory=RetryPolicy)
 
     def __post_init__(self) -> None:
         _check_seconds("interval_seconds", self.interval_seconds, 1)
         _check_seconds("change_delay_seconds", self.change_delay_seconds, 0)
+        _check_seconds("run_echo_seconds", self.run_echo_seconds, 0)
 
     @classmethod
     def for_account(cls, account: CloudAccount) -> SchedulePolicy:
@@ -118,9 +126,21 @@ class SchedulePolicy:
             wait = min(wait, self.retry.delay_after(failures))
         return max(now, last_run_at + timedelta(seconds=wait))
 
-    def change_run(self, *, last_change_at: datetime) -> datetime:
-        """When local changes made up to ``last_change_at`` should be sent."""
-        return last_change_at + timedelta(seconds=self.change_delay_seconds)
+    def change_run(
+        self, *, last_change_at: datetime, regular_run_at: datetime | None = None
+    ) -> datetime:
+        """When local changes made up to ``last_change_at`` should be sent.
+
+        Every new change moves this later (debounce), so a burst of changes
+        is sent in one run once it is over. It is never later than the
+        regular run already planned (``regular_run_at``).
+        """
+        due = last_change_at + timedelta(seconds=self.change_delay_seconds)
+        return due if regular_run_at is None else min(due, regular_run_at)
+
+    def is_engine_echo(self, *, changed_at: datetime, run_ended_at: datetime) -> bool:
+        """Whether a change noticed right after a run is the engine's own."""
+        return changed_at - run_ended_at < timedelta(seconds=self.run_echo_seconds)
 
 
 def needs_the_user(status: SyncStatus) -> bool:

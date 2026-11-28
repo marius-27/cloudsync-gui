@@ -30,6 +30,7 @@ from cloudsync_gui.domain.models.provider import (
 )
 from cloudsync_gui.domain.models.scheduling import (
     DEFAULT_CHANGE_DELAY,
+    DEFAULT_RUN_ECHO,
     RetryPolicy,
     SchedulePolicy,
     has_continuous_mode,
@@ -45,6 +46,7 @@ from cloudsync_gui.domain.models.sync_target import (
 
 __all__ = [
     "DEFAULT_CHANGE_DELAY",
+    "DEFAULT_RUN_ECHO",
     "DEFAULT_SYNC_INTERVAL",
     "GOOGLE_CLIENT_ID_SUFFIX",
     "MAXIMUM_SYNC_INTERVAL",
