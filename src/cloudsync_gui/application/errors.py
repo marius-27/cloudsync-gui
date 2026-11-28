@@ -22,6 +22,11 @@ class LocalFolderError(ApplicationError):
     unreadable, or a place that must never be synchronized)."""
 
 
+class EmptyFolderError(LocalFolderError):
+    """The folder was emptied since the last run; going on would delete
+    its files online too. Only the user can say it was on purpose."""
+
+
 class OverlappingSyncError(ApplicationError):
     """Another account synchronizing now shares files with this one.
 

@@ -5,6 +5,7 @@ from pathlib import Path
 
 from cloudsync_gui.application.errors import (
     ApplicationError,
+    EmptyFolderError,
     EngineNotInstalledError,
     LocalFolderError,
     OverlappingSyncError,
@@ -55,15 +56,18 @@ class SyncService:
         accounts: AccountList = tuple,
         folders_overlap: FolderOverlap = paths_overlap,
         folder_problem: FolderCheck = lambda _: None,
+        emptied_folder: FolderCheck = lambda _: None,
     ) -> None:
         """``accounts`` lets the service refuse a run whose folder overlaps
         one synchronizing now; ``folders_overlap`` decides what overlaps
         (the application resolves symbolic links first). ``folder_problem``
-        checks the local folder itself before every run (FR-07)."""
+        checks the local folder itself before every run (FR-07), and
+        ``emptied_folder`` whether it was emptied since the last run."""
         self._resolve_provider = resolve_provider
         self._accounts = accounts
         self._folders_overlap = folders_overlap
         self._folder_problem = folder_problem
+        self._emptied_folder = emptied_folder
 
     def start(self, account: CloudAccount) -> None:
         """Start synchronizing ``account`` continuously.
@@ -196,6 +200,9 @@ class SyncService:
         problem = self._folder_problem(account)
         if problem is not None:
             raise LocalFolderError(problem)
+        emptied = self._emptied_folder(account)
+        if emptied is not None:
+            raise EmptyFolderError(emptied)
         self._check_no_overlapping_run(account)
         return provider
 

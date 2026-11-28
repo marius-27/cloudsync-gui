@@ -91,3 +91,26 @@ def _nearest_existing(path: Path) -> Path:
         if candidate.exists():
             return candidate
     return Path(path.anchor)
+
+
+def holds_files(folder: Path) -> bool:
+    """Whether ``folder`` holds at least one file, in any subfolder.
+
+    Stops at the first one found. Empty subfolders do not count; symbolic
+    links count as files (they are entries the user made) and are not
+    followed. A subfolder that cannot be read counts as holding files, so
+    a doubt never makes a folder look emptied.
+    """
+    pending = [folder]
+    while pending:
+        current = pending.pop()
+        try:
+            with os.scandir(current) as entries:
+                for entry in entries:
+                    if entry.is_dir(follow_symlinks=False):
+                        pending.append(Path(entry.path))
+                    else:
+                        return True
+        except OSError:
+            return True
+    return False

@@ -20,7 +20,8 @@ from cloudsync_gui.application.accounts import (
     IntervalChange,
     RevocationResult,
 )
-from cloudsync_gui.application.errors import ApplicationError
+from cloudsync_gui.application.errors import ApplicationError, EmptyFolderError
+from cloudsync_gui.application.safety import EmptyFolderGuard
 from cloudsync_gui.application.scheduling import PeriodicScheduler
 from cloudsync_gui.application.synchronization import SyncService
 from cloudsync_gui.domain.models import (
@@ -39,6 +40,7 @@ from cloudsync_gui.domain.models import (
 from cloudsync_gui.infrastructure.credentials import KeyringCredentialStore
 from cloudsync_gui.infrastructure.folders import (
     check_sync_folder,
+    holds_files,
     standard_folder_rules,
 )
 from cloudsync_gui.infrastructure.locations import (
@@ -55,6 +57,9 @@ from cloudsync_gui.infrastructure.permissions import (
 from cloudsync_gui.infrastructure.persistence import (
     AccountStorageError,
     TomlAccountRepository,
+)
+from cloudsync_gui.infrastructure.persistence.folder_history import (
+    JsonFolderHistory,
 )
 from cloudsync_gui.infrastructure.processes import QtProcessRunner
 from cloudsync_gui.infrastructure.providers import ProviderFactory
@@ -178,6 +183,7 @@ def main() -> int:
         accounts=lambda: [profile.account for profile in list_accounts()],
         folders_overlap=folders_overlap,
         folder_problem=local_folder_problem,
+        emptied_folder=lambda account: empty_folders.problem(account),
     )
 
     def saved_account(account_id: AccountId) -> CloudAccount | None:
@@ -202,6 +208,9 @@ def main() -> int:
         max_parallel=MAX_PARALLEL_RUNS,
     )
     status_listeners.append(scheduler.on_status)
+    # Remembers whether each folder had files at its last good run.
+    empty_folders = EmptyFolderGuard(JsonFolderHistory(), holds_files, saved_account)
+    status_listeners.append(empty_folders.on_status)
     continuous = {p for p in ProviderType if has_continuous_mode(p)}
 
     disconnection = AccountDisconnection(
@@ -370,11 +379,32 @@ def main() -> int:
 
     asked_to_reconcile: set[AccountId] = set()
 
+    def emptied_on_purpose(profile: AccountProfile, error: EmptyFolderError) -> bool:
+        """Ask whether an emptied folder may be synchronized (deleting online)."""
+        answer = QMessageBox.warning(
+            window,
+            window.tr("Folder emptied?"),
+            window.tr(
+                "{error}\n\nIf you emptied it on purpose, synchronizing deletes "
+                "the same files from the cloud as well. Synchronize '{name}' "
+                "anyway?"
+            ).format(error=error, name=profile.display_name),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return False
+        empty_folders.accept_empty(profile.account)
+        return True
+
     def sync_now(profile: AccountProfile) -> None:
         # Asked for by the user: a needed reconciliation is offered again.
         asked_to_reconcile.discard(profile.id)
         try:
             sync.sync_now(profile.account)
+        except EmptyFolderError as error:
+            if emptied_on_purpose(profile, error):
+                sync_now(profile)
         except ApplicationError as error:
             QMessageBox.warning(window, window.tr("Cannot synchronize"), str(error))
 
@@ -390,6 +420,10 @@ def main() -> int:
                 sync.start(profile.account)
             else:
                 scheduler.enable(profile.account)
+        except EmptyFolderError as error:
+            start_after_first_run.discard(profile.id)
+            if emptied_on_purpose(profile, error):
+                start_sync(profile)
         except ApplicationError as error:
             QMessageBox.warning(window, window.tr("Cannot synchronize"), str(error))
 
