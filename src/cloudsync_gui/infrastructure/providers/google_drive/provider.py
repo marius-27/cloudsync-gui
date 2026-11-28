@@ -49,6 +49,7 @@ from cloudsync_gui.infrastructure.providers.google_drive.backups import (
 )
 from cloudsync_gui.infrastructure.providers.google_drive.bisync import (
     DEFAULT_MAX_LOCK_MINUTES,
+    BisyncPolicy,
     forget_reconciliation,
     is_reconciled,
     mark_reconciled,
@@ -542,6 +543,7 @@ class GoogleDriveProvider(ReconcilingProvider, PreviewingProvider):
                         remote_folder,
                         workdir=workdir,
                         local_backup_dir=backup_dir,
+                        policy=BisyncPolicy(max_delete_percent=account.deletion_limit),
                     )
         except (OSError, ValueError) as error:
             return _Refusal(f"Could not prepare the {operation.name}: {error}")

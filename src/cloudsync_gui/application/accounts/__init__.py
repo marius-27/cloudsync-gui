@@ -6,6 +6,10 @@ from cloudsync_gui.application.accounts.authorization import (
     ResultCallback,
     UrlCallback,
 )
+from cloudsync_gui.application.accounts.deletion_limit import (
+    DeletionLimitChange,
+    InvalidDeletionLimitError,
+)
 from cloudsync_gui.application.accounts.direction import (
     DirectionChange,
     DirectionChangeNotConfirmedError,
@@ -32,9 +36,11 @@ __all__ = [
     "AccountStillSyncingError",
     "AuthorizationResult",
     "AuthorizationSession",
+    "DeletionLimitChange",
     "DirectionChange",
     "DirectionChangeNotConfirmedError",
     "IntervalChange",
+    "InvalidDeletionLimitError",
     "InvalidIntervalError",
     "ResultCallback",
     "RevocationCallback",

@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from cloudsync_gui.application.accounts import (
     AccountDisconnection,
     AuthorizationSession,
+    DeletionLimitChange,
     DirectionChange,
     IntervalChange,
     RevocationResult,
@@ -470,6 +471,23 @@ def main() -> int:
             message.format(name=updated.display_name, minutes=seconds // 60)
         )
 
+    deletion_limit_change = DeletionLimitChange(repository=accounts)
+
+    def change_deletion_limit(profile: AccountProfile, limit: int) -> None:
+        try:
+            updated = deletion_limit_change.change(profile, limit)
+        except (ApplicationError, AccountStorageError) as error:
+            QMessageBox.warning(
+                window, window.tr("Deletion limit not changed"), str(error)
+            )
+            return
+        message = window.tr("'{name}' now stops above {limit} deletions.").format(
+            name=updated.display_name, limit=limit
+        )
+        if sync.status(updated.account).is_active:
+            message += " " + window.tr("This applies the next time it starts.")
+        window.statusBar().showMessage(message)
+
     def stop_sync(profile: AccountProfile) -> None:
         start_after_first_run.discard(profile.id)
         scheduler.disable(profile.id)
@@ -611,6 +629,7 @@ def main() -> int:
     window.quit_requested.connect(quit_gracefully)
     window.direction_change_requested.connect(change_direction)
     window.interval_change_requested.connect(change_interval)
+    window.deletion_limit_change_requested.connect(change_deletion_limit)
     window.reauthentication_requested.connect(
         lambda profile: sign_in(profile, renew=True)
     )

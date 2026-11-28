@@ -36,8 +36,9 @@ from tests.integration.test_qt_process_runner import wait_until
 pytestmark = pytest.mark.skipif(REAL_RCLONE is None, reason="rclone not installed")
 
 
-@pytest.fixture
-def app(qapp: QCoreApplication, tmp_path: Path) -> Iterator[Application]:
+def make_app(tmp_path: Path) -> Application:
+    """The application's Google Drive objects over the real rclone (stage 10's
+    wrapper: a local folder plays the part of Google Drive)."""
     assert REAL_RCLONE is not None
     local_remote = tmp_path / "local-remote.conf"
     local_remote.write_text("[gdrive]\ntype = local\n")
@@ -53,9 +54,14 @@ def app(qapp: QCoreApplication, tmp_path: Path) -> Iterator[Application]:
         )
     )
     rclone.chmod(0o755)
-    runner = QtProcessRunner()
-    yield wire(tmp_path, runner, rclone, InMemoryCredentialStore())
-    runner.shutdown(grace_period=1)
+    return wire(tmp_path, QtProcessRunner(), rclone, InMemoryCredentialStore())
+
+
+@pytest.fixture
+def app(qapp: QCoreApplication, tmp_path: Path) -> Iterator[Application]:
+    application = make_app(tmp_path)
+    yield application
+    application.runner.shutdown(grace_period=1)
 
 
 def account(app: Application, direction: SyncDirection) -> AccountProfile:

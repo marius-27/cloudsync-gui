@@ -5,7 +5,12 @@ from dataclasses import dataclass
 from typing import NewType
 
 from cloudsync_gui.domain.errors import DomainValidationError
-from cloudsync_gui.domain.models.provider import ProviderType, minimum_sync_interval
+from cloudsync_gui.domain.models.provider import (
+    ProviderType,
+    default_deletion_limit,
+    deletion_limit_range,
+    minimum_sync_interval,
+)
 from cloudsync_gui.domain.models.sync_target import SyncTarget
 
 AccountId = NewType("AccountId", str)
@@ -43,3 +48,21 @@ class CloudAccount:
                 f"The interval must be at least {minimum // 60} minutes for this "
                 "service"
             )
+        limit = self.sync_target.deletion_limit
+        if limit is not None:
+            lowest, highest = deletion_limit_range(self.provider)
+            if (
+                isinstance(limit, bool)
+                or not isinstance(limit, int)
+                or not lowest <= limit <= highest
+            ):
+                raise DomainValidationError(
+                    f"The deletion limit must be a whole number from {lowest} to "
+                    f"{highest} for this service"
+                )
+
+    @property
+    def deletion_limit(self) -> int:
+        """The limit in force: the account's own, or the service's default."""
+        limit = self.sync_target.deletion_limit
+        return limit if limit is not None else default_deletion_limit(self.provider)

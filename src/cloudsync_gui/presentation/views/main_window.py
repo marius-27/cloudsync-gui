@@ -24,6 +24,7 @@ from cloudsync_gui.application.accounts import (
 from cloudsync_gui.domain.models import AccountProfile, FolderChecker, ProviderType
 from cloudsync_gui.presentation.dialogs import (
     AccountWizard,
+    DeletionLimitDialog,
     DirectionDialog,
     IntervalDialog,
     ProviderSelectionDialog,
@@ -62,6 +63,8 @@ class MainWindow(QMainWindow):
     whether the user confirmed a change that can lose files."""
     interval_change_requested = Signal(object, int)
     """Emitted with the AccountProfile and its new interval in seconds."""
+    deletion_limit_change_requested = Signal(object, int)
+    """Emitted with the AccountProfile and its new deletion limit."""
     reauthentication_requested = Signal(object)
     """Emitted with the AccountProfile the user wants to sign in again."""
     account_removal_requested = Signal(object, bool)
@@ -101,6 +104,7 @@ class MainWindow(QMainWindow):
         self.stop_sync_action = self._create_stop_sync_action()
         self.direction_action = self._create_direction_action()
         self.interval_action = self._create_interval_action()
+        self.deletion_limit_action = self._create_deletion_limit_action()
         self.sign_in_again_action = self._create_sign_in_again_action()
         self.remove_account_action = self._create_remove_account_action()
         self.quit_action = self._create_quit_action()
@@ -313,6 +317,21 @@ class MainWindow(QMainWindow):
         if accepted and seconds != profile.account.sync_target.interval_seconds:
             self.interval_change_requested.emit(profile, seconds)
 
+    def change_deletion_limit(self) -> None:
+        """Pick an account, then above how many deletions its runs stop."""
+        profile = self._pick_one(
+            title=self.tr("Deletion Limit"),
+            prompt=self.tr("Choose the account whose deletion limit to change."),
+        )
+        if profile is None:
+            return
+        dialog = DeletionLimitDialog(profile, parent=self)
+        accepted = dialog.exec() == DeletionLimitDialog.DialogCode.Accepted
+        limit = dialog.chosen_limit
+        _discard(dialog)
+        if accepted and limit != profile.account.deletion_limit:
+            self.deletion_limit_change_requested.emit(profile, limit)
+
     def _pick_one(self, *, title: str, prompt: str) -> AccountProfile | None:
         """The only account, or the one the user picks; None if cancelled."""
         profiles = self._list_accounts()
@@ -427,6 +446,11 @@ class MainWindow(QMainWindow):
         action.triggered.connect(self.change_interval)
         return action
 
+    def _create_deletion_limit_action(self) -> QAction:
+        action = QAction(self.tr("Change De&letion Limit…"), self)
+        action.triggered.connect(self.change_deletion_limit)
+        return action
+
     def _create_sign_in_again_action(self) -> QAction:
         action = QAction(self.tr("Sign &In Again…"), self)
         action.triggered.connect(self.sign_in_again)
@@ -488,6 +512,7 @@ class MainWindow(QMainWindow):
         file_menu.addSeparator()
         file_menu.addAction(self.direction_action)
         file_menu.addAction(self.interval_action)
+        file_menu.addAction(self.deletion_limit_action)
         file_menu.addAction(self.sign_in_again_action)
         file_menu.addAction(self.remove_account_action)
         file_menu.addSeparator()

@@ -41,6 +41,8 @@ from cloudsync_gui.domain.models.provider import (
     DEFAULT_SYNC_INTERVAL,
     MAXIMUM_SYNC_INTERVAL,
     ProviderType,
+    default_deletion_limit,
+    deletion_limit_range,
     minimum_sync_interval,
 )
 from cloudsync_gui.domain.models.scheduling import (
@@ -96,6 +98,8 @@ __all__ = [
     "SyncState",
     "SyncStatus",
     "SyncTarget",
+    "default_deletion_limit",
+    "deletion_limit_range",
     "direction_change_risks",
     "has_continuous_mode",
     "is_safe_account_id",

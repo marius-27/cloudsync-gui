@@ -187,6 +187,9 @@ def test_hand_written_record_is_read(path: Path) -> None:
         {"start_automatically": '"yes"'},
         {"remote_identity": "7"},
         {"mount_point": "5"},
+        {"deletion_limit": '"many"'},
+        {"deletion_limit": "true"},
+        {"deletion_limit": "0"},
         {"mount_point": '"relative/mount"'},
     ],
 )

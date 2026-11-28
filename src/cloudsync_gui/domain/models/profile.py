@@ -89,6 +89,15 @@ class AccountProfile:
         target = replace(self.account.sync_target, interval_seconds=seconds)
         return replace(self, account=replace(self.account, sync_target=target))
 
+    def with_deletion_limit(self, limit: int) -> Self:
+        """The same profile stopping runs above ``limit`` deletions.
+
+        Raises:
+            DomainValidationError: Outside what the service accepts.
+        """
+        target = replace(self.account.sync_target, deletion_limit=limit)
+        return replace(self, account=replace(self.account, sync_target=target))
+
     def signed_in_as(self, identity: str) -> Self:
         """The same profile, now knowing which online account it belongs to."""
         return replace(self, remote_identity=identity.strip())

@@ -86,6 +86,7 @@ class OneDriveConfig:
             sync_dir=target.local_path,
             direction=target.direction,
             monitor_interval=target.interval_seconds,
+            classify_as_big_delete=account.deletion_limit,
         )
 
     def render(self) -> str:

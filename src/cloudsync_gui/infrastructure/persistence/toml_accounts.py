@@ -58,6 +58,8 @@ def profile_to_record(profile: AccountProfile) -> dict[str, Any]:
         "created_at": profile.created_at,
         "start_automatically": profile.start_automatically,
     }
+    if target.deletion_limit is not None:
+        record["deletion_limit"] = target.deletion_limit
     if target.mount_point is not None:
         record["mount_point"] = str(target.mount_point)
     if profile.remote_identity is not None:
@@ -85,6 +87,7 @@ def record_to_profile(record: dict[str, Any]) -> AccountProfile:
                 remote_path=PurePosixPath(_text(record, "remote_path")),
                 direction=SyncDirection(_text(record, "direction")),
                 interval_seconds=_interval(record),
+                deletion_limit=_optional_count(record, "deletion_limit"),
                 mount_point=_optional_path(record, "mount_point"),
             ),
         )
@@ -111,6 +114,16 @@ def _interval(record: dict[str, Any]) -> int:
     value = record.get("sync_interval", DEFAULT_SYNC_INTERVAL)
     if isinstance(value, bool) or not isinstance(value, int):
         raise TypeError("sync_interval must be a whole number of seconds")
+    return value
+
+
+def _optional_count(record: dict[str, Any], key: str) -> int | None:
+    """Files written before ``key`` existed have none (the default)."""
+    value = record.get(key)
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"{key} must be a whole number")
     return value
 
 
