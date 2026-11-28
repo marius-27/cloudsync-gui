@@ -162,7 +162,7 @@ def main() -> int:
     # Keeps accounts in sync whose engine has no continuous mode (rclone),
     # watching their folders for local changes.
     local_changes = WatchdogChangeMonitor(
-        lambda account_id: scheduler.on_local_change(account_id)
+        lambda account_id, by_user: scheduler.on_local_change(account_id, by_user)
     )
     app.aboutToQuit.connect(lambda: local_changes.shutdown())
     scheduler = PeriodicScheduler(

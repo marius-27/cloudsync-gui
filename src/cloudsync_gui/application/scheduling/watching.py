@@ -10,8 +10,9 @@ class LocalChangeWatcher(Protocol):
     """Watches account folders and reports when something changed in them.
 
     A change anywhere inside the folder counts, subfolders created later
-    included. The report only names the account: the engine compares the
-    whole folder anyway. Reports arrive on the application's event loop.
+    included. The report names the account (the engine compares the whole
+    folder anyway) and whether the change was surely the user's, i.e. not
+    the engine's own writes. Reports arrive on the application's event loop.
     """
 
     def watch(self, account_id: AccountId, folder: Path) -> bool:

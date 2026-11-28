@@ -4,7 +4,7 @@ import errno
 import shutil
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -22,10 +22,12 @@ HOME = AccountId("google-home")
 class Reports:
     def __init__(self) -> None:
         self.accounts: list[AccountId] = []
+        self.by_user: list[bool] = []
         self.threads: set[threading.Thread] = set()
 
-    def __call__(self, account_id: AccountId) -> None:
+    def __call__(self, account_id: AccountId, surely_by_user: bool) -> None:
         self.accounts.append(account_id)
+        self.by_user.append(surely_by_user)
         self.threads.add(threading.current_thread())
 
 
@@ -249,3 +251,73 @@ def test_shutdown_ends_watchdog_threads(reports: Reports, folder: Path) -> None:
     monitor.shutdown()
     assert not [t for t in set(threading.enumerate()) - before if t.is_alive()]
     assert monitor.watching() == []
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["edit_in_place", "new_file", "rename", "touch", "rename_folder"],
+)
+def test_changes_only_a_user_makes_are_marked_as_such(
+    qtbot: QtBot,
+    monitor: WatchdogChangeMonitor,
+    reports: Reports,
+    folder: Path,
+    change: str,
+) -> None:
+    notes = folder / "Documents" / "notes.txt"
+    actions: dict[str, Callable[[], object]] = {
+        "edit_in_place": lambda: notes.write_text("second"),
+        "new_file": lambda: (folder / "new.txt").write_text("n"),
+        "rename": lambda: notes.rename(notes.with_name("renamed.txt")),
+        "touch": lambda: notes.touch(),
+        "rename_folder": lambda: (folder / "Documents").rename(folder / "Docs"),
+    }
+    assert monitor.watch(WORK, folder)
+    actions[change]()
+    # However many reports it takes, one of them says so.
+    qtbot.waitUntil(lambda: any(reports.by_user), timeout=5000)
+
+
+@pytest.mark.parametrize(
+    "change", ["download", "download_into_a_new_folder", "delete", "new_folder"]
+)
+def test_changes_the_engine_makes_too_are_not_marked(
+    qtbot: QtBot,
+    monitor: WatchdogChangeMonitor,
+    reports: Reports,
+    folder: Path,
+    change: str,
+) -> None:
+    def download(into: Path) -> None:
+        # As rclone writes a file (checked with rclone v1.76.0).
+        partial = into / "report.pdf.3f2a1b9c.partial"
+        partial.write_text("from the cloud")
+        partial.rename(into / "report.pdf")
+
+    def download_into_a_new_folder() -> None:
+        # Renamed before watchdog watches the new folder: it then reports
+        # the file itself, as found there.
+        (folder / "Year").mkdir()
+        download(folder / "Year")
+
+    actions = {
+        "download": lambda: download(folder),
+        "download_into_a_new_folder": download_into_a_new_folder,
+        "delete": (folder / "Documents" / "notes.txt").unlink,
+        "new_folder": lambda: (folder / "Photos").mkdir(),
+    }
+    assert monitor.watch(WORK, folder)
+    changed_after(qtbot, reports, actions[change])
+    settle(qtbot)
+    assert not any(reports.by_user)
+
+
+def test_one_users_change_among_many_marks_the_report(
+    qtbot: QtBot, monitor: WatchdogChangeMonitor, reports: Reports, folder: Path
+) -> None:
+    assert monitor.watch(WORK, folder)
+    (folder / "Documents" / "notes.txt").unlink()
+    (folder / "letter.txt").write_text("dear")  # same report, not yet taken
+    time.sleep(1.0)  # both handed over before the Qt loop runs
+    settle(qtbot)
+    assert reports.by_user == [True]

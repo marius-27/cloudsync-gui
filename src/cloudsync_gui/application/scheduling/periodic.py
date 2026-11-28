@@ -10,6 +10,8 @@ Where local changes are sent online (not download-only), the account's
 folder is also watched while it is scheduled. A local change brings the
 next run forward to a quiet moment after it (debounce): every further
 change moves that moment later, so a burst of changes is sent in one run.
+A change the user makes while a run goes (which may have listed the folder
+already) is sent by a run planned the same way once that run ends.
 
 After a failed run (or one that could not start) the account is tried
 again sooner than its interval, waiting longer after each failure in a row
@@ -77,7 +79,8 @@ class _Entry:
     watched_folder: Path | None = None
     """The folder whose local changes are being reported, if any."""
     last_change_at: datetime | None = None
-    """When a local change was last noticed since the last run started."""
+    """When a local change was last noticed since the last run started;
+    one noticed during the run makes another run follow it."""
 
 
 class PeriodicScheduler:
@@ -200,20 +203,19 @@ class PeriodicScheduler:
         entry = self._entries.get(account_id)
         return entry.last_change_at if entry is not None else None
 
-    def on_local_change(self, account_id: AccountId) -> None:
+    def on_local_change(
+        self, account_id: AccountId, surely_by_user: bool = False
+    ) -> None:
         """Send the account's local changes once they have stopped coming.
 
-        Ignored during a run and right after it (the engine's own writes:
-        the run compares the folder anyway), and while the account waits
+        During a run, only changes that cannot be the engine's own writes
+        count (``surely_by_user``, or any for an engine that does not write
+        locally); they are sent after the run. Right after a run, other
+        changes are taken for the engine's. Ignored while the account waits
         for the user (a run would only ask the same question again).
         """
         entry = self._entries.get(account_id)
-        if (
-            entry is None
-            or entry.watched_folder is None
-            or entry.running
-            or entry.waiting_for_user
-        ):
+        if entry is None or entry.watched_folder is None or entry.waiting_for_user:
             return
         account = self._accounts(account_id)
         if account is None:
@@ -221,12 +223,36 @@ class PeriodicScheduler:
             return
         policy = SchedulePolicy.for_account(account)
         now = self._clock()
-        if entry.run_ended_at is not None and policy.is_engine_echo(
-            changed_at=now, run_ended_at=entry.run_ended_at
+        by_user = surely_by_user or not policy.engine_writes_locally
+        if entry.running:
+            if by_user:
+                entry.last_change_at = now  # planned once the run ends
+            return
+        if (
+            not by_user
+            and entry.run_ended_at is not None
+            and policy.is_engine_echo(changed_at=now, run_ended_at=entry.run_ended_at)
         ):
             return
         entry.last_change_at = now
-        due = policy.change_run(last_change_at=now, regular_run_at=entry.regular_run_at)
+        self._plan_change_run(account_id, entry, policy, now)
+
+    def _plan_change_run(
+        self,
+        account_id: AccountId,
+        entry: _Entry,
+        policy: SchedulePolicy,
+        now: datetime,
+    ) -> None:
+        if entry.last_change_at is None:
+            return
+        due = max(
+            now,
+            policy.change_run(
+                last_change_at=entry.last_change_at,
+                regular_run_at=entry.regular_run_at,
+            ),
+        )
         self._cancel_timer(entry)
         entry.next_run_at = due
         entry.cancel = self._schedule(
@@ -266,6 +292,16 @@ class PeriodicScheduler:
             return
         entry.waiting_for_user = False
         self._plan(status.account_id, entry)
+        if entry.last_change_at is not None and status.account_id in self._entries:
+            # Changed by the user while it ran: send that too, soon.
+            account = self._accounts(status.account_id)
+            if account is not None:
+                self._plan_change_run(
+                    status.account_id,
+                    entry,
+                    SchedulePolicy.for_account(account),
+                    self._clock(),
+                )
 
     def _plan(self, account_id: AccountId, entry: _Entry) -> None:
         account = self._accounts(account_id)

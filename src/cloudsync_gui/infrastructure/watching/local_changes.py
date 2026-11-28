@@ -8,6 +8,15 @@ created later included.
 watchdog delivers events on its own thread. They are reduced there to "this
 account changed" and handed to the Qt event loop at most once until the
 loop has taken them, so copying thousands of files does not flood it.
+
+Each report also tells whether the change was surely the user's. rclone
+writes local files only as ``<name>.<hash>.partial`` renamed at the end
+(besides deleting files), so writing or renaming an ordinary file is
+never its doing; a deletion may be either (checked with rclone v1.76.0,
+copy and bisync). A file merely *appearing* is not enough either: watchdog
+reports the files it finds in a folder just created, and rclone may have
+renamed its download there before that folder was watched. A user writing
+a file always also modifies and closes it.
 """
 
 import logging
@@ -79,32 +88,54 @@ class _Relay(QObject):
         self._deliver(account_id)
 
 
+_USER_ONLY_EVENTS = (
+    FileModifiedEvent,
+    FileClosedEvent,
+    FileAttribEvent,
+    FileMovedEvent,
+    DirMovedEvent,
+)
+"""Of an ordinary (not ``.partial``) path: never the engine's doing."""
+
+
+def _surely_by_user(event: FileSystemEvent) -> bool:
+    return (
+        isinstance(event, _USER_ONLY_EVENTS)
+        and not event.is_synthetic
+        and not _is_engine_temporary(event.src_path)
+    )
+
+
 class _AccountHandler(FileSystemEventHandler):
-    def __init__(self, account_id: AccountId, notify: Callable[[AccountId], None]):
+    def __init__(
+        self, account_id: AccountId, notify: Callable[[AccountId, bool], None]
+    ):
         self._account_id = account_id
         self._notify = notify
 
     def dispatch(self, event: FileSystemEvent) -> None:
         if isinstance(event, EventsLostEvent):
-            self._notify(self._account_id)
+            self._notify(self._account_id, False)
             return
         if _is_engine_temporary(event.src_path) and (
             not event.dest_path or _is_engine_temporary(event.dest_path)
         ):
             return
-        self._notify(self._account_id)
+        self._notify(self._account_id, _surely_by_user(event))
 
 
 class WatchdogChangeMonitor:
     """A :class:`~cloudsync_gui.application.scheduling.LocalChangeWatcher`.
 
-    Create it on the Qt thread; ``on_change`` is called there, with the
-    account whose folder changed. Call :meth:`shutdown` before quitting.
+    Create it on the Qt thread; ``on_change(account_id, surely_by_user)``
+    is called there, for the account whose folder changed; when several
+    changes are reported at once, ``surely_by_user`` is true if any of them
+    was. Call :meth:`shutdown` before quitting.
     """
 
     def __init__(
         self,
-        on_change: Callable[[AccountId], None],
+        on_change: Callable[[AccountId, bool], None],
         *,
         observer_factory: Callable[[], BaseObserver] = Observer,
     ) -> None:
@@ -113,8 +144,9 @@ class WatchdogChangeMonitor:
         self._observer: BaseObserver | None = None
         self._watches: dict[AccountId, tuple[Path, ObservedWatch]] = {}
         self._lock = threading.Lock()
-        self._pending: set[AccountId] = set()
-        """Accounts handed to the Qt thread but not delivered yet."""
+        self._pending: dict[AccountId, bool] = {}
+        """Accounts handed to the Qt thread but not delivered yet, and
+        whether a change among them was surely the user's."""
         self._relay = _Relay(self._deliver)
 
     def watch(self, account_id: AccountId, folder: Path) -> bool:
@@ -158,7 +190,7 @@ class WatchdogChangeMonitor:
             # Also fine once the folder itself was removed.
             self._observer.unschedule(current[1])
         with self._lock:
-            self._pending.discard(account_id)
+            self._pending.pop(account_id, None)
         _log.info("Stopped watching local changes of %s", account_id)
 
     def watching(self) -> list[AccountId]:
@@ -181,12 +213,13 @@ class WatchdogChangeMonitor:
             self._observer.start()
         return self._observer
 
-    def _notify(self, account_id: AccountId) -> None:
+    def _notify(self, account_id: AccountId, surely_by_user: bool) -> None:
         """On watchdog's thread: hand the account over once."""
         with self._lock:
             if account_id in self._pending:
+                self._pending[account_id] |= surely_by_user
                 return
-            self._pending.add(account_id)
+            self._pending[account_id] = surely_by_user
         self._relay.changed.emit(account_id)
 
     def _deliver(self, account_id: str) -> None:
@@ -195,5 +228,5 @@ class WatchdogChangeMonitor:
         with self._lock:
             if key not in self._pending:
                 return  # unwatched meanwhile
-            self._pending.discard(key)
-        self._on_change(key)
+            surely_by_user = self._pending.pop(key)
+        self._on_change(key, surely_by_user)

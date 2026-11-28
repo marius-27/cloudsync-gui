@@ -96,6 +96,9 @@ class SchedulePolicy:
     watch_local_changes: bool
     """Whether a local change triggers an earlier run. Only useful when
     local changes are sent online, i.e. not for download-only accounts."""
+    engine_writes_locally: bool = True
+    """Whether a run changes the local folder itself (it downloads). If it
+    does not (upload-only), any change during a run is the user's."""
     change_delay_seconds: int = DEFAULT_CHANGE_DELAY
     run_echo_seconds: int = DEFAULT_RUN_ECHO
     retry: RetryPolicy = field(default_factory=RetryPolicy)
@@ -112,6 +115,9 @@ class SchedulePolicy:
             interval_seconds=account.sync_target.interval_seconds,
             watch_local_changes=(
                 account.sync_target.direction is not SyncDirection.DOWNLOAD_ONLY
+            ),
+            engine_writes_locally=(
+                account.sync_target.direction is not SyncDirection.UPLOAD_ONLY
             ),
         )
 

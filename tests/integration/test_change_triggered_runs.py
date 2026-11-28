@@ -28,7 +28,9 @@ class Setup:
             account, sync_target=replace(account.sync_target, local_path=folder)
         )
         self.monitor = WatchdogChangeMonitor(
-            lambda account_id: self.scheduler.on_local_change(account_id)
+            lambda account_id, by_user: self.scheduler.on_local_change(
+                account_id, by_user
+            )
         )
         self.scheduler = PeriodicScheduler(
             SyncService(lambda _: self.provider),
@@ -52,8 +54,10 @@ def setup(tmp_path: Path) -> Iterator[Setup]:
 
 def test_a_saved_file_plans_a_run(qtbot: QtBot, setup: Setup, tmp_path: Path) -> None:
     setup.scheduler.enable(setup.account)
-    # The engine's last writes, then the end of its run.
-    (tmp_path / "downloaded.txt").write_text("from the cloud")
+    # The engine's last writes, as rclone makes them, then the end of its run.
+    partial = tmp_path / "downloaded.txt.1a2b3c4d.partial"
+    partial.write_text("from the cloud")
+    partial.rename(tmp_path / "downloaded.txt")
     setup.provider.finish(setup.account)
     qtbot.wait(500)
     assert setup.delays() == [600.0]  # its own writes planned nothing
@@ -67,3 +71,14 @@ def test_a_saved_file_plans_a_run(qtbot: QtBot, setup: Setup, tmp_path: Path) ->
 
     setup.timers.run_all()
     assert setup.provider.runs == [setup.account.id] * 2
+
+
+def test_a_file_saved_during_a_run_is_sent_after_it(
+    qtbot: QtBot, setup: Setup, tmp_path: Path
+) -> None:
+    setup.scheduler.enable(setup.account)  # a two-way run is going
+    (tmp_path / "saved-meanwhile.txt").write_text("written during the run")
+    qtbot.wait(500)  # reported while the run goes
+    setup.provider.finish(setup.account)
+    [delay] = setup.delays()
+    assert delay < DEFAULT_CHANGE_DELAY  # not the interval (600 s)
