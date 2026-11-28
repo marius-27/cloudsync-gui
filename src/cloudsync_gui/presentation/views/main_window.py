@@ -78,6 +78,7 @@ class MainWindow(QMainWindow):
         protected_folders: Sequence[Path] = (),
         can_revoke: Callable[[ProviderType], bool] = lambda _: False,
         active_accounts: Callable[[], list[AccountProfile]] = list,
+        stoppable_accounts: Callable[[], list[AccountProfile]] | None = None,
         manage_access_urls: Mapping[ProviderType, str] | None = None,
     ) -> None:
         super().__init__(parent)
@@ -85,6 +86,8 @@ class MainWindow(QMainWindow):
         self._protected_folders = tuple(protected_folders)
         self._can_revoke = can_revoke
         self._active_accounts = active_accounts
+        # Running now, or kept in sync by the scheduler between runs.
+        self._stoppable_accounts = stoppable_accounts or active_accounts
         self._manage_access_urls = dict(manage_access_urls or {})
         self.setObjectName("mainWindow")
         self.setMinimumSize(MINIMUM_SIZE)
@@ -179,7 +182,7 @@ class MainWindow(QMainWindow):
     def stop_sync(self) -> None:
         """Ask which running synchronization to stop."""
         title = self.tr("Stop Synchronizing")
-        running = self._active_accounts()
+        running = self._stoppable_accounts()
         if not running:
             QMessageBox.information(
                 self, title, self.tr("No account is synchronizing.")

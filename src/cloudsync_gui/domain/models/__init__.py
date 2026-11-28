@@ -28,6 +28,15 @@ from cloudsync_gui.domain.models.provider import (
     ProviderType,
     minimum_sync_interval,
 )
+from cloudsync_gui.domain.models.scheduling import (
+    DEFAULT_CHANGE_DELAY,
+    DEFAULT_RUN_ECHO,
+    MAX_PARALLEL_RUNS,
+    RetryPolicy,
+    SchedulePolicy,
+    has_continuous_mode,
+    needs_the_user,
+)
 from cloudsync_gui.domain.models.storage import StorageUsage
 from cloudsync_gui.domain.models.sync_status import SyncState, SyncStatus
 from cloudsync_gui.domain.models.sync_target import (
@@ -37,9 +46,12 @@ from cloudsync_gui.domain.models.sync_target import (
 )
 
 __all__ = [
+    "DEFAULT_CHANGE_DELAY",
+    "DEFAULT_RUN_ECHO",
     "DEFAULT_SYNC_INTERVAL",
     "GOOGLE_CLIENT_ID_SUFFIX",
     "MAXIMUM_SYNC_INTERVAL",
+    "MAX_PARALLEL_RUNS",
     "AccountId",
     "AccountProfile",
     "CloudAccount",
@@ -49,7 +61,9 @@ __all__ = [
     "EngineInfo",
     "OAuthClient",
     "ProviderType",
+    "RetryPolicy",
     "RiskLevel",
+    "SchedulePolicy",
     "Secret",
     "StorageUsage",
     "SyncDirection",
@@ -57,9 +71,11 @@ __all__ = [
     "SyncStatus",
     "SyncTarget",
     "direction_change_risks",
+    "has_continuous_mode",
     "is_safe_account_id",
     "minimum_sync_interval",
     "needs_confirmation",
+    "needs_the_user",
     "new_account_id",
     "paths_overlap",
 ]

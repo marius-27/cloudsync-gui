@@ -17,6 +17,14 @@ class SyncAlreadyRunningError(ApplicationError):
     """A synchronization is already active for the account."""
 
 
+class OverlappingSyncError(ApplicationError):
+    """Another account synchronizing now shares files with this one.
+
+    Two engines working on the same files can overwrite or delete each
+    other's changes, so only one of them may run at a time.
+    """
+
+
 class ReconciliationNotSupportedError(ApplicationError):
     """The account's engine has no initial reconciliation to run."""
 

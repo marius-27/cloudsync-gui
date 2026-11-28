@@ -250,3 +250,17 @@ def test_folder_with_private_data_is_refused(
 
     page.folder_edit.setText(str(tmp_path / "OneDrive"))
     assert page.isComplete()
+
+
+def test_automatic_start_is_off_unless_ticked(qtbot: QtBot, tmp_path: Path) -> None:
+    wizard = make_wizard(qtbot, tmp_path, ProviderType.GOOGLE_DRIVE)
+    check = wizard.details_page.start_automatically_check
+    assert not check.isChecked()
+    profile = wizard.profile()
+    assert profile is not None
+    assert not profile.start_automatically
+
+    check.setChecked(True)
+    profile = wizard.profile()
+    assert profile is not None
+    assert profile.start_automatically

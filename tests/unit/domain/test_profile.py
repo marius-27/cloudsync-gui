@@ -53,7 +53,7 @@ def test_profile_exposes_its_account() -> None:
     assert profile.provider is ProviderType.ONEDRIVE
     assert profile.display_name == "Personal"
     assert profile.remote_identity is None
-    assert profile.start_automatically is True
+    assert profile.start_automatically is False  # D16: only when asked for
 
 
 def test_created_at_must_have_a_time_zone() -> None:

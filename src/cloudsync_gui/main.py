@@ -7,6 +7,7 @@ implementations and connects the layers together.
 import logging
 import sys
 from collections.abc import Callable
+from datetime import UTC, datetime
 
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
@@ -19,18 +20,23 @@ from cloudsync_gui.application.accounts import (
     RevocationResult,
 )
 from cloudsync_gui.application.errors import ApplicationError
+from cloudsync_gui.application.scheduling import PeriodicScheduler
 from cloudsync_gui.application.synchronization import SyncService
 from cloudsync_gui.domain.models import (
+    MAX_PARALLEL_RUNS,
     AccountId,
     AccountProfile,
+    CloudAccount,
     OAuthClient,
     ProviderType,
     SyncDirection,
     SyncStatus,
+    has_continuous_mode,
 )
 from cloudsync_gui.infrastructure.credentials import KeyringCredentialStore
 from cloudsync_gui.infrastructure.locations import (
     application_directories,
+    folders_overlap,
     private_data_roots,
 )
 from cloudsync_gui.infrastructure.logs import LOGGER_NAME, configure_logging
@@ -69,6 +75,8 @@ from cloudsync_gui.infrastructure.providers.onedrive import (
 from cloudsync_gui.infrastructure.providers.onedrive.provider import (
     STOP_GRACE_PERIOD,
 )
+from cloudsync_gui.infrastructure.timers import qt_schedule
+from cloudsync_gui.infrastructure.watching import WatchdogChangeMonitor
 from cloudsync_gui.presentation.application import configure_application
 from cloudsync_gui.presentation.dialogs import ReconciliationDialog
 from cloudsync_gui.presentation.dialogs.account_wizard import direction_labels
@@ -137,7 +145,37 @@ def main() -> int:
             runner, rclone_configs, on_status_changed=status_changed
         ),
     )
-    sync = SyncService(providers.get)
+    # Never two runs on the same files, whichever accounts or engines.
+    sync = SyncService(
+        providers.get,
+        accounts=lambda: [profile.account for profile in list_accounts()],
+        folders_overlap=folders_overlap,
+    )
+
+    def saved_account(account_id: AccountId) -> CloudAccount | None:
+        try:
+            profile = accounts.get(account_id)
+        except AccountStorageError:
+            return None
+        return profile.account if profile is not None else None
+
+    # Keeps accounts in sync whose engine has no continuous mode (rclone),
+    # watching their folders for local changes.
+    local_changes = WatchdogChangeMonitor(
+        lambda account_id, by_user: scheduler.on_local_change(account_id, by_user)
+    )
+    app.aboutToQuit.connect(lambda: local_changes.shutdown())
+    scheduler = PeriodicScheduler(
+        sync,
+        saved_account,
+        schedule=qt_schedule,
+        clock=lambda: datetime.now(UTC),
+        watcher=local_changes,
+        max_parallel=MAX_PARALLEL_RUNS,
+    )
+    status_listeners.append(scheduler.on_status)
+    continuous = {p for p in ProviderType if has_continuous_mode(p)}
+
     disconnection = AccountDisconnection(
         repository=accounts,
         status_of=sync.status,
@@ -154,6 +192,12 @@ def main() -> int:
         protected_folders=private_data_roots(),
         can_revoke=disconnection.can_revoke,
         active_accounts=lambda: sync.active(list_accounts()),
+        stoppable_accounts=lambda: [
+            profile
+            for profile in list_accounts()
+            if sync.status(profile.account).is_active
+            or scheduler.is_scheduled(profile.id)
+        ],
         manage_access_urls={ProviderType.ONEDRIVE: MICROSOFT_ACCESS_URL},
     )
 
@@ -249,6 +293,7 @@ def main() -> int:
         except (ApplicationError, AccountStorageError) as error:
             QMessageBox.warning(window, window.tr("Account not removed"), str(error))
             return
+        scheduler.disable(profile.id)
         window.statusBar().showMessage(
             window.tr(
                 "Account '{name}' removed. Its files were kept in {folder}."
@@ -279,7 +324,10 @@ def main() -> int:
     def start_sync(profile: AccountProfile) -> None:
         asked_to_reconcile.discard(profile.id)
         try:
-            sync.start(profile.account)
+            if has_continuous_mode(profile.provider):
+                sync.start(profile.account)
+            else:
+                scheduler.enable(profile.account)
         except ApplicationError as error:
             QMessageBox.warning(window, window.tr("Cannot synchronize"), str(error))
 
@@ -318,17 +366,21 @@ def main() -> int:
             QMessageBox.warning(window, window.tr("Interval not changed"), str(error))
             return
         message = window.tr("'{name}' now checks the cloud every {minutes} min.")
-        if sync.status(updated.account).is_active:
+        if scheduler.is_scheduled(updated.id):
+            message += " " + window.tr("This applies after its next synchronization.")
+        elif sync.status(updated.account).is_active:
             message += " " + window.tr("This applies the next time it starts.")
         window.statusBar().showMessage(
             message.format(name=updated.display_name, minutes=seconds // 60)
         )
 
     def stop_sync(profile: AccountProfile) -> None:
+        scheduler.disable(profile.id)
         sync.stop(profile.account)
 
     def quit_gracefully() -> None:
         """Stop every synchronization cleanly, then quit when all ended."""
+        scheduler.disable_all()
         stopping = sync.stop_all(list_accounts())
         window.statusBar().showMessage(window.tr("Stopping synchronization…"))
         log.info("Quitting: stopping %d synchronization(s)", len(stopping))
@@ -349,11 +401,13 @@ def main() -> int:
             profiles = accounts.list_all()
         except AccountStorageError:
             return
-        # Only OneDrive has a continuous mode so far; Google Drive's comes
-        # with its scheduler (stages 10 and 11).
-        failures = sync.start_automatically(profiles, providers={ProviderType.ONEDRIVE})
+        failures = sync.start_automatically(profiles, providers=continuous)
         for account_id, error in failures.items():
             log.warning("Account %s did not start: %s", account_id, error)
+        for profile in profiles:
+            if profile.start_automatically and profile.provider not in continuous:
+                # In turn, not all at once; problems are logged by the scheduler.
+                scheduler.enable(profile.account, wait_turn=True)
 
     status_listeners.append(show_status)
 

@@ -131,6 +131,11 @@ class DetailsPage(QWizardPage):
         form.addRow(self.tr("Local folder:"), folder_row)
         form.addRow(self.tr("Synchronization:"), self.direction_combo)
         form.addRow(self.tr("Check the cloud every:"), self.interval_spin)
+        self.start_automatically_check = QCheckBox(
+            self.tr("Start synchronizing when CloudSync GUI starts")
+        )
+        self.start_automatically_check.setChecked(False)
+        form.addRow("", self.start_automatically_check)
         layout = QVBoxLayout(self)
         layout.addLayout(form)
         layout.addWidget(self.error_label)
@@ -368,6 +373,10 @@ class AccountWizard(QWizard):
                     interval_seconds=details.interval_spin.value() * 60,
                 ),
             )
-            return AccountProfile(account=account, created_at=self._clock())
+            return AccountProfile(
+                account=account,
+                created_at=self._clock(),
+                start_automatically=details.start_automatically_check.isChecked(),
+            )
         except DomainError:
             return None

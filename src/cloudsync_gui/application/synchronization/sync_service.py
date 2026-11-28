@@ -1,10 +1,12 @@
 """Coordinates synchronizations without knowing which engine runs them."""
 
 from collections.abc import Callable, Collection, Iterable
+from pathlib import Path
 
 from cloudsync_gui.application.errors import (
     ApplicationError,
     EngineNotInstalledError,
+    OverlappingSyncError,
     ReconciliationNotConfirmedError,
     ReconciliationNotSupportedError,
     SyncAlreadyRunningError,
@@ -17,10 +19,15 @@ from cloudsync_gui.domain.models import (
     CloudAccount,
     ProviderType,
     SyncStatus,
+    paths_overlap,
 )
 
 type ProviderResolver = Callable[[ProviderType], CloudProvider]
 """Returns the provider that handles a given cloud service."""
+type AccountList = Callable[[], Iterable[CloudAccount]]
+"""Every saved account, to find those sharing a folder."""
+type FolderOverlap = Callable[[Path, Path], bool]
+"""Whether two local folders share files (one is, or lies in, the other)."""
 
 
 class SyncService:
@@ -31,8 +38,19 @@ class SyncService:
     cloud services need no change here.
     """
 
-    def __init__(self, resolve_provider: ProviderResolver) -> None:
+    def __init__(
+        self,
+        resolve_provider: ProviderResolver,
+        *,
+        accounts: AccountList = tuple,
+        folders_overlap: FolderOverlap = paths_overlap,
+    ) -> None:
+        """``accounts`` lets the service refuse a run whose folder overlaps
+        one synchronizing now; ``folders_overlap`` decides what overlaps
+        (the application resolves symbolic links first)."""
         self._resolve_provider = resolve_provider
+        self._accounts = accounts
+        self._folders_overlap = folders_overlap
 
     def start(self, account: CloudAccount) -> None:
         """Start synchronizing ``account`` continuously.
@@ -42,6 +60,8 @@ class SyncService:
             UnsupportedEngineVersionError: The engine's version is too old
                 or could not be determined.
             SyncAlreadyRunningError: The account is already synchronizing.
+            OverlappingSyncError: Another account sharing its files is
+                synchronizing.
         """
         self._ready_provider(account).start_sync(account)
 
@@ -78,6 +98,8 @@ class SyncService:
                 or could not be determined.
             SyncAlreadyRunningError: The account is already synchronizing,
                 continuously or once; one engine run per account at a time.
+            OverlappingSyncError: Another account sharing its files is
+                synchronizing.
         """
         self._ready_provider(account).sync_now(account)
 
@@ -94,6 +116,8 @@ class SyncService:
             EngineNotInstalledError: The account's engine is missing.
             UnsupportedEngineVersionError: The engine is too old or unknown.
             SyncAlreadyRunningError: The account is already synchronizing.
+            OverlappingSyncError: Another account sharing its files is
+                synchronizing.
         """
         if not confirmed:
             raise ReconciliationNotConfirmedError(
@@ -131,7 +155,29 @@ class SyncService:
             raise SyncAlreadyRunningError(
                 f"'{account.display_name}' is already synchronizing"
             )
+        self._check_no_overlapping_run(account)
         return provider
+
+    def _check_no_overlapping_run(self, account: CloudAccount) -> None:
+        """Refuse to run while an account sharing its files is running.
+
+        Whatever the engines: OneDrive's client and rclone on the same
+        files are as dangerous as two rclone runs. The account itself is
+        among the saved ones, but was just found not running.
+        """
+        folder = account.sync_target.local_path
+        for other in self._accounts():
+            other_folder = other.sync_target.local_path
+            if not self._folders_overlap(folder, other_folder):
+                continue
+            if self.status(other).is_active:
+                raise OverlappingSyncError(
+                    f"'{account.display_name}' cannot synchronize now: its "
+                    f"folder {folder} shares files with {other_folder}, which "
+                    f"'{other.display_name}' is synchronizing. Two "
+                    "synchronizations of the same files can overwrite each "
+                    "other's changes."
+                )
 
     def active(self, profiles: Iterable[AccountProfile]) -> list[AccountProfile]:
         """The profiles whose engine is running or about to run."""
