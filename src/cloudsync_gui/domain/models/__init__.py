@@ -30,6 +30,12 @@ from cloudsync_gui.domain.models.oauth_client import (
     GOOGLE_CLIENT_ID_SUFFIX,
     OAuthClient,
 )
+from cloudsync_gui.domain.models.preview import (
+    PreviewAction,
+    PreviewFailure,
+    PreviewTally,
+    SyncPreview,
+)
 from cloudsync_gui.domain.models.profile import AccountProfile, new_account_id
 from cloudsync_gui.domain.models.provider import (
     DEFAULT_SYNC_INTERVAL,
@@ -76,6 +82,9 @@ __all__ = [
     "FolderProblem",
     "FolderRules",
     "OAuthClient",
+    "PreviewAction",
+    "PreviewFailure",
+    "PreviewTally",
     "ProviderType",
     "RetryPolicy",
     "RiskLevel",
@@ -83,6 +92,7 @@ __all__ = [
     "Secret",
     "StorageUsage",
     "SyncDirection",
+    "SyncPreview",
     "SyncState",
     "SyncStatus",
     "SyncTarget",

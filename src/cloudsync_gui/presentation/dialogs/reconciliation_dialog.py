@@ -1,5 +1,6 @@
 """Confirming the first, full two-way synchronization of an account."""
 
+from collections.abc import Callable
 from html import escape
 from pathlib import Path
 
@@ -12,7 +13,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from cloudsync_gui.domain.models import AccountProfile, ProviderType
+from cloudsync_gui.domain.models import (
+    AccountProfile,
+    PreviewFailure,
+    ProviderType,
+    SyncPreview,
+)
+from cloudsync_gui.presentation.labels import preview_summary
 
 
 class ReconciliationDialog(QDialog):
@@ -86,6 +93,13 @@ class ReconciliationDialog(QDialog):
             )
         )
         self.explanation.setWordWrap(True)
+        self.preview_label = QLabel(
+            self.tr("Checking what would change (nothing is changed)…")
+        )
+        self.preview_label.setObjectName("previewSummary")
+        self.preview_label.setWordWrap(True)
+        self._preview_done = False
+        self._cancel_preview: Callable[[], None] | None = None
         self.understood = QCheckBox(understood)
 
         self._buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
@@ -97,12 +111,13 @@ class ReconciliationDialog(QDialog):
         cancel.setDefault(True)
         self.start_button.setAutoDefault(False)
         self.start_button.setEnabled(False)
-        self.understood.toggled.connect(self.start_button.setEnabled)
+        self.understood.toggled.connect(self._update_start_button)
         self._buttons.accepted.connect(self.accept)
         self._buttons.rejected.connect(self.reject)
 
         layout = QVBoxLayout(self)
         layout.addWidget(self.explanation)
+        layout.addWidget(self.preview_label)
         layout.addWidget(self.understood)
         layout.addStretch()
         layout.addWidget(self._buttons)
@@ -110,3 +125,34 @@ class ReconciliationDialog(QDialog):
     @property
     def confirmed(self) -> bool:
         return self.understood.isChecked()
+
+    def preview_started(self, cancel: Callable[[], None]) -> None:
+        """A dry run is going; ``cancel`` stops it if the dialog closes."""
+        self._cancel_preview = cancel
+
+    def show_preview(self, result: SyncPreview | PreviewFailure) -> None:
+        """Show what the first run would do, then allow starting it.
+
+        If the dry run failed, the reason is shown; the user may still
+        start (the explanation above holds) or cancel.
+        """
+        self._cancel_preview = None
+        self._preview_done = True
+        if isinstance(result, PreviewFailure):
+            self.preview_label.setText(
+                self.tr("What would change could not be checked: {reason}").format(
+                    reason=escape(result.message)
+                )
+            )
+        else:
+            self.preview_label.setText(preview_summary(result))
+        self._update_start_button()
+
+    def done(self, result: int) -> None:
+        if self._cancel_preview is not None:
+            self._cancel_preview()
+            self._cancel_preview = None
+        super().done(result)
+
+    def _update_start_button(self) -> None:
+        self.start_button.setEnabled(self._preview_done and self.confirmed)

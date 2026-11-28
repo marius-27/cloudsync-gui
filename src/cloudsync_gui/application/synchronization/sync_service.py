@@ -8,12 +8,19 @@ from cloudsync_gui.application.errors import (
     EngineNotInstalledError,
     LocalFolderError,
     OverlappingSyncError,
+    PreviewNotSupportedError,
     ReconciliationNotConfirmedError,
     ReconciliationNotSupportedError,
     SyncAlreadyRunningError,
     UnsupportedEngineVersionError,
 )
-from cloudsync_gui.domain.contracts import CloudProvider, ReconcilingProvider
+from cloudsync_gui.domain.contracts import (
+    CancelPreview,
+    CloudProvider,
+    PreviewCallback,
+    PreviewingProvider,
+    ReconcilingProvider,
+)
 from cloudsync_gui.domain.models import (
     AccountId,
     AccountProfile,
@@ -142,6 +149,25 @@ class SyncService:
                 f"'{account.display_name}' needs no initial reconciliation."
             )
         provider.reconcile(account)
+
+    def preview(self, account: CloudAccount, on_done: PreviewCallback) -> CancelPreview:
+        """Show what the account's next run would do, without doing it.
+
+        A dry run of the engine (FR-07), for the first two-way run if it is
+        still to be confirmed. ``on_done`` receives the preview, or why
+        there is none. The same checks as for a real run come first.
+
+        Raises:
+            PreviewNotSupportedError: The engine has no dry run.
+            ApplicationError: As for :meth:`sync_now` (engine, folder, a run
+                going on, an overlapping account).
+        """
+        provider = self._ready_provider(account)
+        if not isinstance(provider, PreviewingProvider):
+            raise PreviewNotSupportedError(
+                f"What a run of '{account.display_name}' would do cannot be shown."
+            )
+        return provider.preview(account, on_done)
 
     def _ready_provider(self, account: CloudAccount) -> CloudProvider:
         """The account's provider, after checking it can run right now."""

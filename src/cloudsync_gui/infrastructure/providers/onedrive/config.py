@@ -177,6 +177,9 @@ class OneDriveConfigStore:
         was_two_way = (
             has_synced
             and bool(previous)
+            # Written before the first run needed confirming: later files
+            # have this setting, and their database may come from a dry run.
+            and "bypass_data_preservation" not in previous
             and not sync_dir_changed
             and previous.get("download_only") != "true"
             and previous.get("upload_only") != "true"

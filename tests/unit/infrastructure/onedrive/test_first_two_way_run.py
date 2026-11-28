@@ -137,6 +137,8 @@ def test_the_record_belongs_to_one_folder(tmp_path: Path) -> None:
         ('sync_dir = "{folder}"\n', True),  # already two-way before
         ('sync_dir = "{folder}"\ndownload_only = "true"\n', False),
         ('sync_dir = "{folder}"\nupload_only = "true"\n', False),
+        # Written by this version: its first two-way run was not confirmed.
+        ('sync_dir = "{folder}"\nbypass_data_preservation = "false"\n', False),
     ],
 )
 def test_accounts_already_two_way_are_not_asked_again(

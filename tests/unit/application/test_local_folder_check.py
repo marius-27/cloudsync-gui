@@ -2,7 +2,10 @@
 
 import pytest
 
-from cloudsync_gui.application.errors import LocalFolderError
+from cloudsync_gui.application.errors import (
+    LocalFolderError,
+    PreviewNotSupportedError,
+)
 from cloudsync_gui.application.synchronization import SyncService
 from cloudsync_gui.domain.models import CloudAccount, ProviderType
 from tests.fakes import FakeReconcilingProvider
@@ -53,3 +56,18 @@ def test_a_running_account_is_reported_as_running_first(
     problems.append("gone")
     with pytest.raises(Exception, match="already synchronizing"):
         sync.sync_now(google_account)
+
+
+def test_a_preview_gets_the_same_checks_as_a_run(
+    provider: FakeReconcilingProvider, google_account: CloudAccount
+) -> None:
+    sync = SyncService(lambda _: provider, folder_problem=lambda _: "gone")
+    with pytest.raises(LocalFolderError):
+        sync.preview(google_account, lambda _: None)
+
+
+def test_engines_without_a_dry_run_say_so(
+    provider: FakeReconcilingProvider, google_account: CloudAccount
+) -> None:
+    with pytest.raises(PreviewNotSupportedError):
+        SyncService(lambda _: provider).preview(google_account, lambda _: None)

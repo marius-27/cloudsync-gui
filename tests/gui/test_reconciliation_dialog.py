@@ -10,7 +10,11 @@ from cloudsync_gui.domain.models import (
     AccountId,
     AccountProfile,
     CloudAccount,
+    PreviewAction,
+    PreviewFailure,
+    PreviewTally,
     ProviderType,
+    SyncPreview,
     SyncTarget,
 )
 from cloudsync_gui.presentation.dialogs import ReconciliationDialog
@@ -46,13 +50,67 @@ def test_explains_what_happens(qtbot: QtBot) -> None:
     assert "Work &lt;b&gt;" in text  # the name is shown, never interpreted
 
 
-def test_start_needs_the_tick(qtbot: QtBot) -> None:
+def test_start_needs_the_dry_run_and_the_tick(qtbot: QtBot) -> None:
     dialog = open_dialog(qtbot)
     assert not dialog.start_button.isEnabled()
     assert not dialog.confirmed
     dialog.understood.setChecked(True)
+    assert dialog.understood.isChecked()
+    assert not dialog.start_button.isEnabled()  # still checking
+    dialog.show_preview(SyncPreview())
     assert dialog.start_button.isEnabled()
-    assert dialog.confirmed
+    dialog.understood.setChecked(False)
+    assert not dialog.start_button.isEnabled()
+
+
+def test_the_dry_run_result_is_shown(qtbot: QtBot) -> None:
+    dialog = open_dialog(qtbot)
+    assert "Checking what would change" in dialog.preview_label.text()
+    tally = PreviewTally()
+    for path in ("a.txt", "b.txt", "c.txt"):
+        tally.add(PreviewAction.UPLOAD, path)
+    tally.add(PreviewAction.DOWNLOAD, "report <1>.pdf")
+    dialog.show_preview(tally.result())
+    text = dialog.preview_label.text()
+    assert "3 file(s) uploaded: a.txt, b.txt, c.txt" in text
+    assert "1 file(s) downloaded: report &lt;1&gt;.pdf" in text
+    assert "deleted" not in text
+
+
+def test_deletions_are_made_to_stand_out(qtbot: QtBot) -> None:
+    dialog = open_dialog(qtbot)
+    tally = PreviewTally()
+    for number in range(12):
+        tally.add(PreviewAction.DELETE_ONLINE, f"old-{number}.txt")
+    dialog.show_preview(tally.result())
+    text = dialog.preview_label.text()
+    assert "<b>12 file(s) deleted online</b>" in text
+    assert text.count("old-") == 8 and "…" in text  # a few examples only
+
+
+def test_a_failed_dry_run_still_lets_the_user_decide(qtbot: QtBot) -> None:
+    dialog = open_dialog(qtbot)
+    dialog.understood.setChecked(True)
+    dialog.show_preview(PreviewFailure("rclone is missing"))
+    assert "could not be checked: rclone is missing" in dialog.preview_label.text()
+    assert dialog.start_button.isEnabled()
+
+
+def test_closing_stops_the_dry_run(qtbot: QtBot) -> None:
+    dialog = open_dialog(qtbot)
+    stopped: list[bool] = []
+    dialog.preview_started(lambda: stopped.append(True))
+    dialog.reject()
+    assert stopped == [True]
+
+
+def test_a_finished_dry_run_is_not_stopped_again(qtbot: QtBot) -> None:
+    dialog = open_dialog(qtbot)
+    stopped: list[bool] = []
+    dialog.preview_started(lambda: stopped.append(True))
+    dialog.show_preview(SyncPreview())
+    dialog.reject()
+    assert stopped == []
 
 
 def test_cancel_is_the_default(qtbot: QtBot) -> None:

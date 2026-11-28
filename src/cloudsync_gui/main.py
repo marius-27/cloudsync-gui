@@ -29,6 +29,7 @@ from cloudsync_gui.domain.models import (
     AccountProfile,
     CloudAccount,
     OAuthClient,
+    PreviewFailure,
     ProviderType,
     SyncDirection,
     SyncState,
@@ -517,6 +518,12 @@ def main() -> int:
         if profile is None:
             return
         dialog = ReconciliationDialog(profile, default_backup_root(), parent=window)
+        # A dry run first (FR-07): the dialog shows what would change and
+        # allows starting only once it has answered.
+        try:
+            dialog.preview_started(sync.preview(profile.account, dialog.show_preview))
+        except ApplicationError as error:
+            dialog.show_preview(PreviewFailure(str(error)))
         accepted = dialog.exec() == ReconciliationDialog.DialogCode.Accepted
         confirmed = dialog.confirmed
         dialog.deleteLater()

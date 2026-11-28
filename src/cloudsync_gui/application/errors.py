@@ -30,6 +30,10 @@ class OverlappingSyncError(ApplicationError):
     """
 
 
+class PreviewNotSupportedError(ApplicationError):
+    """The account's engine cannot show what a run would do."""
+
+
 class ReconciliationNotSupportedError(ApplicationError):
     """The account's engine has no initial reconciliation to run."""
 

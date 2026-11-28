@@ -1,12 +1,15 @@
 """User-facing names for domain values."""
 
+from html import escape
 from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication
 
 from cloudsync_gui.domain.models import (
     FolderIssue,
+    PreviewAction,
     ProviderType,
+    SyncPreview,
     SyncState,
     SyncStatus,
 )
@@ -142,3 +145,38 @@ def folder_issue_message(
     return texts[issue].format(
         folder=folder, other=other_account or "", mount=mount_point or ""
     )
+
+
+def preview_summary(preview: SyncPreview) -> str:
+    """What a dry run found, as rich text for a dialog."""
+    if preview.is_empty:
+        return QCoreApplication.translate(
+            _CONTEXT, "Both sides already match: nothing would be copied."
+        )
+    names = {
+        PreviewAction.UPLOAD: QCoreApplication.translate(
+            _CONTEXT, "{count} file(s) uploaded"
+        ),
+        PreviewAction.DOWNLOAD: QCoreApplication.translate(
+            _CONTEXT, "{count} file(s) downloaded"
+        ),
+        PreviewAction.REPLACE_LOCAL: QCoreApplication.translate(
+            _CONTEXT, "{count} file(s) on this computer replaced (kept as a backup)"
+        ),
+        PreviewAction.DELETE_LOCAL: QCoreApplication.translate(
+            _CONTEXT, "<b>{count} file(s) deleted on this computer</b>"
+        ),
+        PreviewAction.DELETE_ONLINE: QCoreApplication.translate(
+            _CONTEXT, "<b>{count} file(s) deleted online</b>"
+        ),
+    }
+    lines: list[str] = []
+    for action, text in names.items():
+        count = preview.count(action)
+        if not count:
+            continue
+        examples = ", ".join(escape(path) for path in preview.examples.get(action, ()))
+        more = "…" if count > len(preview.examples.get(action, ())) else ""
+        lines.append(f"<li>{text.format(count=count)}: {examples}{more}</li>")
+    heading = QCoreApplication.translate(_CONTEXT, "A dry run found that it would:")
+    return f"<p>{heading}</p><ul>{''.join(lines)}</ul>"

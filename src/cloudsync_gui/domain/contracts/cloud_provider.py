@@ -1,11 +1,14 @@
 """The contract every cloud service integration must fulfil."""
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 
 from cloudsync_gui.domain.models import (
     CloudAccount,
     EngineInfo,
+    PreviewFailure,
     ProviderType,
+    SyncPreview,
     SyncStatus,
 )
 
@@ -70,4 +73,22 @@ class ReconcilingProvider(CloudProvider):
         """Run the initial reconciliation once, without blocking.
 
         Its progress and end are reported through the account's status.
+        """
+
+
+type PreviewCallback = Callable[[SyncPreview | PreviewFailure], None]
+type CancelPreview = Callable[[], None]
+
+
+class PreviewingProvider(CloudProvider):
+    """A provider that can show what its next run would do (FR-07)."""
+
+    @abstractmethod
+    def preview(self, account: CloudAccount, on_done: PreviewCallback) -> CancelPreview:
+        """Dry-run the account's next run, without blocking.
+
+        For a two-way account whose first run still has to be confirmed,
+        that first run is previewed. ``on_done`` is called once, from the
+        event loop, unless the returned function cancels it first. The
+        account's status is not changed.
         """
