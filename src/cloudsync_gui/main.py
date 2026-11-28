@@ -34,6 +34,10 @@ from cloudsync_gui.domain.models import (
     has_continuous_mode,
 )
 from cloudsync_gui.infrastructure.credentials import KeyringCredentialStore
+from cloudsync_gui.infrastructure.folders import (
+    check_sync_folder,
+    standard_folder_rules,
+)
 from cloudsync_gui.infrastructure.locations import (
     application_directories,
     folders_overlap,
@@ -80,7 +84,7 @@ from cloudsync_gui.infrastructure.watching import WatchdogChangeMonitor
 from cloudsync_gui.presentation.application import configure_application
 from cloudsync_gui.presentation.dialogs import ReconciliationDialog
 from cloudsync_gui.presentation.dialogs.account_wizard import direction_labels
-from cloudsync_gui.presentation.labels import status_message
+from cloudsync_gui.presentation.labels import folder_issue_message, status_message
 from cloudsync_gui.presentation.views import MainWindow
 
 
@@ -145,11 +149,24 @@ def main() -> int:
             runner, rclone_configs, on_status_changed=status_changed
         ),
     )
+    # Places no synchronized folder may be in (settings, keys, the system's
+    # own folders, temporary ones), checked when an account is added and
+    # before each of its runs.
+    folder_rules = standard_folder_rules()
+
+    def local_folder_problem(account: CloudAccount) -> str | None:
+        folder = account.sync_target.local_path
+        problem = check_sync_folder(folder, account.sync_target.direction, folder_rules)
+        if problem is None:
+            return None
+        return folder_issue_message(problem.issue, folder, problem.other_account)
+
     # Never two runs on the same files, whichever accounts or engines.
     sync = SyncService(
         providers.get,
         accounts=lambda: [profile.account for profile in list_accounts()],
         folders_overlap=folders_overlap,
+        folder_problem=local_folder_problem,
     )
 
     def saved_account(account_id: AccountId) -> CloudAccount | None:
@@ -190,6 +207,9 @@ def main() -> int:
     window = MainWindow(
         list_accounts=list_accounts,
         protected_folders=private_data_roots(),
+        check_folder=lambda folder, direction, others: check_sync_folder(
+            folder, direction, folder_rules, others=others, may_be_missing=True
+        ),
         can_revoke=disconnection.can_revoke,
         active_accounts=lambda: sync.active(list_accounts()),
         stoppable_accounts=lambda: [
@@ -202,6 +222,20 @@ def main() -> int:
     )
 
     def save_account(profile: AccountProfile, client: OAuthClient | None) -> None:
+        folder = profile.account.sync_target.local_path
+        try:
+            # Created now, so the first run finds it (a missing folder is
+            # refused then: it may be a drive that is not mounted).
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            QMessageBox.critical(
+                window,
+                window.tr("Account not saved"),
+                window.tr("The folder {folder} could not be created: {error}").format(
+                    folder=folder, error=error.strerror or error
+                ),
+            )
+            return
         try:
             accounts.save(profile)
         except AccountStorageError as error:

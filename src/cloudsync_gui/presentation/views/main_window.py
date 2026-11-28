@@ -21,7 +21,7 @@ from cloudsync_gui.application.accounts import (
     AuthorizationResult,
     AuthorizationSession,
 )
-from cloudsync_gui.domain.models import AccountProfile, ProviderType
+from cloudsync_gui.domain.models import AccountProfile, FolderChecker, ProviderType
 from cloudsync_gui.presentation.dialogs import (
     AccountWizard,
     DirectionDialog,
@@ -76,6 +76,7 @@ class MainWindow(QMainWindow):
         *,
         list_accounts: Callable[[], list[AccountProfile]] = list,
         protected_folders: Sequence[Path] = (),
+        check_folder: FolderChecker | None = None,
         can_revoke: Callable[[ProviderType], bool] = lambda _: False,
         active_accounts: Callable[[], list[AccountProfile]] = list,
         stoppable_accounts: Callable[[], list[AccountProfile]] | None = None,
@@ -84,6 +85,7 @@ class MainWindow(QMainWindow):
         super().__init__(parent)
         self._list_accounts = list_accounts
         self._protected_folders = tuple(protected_folders)
+        self._check_folder = check_folder
         self._can_revoke = can_revoke
         self._active_accounts = active_accounts
         # Running now, or kept in sync by the scheduler between runs.
@@ -135,6 +137,7 @@ class MainWindow(QMainWindow):
             provider,
             self._list_accounts(),
             protected_folders=self._protected_folders,
+            check_folder=self._check_folder,
             parent=self,
         )
         accepted = wizard.exec() == AccountWizard.DialogCode.Accepted

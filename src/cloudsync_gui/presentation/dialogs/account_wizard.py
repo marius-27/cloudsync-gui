@@ -26,6 +26,7 @@ from cloudsync_gui.domain.models import (
     GOOGLE_CLIENT_ID_SUFFIX,
     AccountProfile,
     CloudAccount,
+    FolderChecker,
     OAuthClient,
     ProviderType,
     SyncDirection,
@@ -35,7 +36,7 @@ from cloudsync_gui.domain.models import (
 )
 from cloudsync_gui.domain.models.profile import MAX_DISPLAY_NAME_LENGTH
 from cloudsync_gui.presentation.dialogs.interval_dialog import interval_spin_box
-from cloudsync_gui.presentation.labels import provider_label
+from cloudsync_gui.presentation.labels import folder_issue_message, provider_label
 
 DEFAULT_FOLDER_NAMES = {
     ProviderType.ONEDRIVE: "OneDrive",
@@ -87,9 +88,15 @@ class DetailsPage(QWizardPage):
         existing: Sequence[AccountProfile],
         home: Path,
         protected: Sequence[Path] = (),
+        check_folder: FolderChecker | None = None,
     ) -> None:
         super().__init__()
         self._protected = tuple(path.resolve() for path in protected)
+        self._check_folder = check_folder
+        self._others = [
+            (profile.display_name, profile.account.sync_target.local_path)
+            for profile in existing
+        ]
         self.setTitle(self.tr("Account details"))
         self.setSubTitle(
             self.tr("Choose a name and the folder on this computer to synchronize.")
@@ -142,6 +149,8 @@ class DetailsPage(QWizardPage):
 
         self.name_edit.textChanged.connect(self.completeChanged)
         self.folder_edit.textChanged.connect(self.completeChanged)
+        # Upload-only needs no right to write in the folder.
+        self.direction_combo.currentIndexChanged.connect(self.completeChanged)
 
     @property
     def direction(self) -> SyncDirection:
@@ -162,6 +171,13 @@ class DetailsPage(QWizardPage):
         folder_text = self.folder_edit.text().strip()
         if not folder_text or not self.folder.is_absolute():
             return self.tr("Choose a full folder path, such as ~/OneDrive.")
+        if self._check_folder is not None:
+            problem = self._check_folder(self.folder, self.direction, self._others)
+            if problem is None:
+                return None
+            return folder_issue_message(
+                problem.issue, self.folder, problem.other_account
+            )
         if self.folder in self._taken_folders:
             return self.tr("Another account already uses this folder.")
         if any(paths_overlap(self.folder.resolve(), p) for p in self._protected):
@@ -293,6 +309,11 @@ class SummaryPage(QWizardPage):
                 if client is not None
                 else self.tr("Google access: rclone's shared client")
             ) + "<br>"
+        folder = str(details.folder)
+        if not details.folder.exists():
+            folder = self.tr("{folder} (created when the account is added)").format(
+                folder=folder
+            )
         self.summary_label.setText(
             self.tr(
                 "<b>{name}</b><br>Folder: {folder}<br>{direction}<br>{access}<br>"
@@ -300,7 +321,7 @@ class SummaryPage(QWizardPage):
                 "next step."
             ).format(
                 name=details.name_edit.text().strip(),
-                folder=details.folder,
+                folder=folder,
                 direction=direction_labels()[details.direction],
                 access=access,
             )
@@ -311,8 +332,8 @@ class AccountWizard(QWizard):
     """Collects the details of a new account and builds its profile.
 
     The wizard only describes the account. It creates no folder, starts no
-    synchronization and contacts no service; saving and signing in are done
-    by whoever opened it.
+    synchronization and contacts no service; saving (and creating a missing
+    folder) and signing in are done by whoever opened it.
     """
 
     def __init__(
@@ -322,11 +343,13 @@ class AccountWizard(QWizard):
         *,
         home: Path | None = None,
         protected_folders: Sequence[Path] = (),
+        check_folder: FolderChecker | None = None,
         clock: Clock = lambda: datetime.now(UTC),
         parent: QWidget | None = None,
     ) -> None:
         """``protected_folders`` hold private data: the local folder may not
-        be one of them, be inside one or contain one."""
+        be one of them, be inside one or contain one. ``check_folder``, when
+        given, checks the folder fully instead (FR-03, FR-07)."""
         super().__init__(parent)
         self.setObjectName("accountWizard")
         self.setWindowTitle(
@@ -335,7 +358,7 @@ class AccountWizard(QWizard):
         self._provider = provider
         self._clock = clock
         self.details_page = DetailsPage(
-            provider, existing, home or Path.home(), protected_folders
+            provider, existing, home or Path.home(), protected_folders, check_folder
         )
         self.google_client_page = (
             GoogleClientPage() if provider is ProviderType.GOOGLE_DRIVE else None

@@ -17,6 +17,15 @@ from cloudsync_gui.domain.models.direction_change import (
     needs_confirmation,
 )
 from cloudsync_gui.domain.models.engine import EngineInfo
+from cloudsync_gui.domain.models.folders import (
+    REMOVABLE_MEDIA_FOLDERS,
+    SYSTEM_FOLDERS,
+    TEMPORARY_FOLDERS,
+    FolderChecker,
+    FolderIssue,
+    FolderProblem,
+    FolderRules,
+)
 from cloudsync_gui.domain.models.oauth_client import (
     GOOGLE_CLIENT_ID_SUFFIX,
     OAuthClient,
@@ -52,6 +61,9 @@ __all__ = [
     "GOOGLE_CLIENT_ID_SUFFIX",
     "MAXIMUM_SYNC_INTERVAL",
     "MAX_PARALLEL_RUNS",
+    "REMOVABLE_MEDIA_FOLDERS",
+    "SYSTEM_FOLDERS",
+    "TEMPORARY_FOLDERS",
     "AccountId",
     "AccountProfile",
     "CloudAccount",
@@ -59,6 +71,10 @@ __all__ = [
     "CredentialKind",
     "DirectionChangeRisk",
     "EngineInfo",
+    "FolderChecker",
+    "FolderIssue",
+    "FolderProblem",
+    "FolderRules",
     "OAuthClient",
     "ProviderType",
     "RetryPolicy",

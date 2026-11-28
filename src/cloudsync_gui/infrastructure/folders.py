@@ -1,0 +1,84 @@
+"""Checking a local folder on this computer before it is synchronized.
+
+The same check is made when an account is configured and before each of
+its runs: the accounts file can be edited by hand, and a folder can be
+deleted, renamed or made read-only at any time.
+"""
+
+import os
+from collections.abc import Iterable
+from pathlib import Path
+
+from cloudsync_gui.domain.models import (
+    FolderIssue,
+    FolderProblem,
+    FolderRules,
+    SyncDirection,
+    paths_overlap,
+)
+from cloudsync_gui.infrastructure.locations import private_data_roots
+
+SECRET_FOLDERS = (".ssh", ".gnupg", ".pki")
+"""Keys kept in the home folder outside the XDG directories."""
+
+
+def standard_folder_rules() -> FolderRules:
+    """The rules for this user, with symbolic links resolved."""
+    home = Path.home().resolve()
+    protected = (
+        *private_data_roots(),
+        *(home / name for name in SECRET_FOLDERS),
+    )
+    return FolderRules.standard(
+        home=home, protected=tuple(path.resolve() for path in protected)
+    )
+
+
+def check_sync_folder(
+    folder: Path,
+    direction: SyncDirection,
+    rules: FolderRules,
+    *,
+    others: Iterable[tuple[str, Path]] = (),
+    may_be_missing: bool = False,
+) -> FolderProblem | None:
+    """Why ``folder`` cannot be synchronized in ``direction``, if it can't.
+
+    ``others`` are the other accounts' names and folders. A missing folder
+    is accepted with ``may_be_missing`` (an account being configured; the
+    folder is created when it is saved) if it can be created.
+    """
+    if not folder.is_absolute():
+        return FolderProblem(FolderIssue.NOT_ABSOLUTE)
+    real = folder.resolve()
+    issue = rules.location_issue(real)
+    if issue is not None:
+        return FolderProblem(issue)
+    for name, other in others:
+        if paths_overlap(real, other.resolve()):
+            return FolderProblem(FolderIssue.SHARED_WITH_ACCOUNT, name)
+
+    if real.exists() and not real.is_dir():
+        return FolderProblem(FolderIssue.IS_A_FILE)
+    if not real.exists():
+        if not may_be_missing:
+            return FolderProblem(FolderIssue.MISSING)
+        parent = _nearest_existing(real)
+        if not parent.is_dir() or not os.access(parent, os.W_OK | os.X_OK):
+            return FolderProblem(FolderIssue.NOT_WRITABLE)
+        return None
+
+    if not os.access(real, os.R_OK | os.X_OK):
+        return FolderProblem(FolderIssue.NOT_READABLE)
+    if direction is not SyncDirection.UPLOAD_ONLY and not os.access(
+        real, os.W_OK | os.X_OK
+    ):
+        return FolderProblem(FolderIssue.NOT_WRITABLE)
+    return None
+
+
+def _nearest_existing(path: Path) -> Path:
+    for candidate in (path, *path.parents):
+        if candidate.exists():
+            return candidate
+    return Path(path.anchor)

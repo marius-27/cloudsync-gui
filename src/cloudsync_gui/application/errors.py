@@ -17,6 +17,11 @@ class SyncAlreadyRunningError(ApplicationError):
     """A synchronization is already active for the account."""
 
 
+class LocalFolderError(ApplicationError):
+    """The account's local folder cannot be synchronized now (missing,
+    unreadable, or a place that must never be synchronized)."""
+
+
 class OverlappingSyncError(ApplicationError):
     """Another account synchronizing now shares files with this one.
 

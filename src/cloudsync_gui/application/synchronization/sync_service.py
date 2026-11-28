@@ -6,6 +6,7 @@ from pathlib import Path
 from cloudsync_gui.application.errors import (
     ApplicationError,
     EngineNotInstalledError,
+    LocalFolderError,
     OverlappingSyncError,
     ReconciliationNotConfirmedError,
     ReconciliationNotSupportedError,
@@ -28,6 +29,8 @@ type AccountList = Callable[[], Iterable[CloudAccount]]
 """Every saved account, to find those sharing a folder."""
 type FolderOverlap = Callable[[Path, Path], bool]
 """Whether two local folders share files (one is, or lies in, the other)."""
+type FolderCheck = Callable[[CloudAccount], str | None]
+"""Why the account's local folder cannot be synchronized now, or None."""
 
 
 class SyncService:
@@ -44,13 +47,16 @@ class SyncService:
         *,
         accounts: AccountList = tuple,
         folders_overlap: FolderOverlap = paths_overlap,
+        folder_problem: FolderCheck = lambda _: None,
     ) -> None:
         """``accounts`` lets the service refuse a run whose folder overlaps
         one synchronizing now; ``folders_overlap`` decides what overlaps
-        (the application resolves symbolic links first)."""
+        (the application resolves symbolic links first). ``folder_problem``
+        checks the local folder itself before every run (FR-07)."""
         self._resolve_provider = resolve_provider
         self._accounts = accounts
         self._folders_overlap = folders_overlap
+        self._folder_problem = folder_problem
 
     def start(self, account: CloudAccount) -> None:
         """Start synchronizing ``account`` continuously.
@@ -62,6 +68,8 @@ class SyncService:
             SyncAlreadyRunningError: The account is already synchronizing.
             OverlappingSyncError: Another account sharing its files is
                 synchronizing.
+            LocalFolderError: The local folder is missing, unusable or a
+                place that must never be synchronized.
         """
         self._ready_provider(account).start_sync(account)
 
@@ -100,6 +108,8 @@ class SyncService:
                 continuously or once; one engine run per account at a time.
             OverlappingSyncError: Another account sharing its files is
                 synchronizing.
+            LocalFolderError: The local folder is missing, unusable or a
+                place that must never be synchronized.
         """
         self._ready_provider(account).sync_now(account)
 
@@ -118,6 +128,8 @@ class SyncService:
             SyncAlreadyRunningError: The account is already synchronizing.
             OverlappingSyncError: Another account sharing its files is
                 synchronizing.
+            LocalFolderError: The local folder is missing, unusable or a
+                place that must never be synchronized.
         """
         if not confirmed:
             raise ReconciliationNotConfirmedError(
@@ -155,6 +167,9 @@ class SyncService:
             raise SyncAlreadyRunningError(
                 f"'{account.display_name}' is already synchronizing"
             )
+        problem = self._folder_problem(account)
+        if problem is not None:
+            raise LocalFolderError(problem)
         self._check_no_overlapping_run(account)
         return provider
 
