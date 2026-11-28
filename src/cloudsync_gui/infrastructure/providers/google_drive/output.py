@@ -153,3 +153,45 @@ class DryRunReader:
 
     def result(self) -> SyncPreview:
         return self._tally.result()
+
+
+_ACCESS_FAILURE = re.compile(
+    r"Access test failed: Path1 count (?P<local>\d+), Path2 count (?P<online>\d+)"
+)
+
+
+_EMPTY_SIDE = re.compile(r"Empty current Path(?P<side>[12]) listing")
+
+
+@dataclass(frozen=True, slots=True)
+class AccessFailure:
+    """bisync found one side unusable before changing anything (v1.76.0).
+
+    Either ``--check-access`` missed the check file ("Access test failed:
+    Path1 count 1, Path2 count 0 - .cloudsync-check"), or a whole side was
+    empty ("Empty current Path2 listing. Cannot sync to an empty
+    directory"), which bisync refuses by itself.
+    """
+
+    found_locally: bool
+    found_online: bool
+    side_empty: bool = False
+
+
+def access_failure(text: str) -> AccessFailure | None:
+    """The unusable side reported on this line, if any."""
+    found = _ACCESS_FAILURE.search(text)
+    if found is not None:
+        return AccessFailure(
+            found_locally=int(found["local"]) > 0,
+            found_online=int(found["online"]) > 0,
+        )
+    empty = _EMPTY_SIDE.search(text)
+    if empty is not None:
+        local_empty = empty["side"] == "1"
+        return AccessFailure(
+            found_locally=not local_empty,
+            found_online=local_empty,
+            side_empty=True,
+        )
+    return None

@@ -42,6 +42,19 @@ the two sides (D15): the most recently modified one. The local loser goes to
 the backup folder, the online one stays in Drive's version history."""
 
 RECONCILED_MARKER = "cloudsync-reconciled.json"
+
+ACCESS_CHECK_FILE = ".cloudsync-check"
+"""Kept in the root of both folders of a two-way account. Before every
+regular run bisync checks it is on both sides (``--check-access``) and
+stops otherwise: a Drive folder moved, renamed or emptied online, or the
+wrong local folder, would otherwise look like every file was deleted."""
+
+ACCESS_CHECK_TEXT = (
+    "CloudSync GUI checks that this file is in both the folder on your "
+    "computer and the Google Drive folder before every two-way "
+    "synchronization, and stops if it is missing on either side. Please do "
+    "not delete or move it.\n"
+)
 """Written into the working directory after a successful reconciliation."""
 
 
@@ -180,10 +193,53 @@ def mark_reconciled(
             "remote": remote,
             "sign_in": sign_in,
             "reconciled_at": at.isoformat(),
+            # The first run copied the check file to the other side.
+            "access_check": True,
         },
         indent=2,
     )
     write_private_file(workdir / RECONCILED_MARKER, content + "\n")
+
+
+def access_check_ready(workdir: Path) -> bool:
+    """Whether the check file is known to be on both sides (see
+    :data:`ACCESS_CHECK_FILE`); pairs reconciled before it existed are not."""
+    try:
+        data = json.loads((workdir / RECONCILED_MARKER).read_text())
+    except OSError, ValueError:
+        return False
+    return isinstance(data, dict) and data.get("access_check") is True
+
+
+def mark_access_check_ready(workdir: Path) -> None:
+    """Record that a successful run carried the check file to both sides.
+
+    Raises:
+        OSError: The marker could not be read or written.
+    """
+    marker = workdir / RECONCILED_MARKER
+    data = json.loads(marker.read_text())
+    if not isinstance(data, dict):
+        raise OSError(f"{marker} is damaged")
+    data["access_check"] = True
+    write_private_file(marker, json.dumps(data, indent=2) + "\n")
+
+
+def ensure_access_check_file(local_path: Path) -> bool:
+    """Create the check file in the local folder if missing.
+
+    Returns whether it had to be created. An existing file is never
+    changed (it may be the copy the other side relies on).
+
+    Raises:
+        OSError: It could not be created.
+    """
+    path = local_path / ACCESS_CHECK_FILE
+    if path.exists():
+        return False
+    with path.open("x") as file:
+        file.write(ACCESS_CHECK_TEXT)
+    return True
 
 
 def forget_reconciliation(workdir: Path) -> None:

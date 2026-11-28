@@ -65,6 +65,7 @@ from cloudsync_gui.infrastructure.persistence.folder_history import (
 from cloudsync_gui.infrastructure.processes import QtProcessRunner
 from cloudsync_gui.infrastructure.providers import ProviderFactory
 from cloudsync_gui.infrastructure.providers.google_drive import (
+    ACCESS_CHECK_FILE,
     TWO_WAY_STOP_GRACE_PERIOD,
     GoogleAccessRevoker,
     GoogleDriveAccountCleanup,
@@ -210,7 +211,12 @@ def main() -> int:
     )
     status_listeners.append(scheduler.on_status)
     # Remembers whether each folder had files at its last good run.
-    empty_folders = EmptyFolderGuard(JsonFolderHistory(), holds_files, saved_account)
+    empty_folders = EmptyFolderGuard(
+        JsonFolderHistory(),
+        # The two-way check file is the application's, not the user's.
+        lambda folder: holds_files(folder, ignored=frozenset({ACCESS_CHECK_FILE})),
+        saved_account,
+    )
     status_listeners.append(empty_folders.on_status)
     continuous = {p for p in ProviderType if has_continuous_mode(p)}
 

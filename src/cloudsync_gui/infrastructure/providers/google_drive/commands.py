@@ -7,6 +7,7 @@ from pathlib import Path, PurePosixPath
 from cloudsync_gui.domain.models import Secret, paths_overlap
 from cloudsync_gui.infrastructure.processes import ProcessSpec
 from cloudsync_gui.infrastructure.providers.google_drive.bisync import (
+    ACCESS_CHECK_FILE,
     RESYNC_MODE,
     BisyncPolicy,
     paths_fit_state_names,
@@ -196,6 +197,7 @@ class GoogleDriveCommandBuilder:
         workdir: Path,
         local_backup_dir: Path,
         policy: BisyncPolicy | None = None,
+        check_access: bool = False,
     ) -> ProcessSpec:
         """Synchronize the local and the Drive folder in both directions.
 
@@ -208,17 +210,20 @@ class GoogleDriveCommandBuilder:
         file keeps its old content in Drive's version history and a deleted
         one goes to the Drive trash (D14), so no online backup folder is used.
 
+        With ``check_access`` bisync first checks that the check file is
+        on both sides, and stops otherwise (see ``ACCESS_CHECK_FILE``).
+
         Raises:
             ValueError: A path is relative; the state or backup folder
                 overlaps the local folder (it would be synchronized too);
                 or the paths are too long for bisync's state file names.
         """
-        return self._spec(
-            files,
-            self._bisync_arguments(
-                local_path, remote_path, workdir, local_backup_dir, policy
-            ),
+        arguments = self._bisync_arguments(
+            local_path, remote_path, workdir, local_backup_dir, policy
         )
+        if check_access:
+            arguments += ["--check-access", "--check-filename", ACCESS_CHECK_FILE]
+        return self._spec(files, arguments)
 
     def reconcile(
         self,

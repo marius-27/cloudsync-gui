@@ -93,13 +93,15 @@ def _nearest_existing(path: Path) -> Path:
     return Path(path.anchor)
 
 
-def holds_files(folder: Path) -> bool:
+def holds_files(folder: Path, *, ignored: frozenset[str] = frozenset()) -> bool:
     """Whether ``folder`` holds at least one file, in any subfolder.
 
     Stops at the first one found. Empty subfolders do not count; symbolic
     links count as files (they are entries the user made) and are not
-    followed. A subfolder that cannot be read counts as holding files, so
-    a doubt never makes a folder look emptied.
+    followed. Files named in ``ignored`` at the top level are not the
+    user's (e.g. a synchronization's check file). A subfolder that cannot
+    be read counts as holding files, so a doubt never makes a folder look
+    emptied.
     """
     pending = [folder]
     while pending:
@@ -109,7 +111,7 @@ def holds_files(folder: Path) -> bool:
                 for entry in entries:
                     if entry.is_dir(follow_symlinks=False):
                         pending.append(Path(entry.path))
-                    else:
+                    elif current != folder or entry.name not in ignored:
                         return True
         except OSError:
             return True

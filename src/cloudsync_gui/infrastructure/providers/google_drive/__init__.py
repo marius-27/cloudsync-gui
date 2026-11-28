@@ -10,6 +10,7 @@ from cloudsync_gui.infrastructure.providers.google_drive.backups import (
     restore_interrupted,
 )
 from cloudsync_gui.infrastructure.providers.google_drive.bisync import (
+    ACCESS_CHECK_FILE,
     DEFAULT_MAX_DELETE_PERCENT,
     RECONCILED_MARKER,
     RESYNC_MODE,
@@ -74,6 +75,7 @@ from cloudsync_gui.infrastructure.providers.google_drive.storage import (
 )
 
 __all__ = [
+    "ACCESS_CHECK_FILE",
     "CONFIG_PASSWORD_VARIABLE",
     "DEFAULT_MAX_DELETE_PERCENT",
     "FORBIDDEN_OPTIONS",
