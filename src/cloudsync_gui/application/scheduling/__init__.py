@@ -5,5 +5,6 @@ from cloudsync_gui.application.scheduling.periodic import (
     PeriodicScheduler,
     Schedule,
 )
+from cloudsync_gui.application.scheduling.watching import LocalChangeWatcher
 
-__all__ = ["AccountLookup", "PeriodicScheduler", "Schedule"]
+__all__ = ["AccountLookup", "LocalChangeWatcher", "PeriodicScheduler", "Schedule"]

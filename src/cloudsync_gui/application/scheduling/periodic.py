@@ -5,17 +5,23 @@ this scheduler starts a run, waits for it to end, and plans the next one
 from the account's :class:`SchedulePolicy`. The account is looked up again
 before every run, so a changed interval or direction applies at once and a
 removed account is never synchronized again.
+
+Where local changes are sent online (not download-only), the account's
+folder is also watched while it is scheduled, and the time of the last
+local change is recorded.
 """
 
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 
 from cloudsync_gui.application.errors import (
     ApplicationError,
     SyncAlreadyRunningError,
 )
+from cloudsync_gui.application.scheduling.watching import LocalChangeWatcher
 from cloudsync_gui.application.synchronization import SyncService
 from cloudsync_gui.domain.models import (
     AccountId,
@@ -47,6 +53,10 @@ class _Entry:
     """A run of the account (scheduled or started by the user) is going."""
     waiting_for_user: bool = False
     """The last run needs the user (sign-in, reconciliation); no timer."""
+    watched_folder: Path | None = None
+    """The folder whose local changes are being reported, if any."""
+    last_change_at: datetime | None = None
+    """When a local change was last noticed outside of a run."""
 
 
 class PeriodicScheduler:
@@ -59,11 +69,13 @@ class PeriodicScheduler:
         *,
         schedule: Schedule,
         clock: Clock,
+        watcher: LocalChangeWatcher | None = None,
     ) -> None:
         self._sync = sync
         self._accounts = accounts
         self._schedule = schedule
         self._clock = clock
+        self._watcher = watcher
         self._entries: dict[AccountId, _Entry] = {}
 
     def enable(self, account: CloudAccount) -> None:
@@ -89,6 +101,7 @@ class PeriodicScheduler:
         except ApplicationError:
             del self._entries[account.id]
             raise
+        self._update_watch(account, entry)
         _log.info("Scheduled synchronization enabled for %s", account.id)
 
     def disable(self, account_id: AccountId) -> None:
@@ -98,6 +111,8 @@ class PeriodicScheduler:
             return
         if entry.cancel is not None:
             entry.cancel()
+        if entry.watched_folder is not None and self._watcher is not None:
+            self._watcher.unwatch(account_id)
         _log.info("Scheduled synchronization disabled for %s", account_id)
 
     def disable_all(self) -> None:
@@ -120,6 +135,28 @@ class PeriodicScheduler:
     def is_waiting_for_user(self, account_id: AccountId) -> bool:
         entry = self._entries.get(account_id)
         return entry is not None and entry.waiting_for_user
+
+    def is_watching(self, account_id: AccountId) -> bool:
+        """Whether local changes of the account are being reported."""
+        entry = self._entries.get(account_id)
+        return entry is not None and entry.watched_folder is not None
+
+    def last_change_at(self, account_id: AccountId) -> datetime | None:
+        """When a local change of the account was last noticed, if ever."""
+        entry = self._entries.get(account_id)
+        return entry.last_change_at if entry is not None else None
+
+    def on_local_change(self, account_id: AccountId) -> None:
+        """Record that something changed in the account's folder.
+
+        Changes noticed during a run are not recorded: they are mostly the
+        engine's own downloads, and the run already compares the folder.
+        """
+        entry = self._entries.get(account_id)
+        if entry is None or entry.watched_folder is None or entry.running:
+            return
+        entry.last_change_at = self._clock()
+        _log.debug("Local change noticed for %s", account_id)
 
     def on_status(self, status: SyncStatus) -> None:
         """Follow the account's runs: plan the next one when one ends.
@@ -152,6 +189,9 @@ class PeriodicScheduler:
         if account is None:
             self.disable(account_id)
             return
+        # A changed direction may start or stop the watching; a folder that
+        # could not be watched before is tried again.
+        self._update_watch(account, entry)
         now = self._clock()
         due = SchedulePolicy.for_account(account).next_run(now=now, last_run_at=now)
         self._cancel_timer(entry)
@@ -181,6 +221,28 @@ class PeriodicScheduler:
             entry.running = False
             _log.warning("Scheduled run of %s did not start: %s", account_id, error)
             self._plan(account_id, entry)
+
+    def _update_watch(self, account: CloudAccount, entry: _Entry) -> None:
+        """Watch the account's folder exactly when its policy asks for it."""
+        if self._watcher is None:
+            return
+        wanted = (
+            account.sync_target.local_path
+            if SchedulePolicy.for_account(account).watch_local_changes
+            else None
+        )
+        if wanted == entry.watched_folder:
+            return
+        if wanted is None:
+            self._watcher.unwatch(account.id)
+            entry.watched_folder = None
+            entry.last_change_at = None
+            return
+        if self._watcher.watch(account.id, wanted):
+            entry.watched_folder = wanted
+        else:
+            # Synchronized at its interval only, until watching works.
+            entry.watched_folder = None
 
     @staticmethod
     def _cancel_timer(entry: _Entry) -> None:

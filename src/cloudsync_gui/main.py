@@ -74,6 +74,7 @@ from cloudsync_gui.infrastructure.providers.onedrive.provider import (
     STOP_GRACE_PERIOD,
 )
 from cloudsync_gui.infrastructure.timers import qt_schedule
+from cloudsync_gui.infrastructure.watching import WatchdogChangeMonitor
 from cloudsync_gui.presentation.application import configure_application
 from cloudsync_gui.presentation.dialogs import ReconciliationDialog
 from cloudsync_gui.presentation.dialogs.account_wizard import direction_labels
@@ -151,9 +152,18 @@ def main() -> int:
             return None
         return profile.account if profile is not None else None
 
-    # Keeps accounts in sync whose engine has no continuous mode (rclone).
+    # Keeps accounts in sync whose engine has no continuous mode (rclone),
+    # watching their folders for local changes.
+    local_changes = WatchdogChangeMonitor(
+        lambda account_id: scheduler.on_local_change(account_id)
+    )
+    app.aboutToQuit.connect(lambda: local_changes.shutdown())
     scheduler = PeriodicScheduler(
-        sync, saved_account, schedule=qt_schedule, clock=lambda: datetime.now(UTC)
+        sync,
+        saved_account,
+        schedule=qt_schedule,
+        clock=lambda: datetime.now(UTC),
+        watcher=local_changes,
     )
     status_listeners.append(scheduler.on_status)
     continuous = {p for p in ProviderType if has_continuous_mode(p)}
