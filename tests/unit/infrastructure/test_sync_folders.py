@@ -158,3 +158,78 @@ def test_the_standard_rules_protect_this_users_keys() -> None:
     assert rules.location_issue(home / ".config") is FolderIssue.PRIVATE_DATA
     assert rules.location_issue(Path("/usr")) is FolderIssue.SYSTEM_FOLDER
     assert rules.location_issue(home / "Drive") is None
+
+
+def test_a_drive_still_mounted_is_fine(tmp_path: Path, rules: FolderRules) -> None:
+    (tmp_path / "Drive").mkdir()
+    problem = check_sync_folder(
+        tmp_path / "Drive",
+        TWO_WAY,
+        rules,
+        expected_mount=Path("/media/usb"),
+        find_mount=lambda _: Path("/media/usb"),
+    )
+    assert problem is None
+
+
+def test_an_empty_mount_point_left_behind_is_caught(
+    tmp_path: Path, rules: FolderRules
+) -> None:
+    """The folder is there (the empty mount point) but its drive is not."""
+    (tmp_path / "Drive").mkdir()
+    problem = check_sync_folder(
+        tmp_path / "Drive",
+        TWO_WAY,
+        rules,
+        expected_mount=tmp_path / "Drive",
+        find_mount=lambda _: Path("/"),
+    )
+    assert problem is not None
+    assert problem.issue is FolderIssue.DRIVE_NOT_MOUNTED
+    assert problem.mount_point == tmp_path / "Drive"
+
+
+def test_a_folder_gone_with_its_drive_is_not_called_deleted(
+    tmp_path: Path, rules: FolderRules
+) -> None:
+    problem = check_sync_folder(
+        tmp_path / "Gone",
+        DOWNLOAD,
+        rules,
+        expected_mount=Path("/media/usb"),
+        find_mount=lambda _: Path("/"),
+    )
+    assert issue(problem) is FolderIssue.DRIVE_NOT_MOUNTED
+
+
+def test_accounts_without_a_recorded_drive_are_not_checked(
+    tmp_path: Path, rules: FolderRules
+) -> None:
+    (tmp_path / "Drive").mkdir()
+
+    def never(_: Path) -> Path:
+        raise AssertionError("not asked")
+
+    assert (
+        check_sync_folder(tmp_path / "Drive", TWO_WAY, rules, find_mount=never) is None
+    )
+
+
+def test_a_link_to_a_folder_on_a_drive_is_checked_on_that_drive(
+    tmp_path: Path, rules: FolderRules
+) -> None:
+    drive = tmp_path / "media" / "usb"
+    (drive / "Drive").mkdir(parents=True)
+    (tmp_path / "Shortcut").symlink_to(drive / "Drive")
+
+    def find_mount(path: Path) -> Path:
+        return drive if path.is_relative_to(drive) else Path("/")
+
+    problem = check_sync_folder(
+        tmp_path / "Shortcut",
+        TWO_WAY,
+        rules,
+        expected_mount=drive,
+        find_mount=find_mount,
+    )
+    assert problem is None

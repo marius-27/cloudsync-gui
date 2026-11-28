@@ -17,6 +17,7 @@ from cloudsync_gui.domain.models import (
     paths_overlap,
 )
 from cloudsync_gui.infrastructure.locations import private_data_roots
+from cloudsync_gui.infrastructure.mounts import MountFinder, mount_point_of
 
 SECRET_FOLDERS = (".ssh", ".gnupg", ".pki")
 """Keys kept in the home folder outside the XDG directories."""
@@ -41,12 +42,17 @@ def check_sync_folder(
     *,
     others: Iterable[tuple[str, Path]] = (),
     may_be_missing: bool = False,
+    expected_mount: Path | None = None,
+    find_mount: MountFinder = mount_point_of,
 ) -> FolderProblem | None:
     """Why ``folder`` cannot be synchronized in ``direction``, if it can't.
 
     ``others`` are the other accounts' names and folders. A missing folder
     is accepted with ``may_be_missing`` (an account being configured; the
     folder is created when it is saved) if it can be created.
+    ``expected_mount`` is where the folder's drive was mounted when the
+    account was added: if the folder is on another filesystem now, that
+    drive is not mounted.
     """
     if not folder.is_absolute():
         return FolderProblem(FolderIssue.NOT_ABSOLUTE)
@@ -57,6 +63,9 @@ def check_sync_folder(
     for name, other in others:
         if paths_overlap(real, other.resolve()):
             return FolderProblem(FolderIssue.SHARED_WITH_ACCOUNT, name)
+    if expected_mount is not None and find_mount(real) != expected_mount:
+        # Before "missing": a folder gone with its drive is not deleted.
+        return FolderProblem(FolderIssue.DRIVE_NOT_MOUNTED, mount_point=expected_mount)
 
     if real.exists() and not real.is_dir():
         return FolderProblem(FolderIssue.IS_A_FILE)

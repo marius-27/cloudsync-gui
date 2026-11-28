@@ -82,7 +82,10 @@ def status_message(account_name: str, status: SyncStatus) -> str:
 
 
 def folder_issue_message(
-    issue: FolderIssue, folder: Path, other_account: str | None = None
+    issue: FolderIssue,
+    folder: Path,
+    other_account: str | None = None,
+    mount_point: Path | None = None,
 ) -> str:
     """Why ``folder`` cannot be synchronized, for the user."""
     texts = {
@@ -115,6 +118,11 @@ def folder_issue_message(
             "{folder} shares files with the folder of '{other}'. Two accounts "
             "must not synchronize the same files.",
         ),
+        FolderIssue.DRIVE_NOT_MOUNTED: QCoreApplication.translate(
+            _CONTEXT,
+            "The drive holding {folder} is not mounted (it was at {mount}). "
+            "Nothing was synchronized: connect or mount it, then try again.",
+        ),
         FolderIssue.IS_A_FILE: QCoreApplication.translate(
             _CONTEXT, "{folder} is a file, not a folder."
         ),
@@ -131,4 +139,6 @@ def folder_issue_message(
             "You are not allowed to write in {folder}, or to create it there.",
         ),
     }
-    return texts[issue].format(folder=folder, other=other_account or "")
+    return texts[issue].format(
+        folder=folder, other=other_account or "", mount=mount_point or ""
+    )

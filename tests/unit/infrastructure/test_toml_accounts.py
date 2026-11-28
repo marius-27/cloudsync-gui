@@ -1,6 +1,7 @@
 """Account profiles in accounts.toml."""
 
 import tomllib
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 
@@ -166,6 +167,7 @@ def test_hand_written_record_is_read(path: Path) -> None:
     path.write_text(valid_record())
     (profile,) = TomlAccountRepository(path).list_all()
     assert profile.start_automatically is False  # missing: the safe default
+    assert profile.account.sync_target.mount_point is None  # not recorded then
     assert profile.created_at == datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
 
 
@@ -184,6 +186,8 @@ def test_hand_written_record_is_read(path: Path) -> None:
         {"created_at": '"yesterday"'},
         {"start_automatically": '"yes"'},
         {"remote_identity": "7"},
+        {"mount_point": "5"},
+        {"mount_point": '"relative/mount"'},
     ],
 )
 def test_invalid_values_are_rejected_by_the_domain(
@@ -229,3 +233,19 @@ def test_default_location_follows_xdg(
     assert (
         default_accounts_file() == Path.home() / ".config/cloudsync-gui/accounts.toml"
     )
+
+
+def test_the_drive_the_folder_is_on_is_remembered(path: Path) -> None:
+    profile = make_profile()
+    target = replace(profile.account.sync_target, mount_point=Path("/run/media/u/USB"))
+    profile = replace(profile, account=replace(profile.account, sync_target=target))
+    TomlAccountRepository(path).save(profile)
+    (loaded,) = TomlAccountRepository(path).list_all()
+    assert loaded.account.sync_target.mount_point == Path("/run/media/u/USB")
+    # Kept when other settings change.
+    assert loaded.with_interval(3600).account.sync_target.mount_point == Path(
+        "/run/media/u/USB"
+    )
+    assert loaded.with_direction(
+        SyncDirection.UPLOAD_ONLY
+    ).account.sync_target.mount_point == Path("/run/media/u/USB")

@@ -30,6 +30,9 @@ class FolderIssue(StrEnum):
     every file as deleted."""
     SHARED_WITH_ACCOUNT = "shared_with_account"
     """Is, holds or lies in another account's folder."""
+    DRIVE_NOT_MOUNTED = "drive_not_mounted"
+    """The drive the folder was on is not mounted (the folder, or an empty
+    mount point in its place, may still be there)."""
     IS_A_FILE = "is_a_file"
     MISSING = "missing"
     NOT_READABLE = "not_readable"
@@ -41,6 +44,8 @@ class FolderProblem:
     issue: FolderIssue
     other_account: str | None = None
     """For :attr:`FolderIssue.SHARED_WITH_ACCOUNT`: that account's name."""
+    mount_point: Path | None = None
+    """For :attr:`FolderIssue.DRIVE_NOT_MOUNTED`: where it should be."""
 
 
 type FolderChecker = Callable[

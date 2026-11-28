@@ -7,6 +7,7 @@ implementations and connects the layers together.
 import logging
 import sys
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 
 from PySide6.QtCore import QTimer
@@ -44,6 +45,7 @@ from cloudsync_gui.infrastructure.locations import (
     private_data_roots,
 )
 from cloudsync_gui.infrastructure.logs import LOGGER_NAME, configure_logging
+from cloudsync_gui.infrastructure.mounts import mount_point_of
 from cloudsync_gui.infrastructure.permissions import (
     InsecureLocationError,
     enforce_private_trees,
@@ -156,10 +158,17 @@ def main() -> int:
 
     def local_folder_problem(account: CloudAccount) -> str | None:
         folder = account.sync_target.local_path
-        problem = check_sync_folder(folder, account.sync_target.direction, folder_rules)
+        problem = check_sync_folder(
+            folder,
+            account.sync_target.direction,
+            folder_rules,
+            expected_mount=account.sync_target.mount_point,
+        )
         if problem is None:
             return None
-        return folder_issue_message(problem.issue, folder, problem.other_account)
+        return folder_issue_message(
+            problem.issue, folder, problem.other_account, problem.mount_point
+        )
 
     # Never two runs on the same files, whichever accounts or engines.
     sync = SyncService(
@@ -227,6 +236,17 @@ def main() -> int:
             # Created now, so the first run finds it (a missing folder is
             # refused then: it may be a drive that is not mounted).
             folder.mkdir(parents=True, exist_ok=True)
+            # Remembered, so a run notices when that drive is not mounted.
+            profile = replace(
+                profile,
+                account=replace(
+                    profile.account,
+                    sync_target=replace(
+                        profile.account.sync_target,
+                        mount_point=mount_point_of(folder.resolve()),
+                    ),
+                ),
+            )
         except OSError as error:
             QMessageBox.critical(
                 window,
