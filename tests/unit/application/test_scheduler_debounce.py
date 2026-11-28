@@ -115,11 +115,15 @@ def test_an_account_waiting_for_the_user_is_not_run_for_changes(
     assert world.provider.runs == [world.account.id] * 2
 
 
-def test_a_failed_run_is_retried_sooner_for_a_change(world: World) -> None:
+def test_a_change_after_a_failure_waits_no_longer_than_the_retry(
+    world: World,
+) -> None:
     world.timers.run_all()
-    world.provider.finish(world.account, fail=True)
-    change_at(world, 60)
+    world.provider.finish(world.account, fail=True)  # retry due at +60 s
+    change_at(world, 30)
     assert delays(world) == [DEFAULT_CHANGE_DELAY]
+    change_at(world, 50)
+    assert delays(world) == [10.0]
 
 
 def test_download_only_accounts_ignore_changes(world: World) -> None:

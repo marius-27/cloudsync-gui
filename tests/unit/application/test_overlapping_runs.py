@@ -151,7 +151,8 @@ def test_a_scheduled_run_waits_while_an_overlapping_one_runs() -> None:
 
     world.timers.run_all()  # the planned run of "work" comes due
     assert world.provider.runs == [world.work.id, world.inside.id]
-    assert [seconds for seconds, _ in world.timers.pending] == [600.0]
+    # Refused, so tried again soon (the first retry delay), not in 10 min.
+    assert [seconds for seconds, _ in world.timers.pending] == [60.0]
     assert world.scheduler.is_scheduled(world.work.id)
 
 

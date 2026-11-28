@@ -10,6 +10,11 @@ Where local changes are sent online (not download-only), the account's
 folder is also watched while it is scheduled. A local change brings the
 next run forward to a quiet moment after it (debounce): every further
 change moves that moment later, so a burst of changes is sent in one run.
+
+After a failed run (or one that could not start) the account is tried
+again sooner than its interval, waiting longer after each failure in a row
+(exponential backoff, see :class:`RetryPolicy`); a successful run returns
+to the interval.
 """
 
 import logging
@@ -28,6 +33,7 @@ from cloudsync_gui.domain.models import (
     AccountId,
     CloudAccount,
     SchedulePolicy,
+    SyncState,
     SyncStatus,
     needs_the_user,
 )
@@ -60,6 +66,8 @@ class _Entry:
     """A run of the account (scheduled or started by the user) is going."""
     waiting_for_user: bool = False
     """The last run needs the user (sign-in, reconciliation); no timer."""
+    failures: int = 0
+    """Runs in a row that failed or could not start; 0 after a success."""
     watched_folder: Path | None = None
     """The folder whose local changes are being reported, if any."""
     last_change_at: datetime | None = None
@@ -143,6 +151,11 @@ class PeriodicScheduler:
         entry = self._entries.get(account_id)
         return entry is not None and entry.waiting_for_user
 
+    def failures(self, account_id: AccountId) -> int:
+        """How many runs of the account failed in a row."""
+        entry = self._entries.get(account_id)
+        return entry.failures if entry is not None else 0
+
     def is_watching(self, account_id: AccountId) -> bool:
         """Whether local changes of the account are being reported."""
         entry = self._entries.get(account_id)
@@ -206,6 +219,7 @@ class PeriodicScheduler:
             return
         entry.running = False
         entry.run_ended_at = self._clock()
+        entry.failures = entry.failures + 1 if status.state is SyncState.ERROR else 0
         if needs_the_user(status):
             # Retrying would only repeat the question; a successful run
             # (after the user signed in or confirmed) resumes the schedule.
@@ -224,7 +238,16 @@ class PeriodicScheduler:
         # could not be watched before is tried again.
         self._update_watch(account, entry)
         now = self._clock()
-        due = SchedulePolicy.for_account(account).next_run(now=now, last_run_at=now)
+        due = SchedulePolicy.for_account(account).next_run(
+            now=now, last_run_at=now, failures=entry.failures
+        )
+        if entry.failures:
+            _log.info(
+                "%s failed %d time(s) in a row; trying again in %d s",
+                account_id,
+                entry.failures,
+                (due - now).total_seconds(),
+            )
         self._cancel_timer(entry)
         entry.regular_run_at = due
         entry.next_run_at = due
@@ -252,6 +275,7 @@ class PeriodicScheduler:
             return
         except ApplicationError as error:
             entry.running = False
+            entry.failures += 1
             _log.warning("Scheduled run of %s did not start: %s", account_id, error)
             self._plan(account_id, entry)
 
