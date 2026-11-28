@@ -15,6 +15,11 @@ After a failed run (or one that could not start) the account is tried
 again sooner than its interval, waiting longer after each failure in a row
 (exponential backoff, see :class:`RetryPolicy`); a successful run returns
 to the interval.
+
+Accounts are coordinated with each other: at most ``max_parallel``
+scheduled runs go at once, and a run due meanwhile waits its turn; a run
+refused because an account sharing its files is synchronizing starts as
+soon as that one ends. Runs the user starts are counted but never wait.
 """
 
 import logging
@@ -25,6 +30,7 @@ from pathlib import Path
 
 from cloudsync_gui.application.errors import (
     ApplicationError,
+    OverlappingSyncError,
     SyncAlreadyRunningError,
 )
 from cloudsync_gui.application.scheduling.watching import LocalChangeWatcher
@@ -85,20 +91,31 @@ class PeriodicScheduler:
         schedule: Schedule,
         clock: Clock,
         watcher: LocalChangeWatcher | None = None,
+        max_parallel: int | None = None,
     ) -> None:
+        """``max_parallel``: scheduled runs at once; None for no limit."""
+        if max_parallel is not None and max_parallel < 1:
+            raise ValueError("max_parallel must be at least 1")
         self._sync = sync
         self._accounts = accounts
         self._schedule = schedule
         self._clock = clock
         self._watcher = watcher
+        self._max_parallel = max_parallel
         self._entries: dict[AccountId, _Entry] = {}
+        self._waiting: list[AccountId] = []
+        """Accounts due, waiting for a free slot or for an overlapping run
+        to end, in the order they became due."""
+        self._turns_planned = False
 
-    def enable(self, account: CloudAccount) -> None:
+    def enable(self, account: CloudAccount, *, wait_turn: bool = False) -> None:
         """Synchronize ``account`` now and then keep it synchronized.
 
         The first run is started right away, so a problem is reported to
-        the caller instead of being hidden in a timer. Enabling an account
-        that is already scheduled does nothing.
+        the caller instead of being hidden in a timer. With ``wait_turn``
+        (accounts started with the application) it waits its turn like a
+        scheduled run instead, and problems are only logged. Enabling an
+        account that is already scheduled does nothing.
 
         Raises:
             ApplicationError: The first run could not be started (engine
@@ -106,6 +123,14 @@ class PeriodicScheduler:
                 account is then not scheduled.
         """
         if account.id in self._entries:
+            return
+        if wait_turn:
+            entry = _Entry()
+            self._entries[account.id] = entry
+            self._update_watch(account, entry)
+            self._wait_turn(account.id)
+            self._plan_turns()  # perhaps a slot is free right now
+            _log.info("Scheduled synchronization enabled for %s", account.id)
             return
         # Marked before starting: the provider reports statuses at once,
         # and a run can even fail before sync_now returns.
@@ -124,8 +149,13 @@ class PeriodicScheduler:
         entry = self._entries.pop(account_id, None)
         if entry is None:
             return
+        if account_id in self._waiting:
+            self._waiting.remove(account_id)
         if entry.cancel is not None:
             entry.cancel()
+        if entry.running:
+            # No longer counted, although it runs on: a turn may be free.
+            self._plan_turns()
         if entry.watched_folder is not None and self._watcher is not None:
             self._watcher.unwatch(account_id)
         _log.info("Scheduled synchronization disabled for %s", account_id)
@@ -146,6 +176,10 @@ class PeriodicScheduler:
         """When the account's next run is planned, if one is."""
         entry = self._entries.get(account_id)
         return entry.next_run_at if entry is not None else None
+
+    def is_waiting_turn(self, account_id: AccountId) -> bool:
+        """Whether the account is due but waits for a slot or another run."""
+        return account_id in self._waiting
 
     def is_waiting_for_user(self, account_id: AccountId) -> bool:
         entry = self._entries.get(account_id)
@@ -204,8 +238,11 @@ class PeriodicScheduler:
         """Follow the account's runs: plan the next one when one ends.
 
         Runs started by the user count too: a manual "Sync Now" moves the
-        next scheduled run to one interval after it.
+        next scheduled run to one interval after it. The end of any run,
+        of any account, may give a waiting account its turn.
         """
+        if not status.is_active and self._waiting:
+            self._plan_turns()
         entry = self._entries.get(status.account_id)
         if entry is None:
             return
@@ -214,6 +251,7 @@ class PeriodicScheduler:
                 entry.running = True
                 entry.last_change_at = None  # the run sends them
                 self._cancel_timer(entry)
+                self._stop_waiting(status.account_id)
             return
         if not entry.running:
             return
@@ -259,13 +297,16 @@ class PeriodicScheduler:
         entry = self._entries.get(account_id)
         if entry is None:
             return
-        entry.cancel = None
-        entry.next_run_at = None
+        self._cancel_timer(entry)  # a retry planned while it waited
         account = self._accounts(account_id)
         if account is None:
             # Removed since: never synchronize it again.
             self.disable(account_id)
             return
+        if not self._has_free_slot():
+            self._wait_turn(account_id)
+            return
+        self._stop_waiting(account_id)
         entry.running = True  # before starting, as in enable()
         entry.last_change_at = None  # this run sends them
         try:
@@ -277,7 +318,48 @@ class PeriodicScheduler:
             entry.running = False
             entry.failures += 1
             _log.warning("Scheduled run of %s did not start: %s", account_id, error)
+            if isinstance(error, OverlappingSyncError):
+                # Also as soon as the run in its way ends, if before the retry.
+                self._wait_turn(account_id)
             self._plan(account_id, entry)
+
+    def _has_free_slot(self) -> bool:
+        if self._max_parallel is None:
+            return True
+        running = sum(1 for entry in self._entries.values() if entry.running)
+        return running < self._max_parallel
+
+    def _wait_turn(self, account_id: AccountId) -> None:
+        """Queue the account; its turn comes when a run ends (not sooner:
+        trying again before anything changed would only be refused again)."""
+        if account_id not in self._waiting:
+            self._waiting.append(account_id)
+            _log.info("%s waits its turn to synchronize", account_id)
+
+    def _stop_waiting(self, account_id: AccountId) -> None:
+        if account_id in self._waiting:
+            self._waiting.remove(account_id)
+
+    def _plan_turns(self) -> None:
+        """Give waiting accounts their turn, from the event loop.
+
+        Not from inside the status report of the run that just ended: the
+        engine that reports is still finishing its own bookkeeping.
+        """
+        if self._turns_planned or not self._waiting:
+            return
+        self._turns_planned = True
+        self._schedule(0, self._give_turns)
+
+    def _give_turns(self) -> None:
+        self._turns_planned = False
+        for account_id in list(self._waiting):
+            if not self._has_free_slot():
+                return
+            if account_id in self._waiting and account_id in self._entries:
+                # Starts it, or puts it back (refused again).
+                self._waiting.remove(account_id)
+                self._fire(account_id)
 
     def _update_watch(self, account: CloudAccount, entry: _Entry) -> None:
         """Watch the account's folder exactly when its policy asks for it."""

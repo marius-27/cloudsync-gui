@@ -29,6 +29,12 @@ engine's own writes. They reach the application just before the engine
 ends (measured with rclone v1.76.0), but both pass through the same event
 loop; a user's edit in this short moment is sent at the next interval."""
 
+MAX_PARALLEL_RUNS = 2
+"""Scheduled runs at the same time, all accounts together. Further runs
+wait their turn: each run lists whole folders and transfers files, and
+several at once compete for bandwidth and the cloud's rate limits. Runs the
+user starts never wait, and continuous engines are not counted."""
+
 _CONTINUOUS_ENGINES = frozenset({ProviderType.ONEDRIVE})
 """Services whose engine runs continuously by itself (``onedrive --monitor``)."""
 

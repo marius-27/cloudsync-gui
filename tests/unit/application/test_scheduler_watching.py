@@ -192,3 +192,9 @@ def test_no_watcher_means_interval_only(world: World) -> None:
     )
     scheduler.enable(world.account)
     assert not scheduler.is_watching(world.account.id)
+
+
+def test_an_account_waiting_its_turn_is_already_watched(world: World) -> None:
+    world.scheduler.enable(world.account, wait_turn=True)
+    assert world.provider.runs == []  # its turn has not come yet
+    assert world.watcher.watched == {world.account.id: Path("/home/u/Drive")}

@@ -23,6 +23,7 @@ from cloudsync_gui.application.errors import ApplicationError
 from cloudsync_gui.application.scheduling import PeriodicScheduler
 from cloudsync_gui.application.synchronization import SyncService
 from cloudsync_gui.domain.models import (
+    MAX_PARALLEL_RUNS,
     AccountId,
     AccountProfile,
     CloudAccount,
@@ -170,6 +171,7 @@ def main() -> int:
         schedule=qt_schedule,
         clock=lambda: datetime.now(UTC),
         watcher=local_changes,
+        max_parallel=MAX_PARALLEL_RUNS,
     )
     status_listeners.append(scheduler.on_status)
     continuous = {p for p in ProviderType if has_continuous_mode(p)}
@@ -404,10 +406,8 @@ def main() -> int:
             log.warning("Account %s did not start: %s", account_id, error)
         for profile in profiles:
             if profile.start_automatically and profile.provider not in continuous:
-                try:
-                    scheduler.enable(profile.account)
-                except ApplicationError as error:
-                    log.warning("Account %s did not start: %s", profile.id, error)
+                # In turn, not all at once; problems are logged by the scheduler.
+                scheduler.enable(profile.account, wait_turn=True)
 
     status_listeners.append(show_status)
 
