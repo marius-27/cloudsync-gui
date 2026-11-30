@@ -58,6 +58,22 @@ def classify_line(text: str) -> OneDriveEvent | None:
     return None
 
 
+def unsupported_item_notice(text: str) -> str | None:
+    """An item the client v2.5.12 says it could not synchronize.
+
+    This is based on the client's output, not an inventory of OneDrive.
+    Some messages are emitted only with ``--verbose``.
+    """
+    line = text.strip()
+    if " - invalid name (" in line and "Skipping " in line:
+        return line[line.index("Skipping ") :]
+    if " is not supported by this client" in line and (
+        "Microsoft OneNote Notebook" in line or "The OneDrive item '" in line
+    ):
+        return line
+    return None
+
+
 _AUTHENTICATION_MARKERS = ("--reauth", "re-authorise", "invalid_grant")
 """Every message of client v2.5.12 that requires a new sign-in mentions
 ``--reauth`` (checked in the binary), e.g. "ERROR: You will need to issue a

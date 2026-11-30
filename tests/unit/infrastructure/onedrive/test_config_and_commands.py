@@ -146,7 +146,10 @@ class TestCommandBuilder:
                 lambda b, d: b.sync_once(d, dry_run=True),
                 ["--sync", "--verbose", "--dry-run"],
             ),
-            (lambda b, d: b.monitor(d), ["--monitor", "--disable-notifications"]),
+            (
+                lambda b, d: b.monitor(d),
+                ["--monitor", "--verbose", "--disable-notifications"],
+            ),
             (lambda b, d: b.sync_status(d), ["--display-sync-status"]),
             (lambda b, d: b.display_config(d), ["--display-config"]),
         ],

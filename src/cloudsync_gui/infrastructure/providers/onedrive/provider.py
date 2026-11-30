@@ -64,6 +64,7 @@ from cloudsync_gui.infrastructure.providers.onedrive.output import (
     is_authentication_failure,
     is_big_delete,
     is_resync_request,
+    unsupported_item_notice,
 )
 from cloudsync_gui.infrastructure.providers.onedrive.remote_folders import (
     list_known_folders,
@@ -338,7 +339,9 @@ class OneDriveProvider(
         status = self.get_status(account)
         if status.is_active:
             return
-        self._book.set(status.transition_to(SyncState.STARTING))
+        self._book.set(
+            replace(status.transition_to(SyncState.STARTING), warning_message=None)
+        )
 
         prepared = self._prepare(account, reconcile=reconcile)
         if isinstance(prepared, _Refusal):
@@ -469,6 +472,16 @@ class OneDriveProvider(
             self._stopped_at_limit.add(account_id)
         event = classify_line(line.text)
         status = self._book.find(account_id)
+        notice = unsupported_item_notice(line.text)
+        if status is not None and notice is not None and status.warning_message is None:
+            status = replace(
+                status,
+                warning_message=(
+                    f"OneDrive did not synchronize an item: {notice}. "
+                    "Other items may also have been skipped."
+                ),
+            )
+            self._book.set(status)
         if event is None or status is None:
             return
 
@@ -568,7 +581,11 @@ class OneDriveProvider(
         ):
             # The process is gone either way; keep only the last sync time.
             self._book.set(
-                SyncStatus(account_id=account_id, last_sync_at=status.last_sync_at)
+                SyncStatus(
+                    account_id=account_id,
+                    last_sync_at=status.last_sync_at,
+                    warning_message=status.warning_message,
+                )
             )
             return
 
