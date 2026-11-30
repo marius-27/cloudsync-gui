@@ -10,6 +10,10 @@ from cloudsync_gui.domain.models.browsing import (
     FolderListingFailure,
     merge_listings,
 )
+from cloudsync_gui.domain.models.capabilities import (
+    ProviderCapabilities,
+    provider_capabilities,
+)
 from cloudsync_gui.domain.models.credentials import (
     CredentialKey,
     CredentialKind,
@@ -104,6 +108,7 @@ __all__ = [
     "PreviewAction",
     "PreviewFailure",
     "PreviewTally",
+    "ProviderCapabilities",
     "ProviderType",
     "RetryPolicy",
     "RiskLevel",
@@ -130,6 +135,7 @@ __all__ = [
     "needs_the_user",
     "new_account_id",
     "paths_overlap",
+    "provider_capabilities",
     "selection_problem",
     "supports_selection",
 ]
