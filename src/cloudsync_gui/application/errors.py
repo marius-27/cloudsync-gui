@@ -59,3 +59,15 @@ class DeletionsNotConfirmedError(ApplicationError):
 
 class ForcedRunNotSupportedError(ApplicationError):
     """The account's engine has no run past the deletion limit."""
+
+
+class BrowsingNotSupportedError(ApplicationError):
+    """The account's engine cannot list its cloud folders."""
+
+
+class SelectionNotSupportedError(ApplicationError):
+    """The account's engine cannot synchronize only some folders yet."""
+
+
+class InvalidSelectionError(ApplicationError):
+    """The chosen folders cannot be synchronized by the account's service."""

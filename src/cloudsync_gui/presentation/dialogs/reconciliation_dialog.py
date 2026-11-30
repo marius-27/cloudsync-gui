@@ -17,6 +17,7 @@ from cloudsync_gui.domain.models import (
     AccountProfile,
     PreviewFailure,
     ProviderType,
+    SyncDirection,
     SyncPreview,
 )
 from cloudsync_gui.presentation.labels import preview_summary
@@ -35,18 +36,41 @@ class ReconciliationDialog(QDialog):
         profile: AccountProfile,
         backup_folder: Path,
         parent: QWidget | None = None,
+        *,
+        reason: str | None = None,
     ) -> None:
+        """``reason``: why the comparison is needed (the account's status),
+        shown first when given."""
         super().__init__(parent)
         target = profile.account.sync_target
-        self.setWindowTitle(self.tr("First Two-Way Synchronization"))
+        self.setWindowTitle(self.tr("Full Comparison"))
         self.setMinimumWidth(520)
 
-        if profile.provider is ProviderType.ONEDRIVE:
+        if (
+            profile.provider is ProviderType.ONEDRIVE
+            and target.direction is not SyncDirection.BIDIRECTIONAL
+        ):
+            text = self.tr(
+                "<p><b>{name}</b> compares this folder with your OneDrive "
+                "completely, as OneDrive requires after the chosen folders "
+                "changed:</p>"
+                "<p>On this computer: <code>{local}</code></p>"
+                "<ul>"
+                "<li>It still synchronizes in one direction only. "
+                "<b>Nothing is deleted.</b></li>"
+                "</ul>"
+                "<p>This can transfer a lot of data and take a while.</p>"
+            )
+            understood = self.tr(
+                "I understand that this folder and OneDrive are compared again."
+            )
+        elif profile.provider is ProviderType.ONEDRIVE:
             text = self.tr(
                 "<p><b>{name}</b> synchronizes both ways. Its first "
                 "synchronization compares this folder with your OneDrive "
                 "completely and merges them. This is needed the first time, "
-                "and again after it synchronized in one direction only:</p>"
+                "again after it synchronized in one direction only, and after "
+                "the chosen folders changed:</p>"
                 "<p>On this computer: <code>{local}</code><br>"
                 "In OneDrive: everything</p>"
                 "<ul>"
@@ -84,14 +108,21 @@ class ReconciliationDialog(QDialog):
             understood = self.tr(
                 "I understand that differing files are replaced by the newer one."
             )
-        self.explanation = QLabel(
-            text.format(
-                name=escape(profile.display_name),
-                local=escape(str(target.local_path)),
-                remote=escape(str(target.remote_path)),
-                backups=escape(str(backup_folder)),
+        if not target.selection.is_everything:
+            text += self.tr(
+                "<p>Only the chosen folders are compared. Folders left out stay "
+                "on this computer and are no longer synchronized.</p>"
             )
+        html = text.format(
+            name=escape(profile.display_name),
+            local=escape(str(target.local_path)),
+            remote=escape(str(target.remote_path)),
+            backups=escape(str(backup_folder)),
         )
+        if reason:
+            # Added after formatting: a reason may contain braces.
+            html = f"<p>{escape(reason)}</p>{html}"
+        self.explanation = QLabel(html)
         self.explanation.setWordWrap(True)
         self.preview_label = QLabel(
             self.tr("Checking what would change (nothing is changed)…")

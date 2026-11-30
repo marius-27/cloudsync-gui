@@ -18,9 +18,10 @@ FORBIDDEN_OPTIONS = frozenset(
 )
 """Options this builder never produces.
 
-Each can delete or overwrite data, or log the account out. ``--force`` is
-only produced by :meth:`OneDriveCommandBuilder.sync_once` for a run the
-user confirmed (D23); the others are never produced.
+Each can delete or overwrite data, or log the account out. ``--force`` and
+``--resync``/``--resync-auth`` are only produced by
+:meth:`OneDriveCommandBuilder.sync_once` for runs the user confirmed (D23,
+D28); the others are never produced.
 """
 
 
@@ -37,23 +38,36 @@ class OneDriveCommandBuilder:
         self._executable = executable
 
     def sync_once(
-        self, config_dir: Path, *, dry_run: bool = False, force: bool = False
+        self,
+        config_dir: Path,
+        *,
+        dry_run: bool = False,
+        force: bool = False,
+        resync: bool = False,
     ) -> ProcessSpec:
         """One synchronization, then exit.
 
         With ``dry_run`` the client only reports what it would do, without
         downloading, uploading or deleting anything. With ``force`` it
         carries out deletions above ``classify_as_big_delete``: only for a
-        single run the user confirmed after one stopped there (D23).
+        single run the user confirmed after one stopped there (D23). With
+        ``resync`` the client rebuilds its database from both sides: only for
+        a full comparison the user confirmed (D28). ``--resync-auth`` is that
+        confirmation: the client would otherwise wait for an answer on a
+        terminal nobody sees.
         """
         if dry_run and force:
             raise ValueError("A dry run is never forced")
+        if force and resync:
+            raise ValueError("--force and --resync cannot be used together")
         arguments = ["--sync", "--verbose"]
         if dry_run:
             arguments.append("--dry-run")
         if force:
             arguments.append("--force")
-        return self._spec(config_dir, arguments, allow_force=force)
+        if resync:
+            arguments += ["--resync", "--resync-auth"]
+        return self._spec(config_dir, arguments, allow_force=force, allow_resync=resync)
 
     def monitor(self, config_dir: Path) -> ProcessSpec:
         """Keep running and synchronize whenever something changes.
@@ -100,15 +114,24 @@ class OneDriveCommandBuilder:
         )
 
     def _spec(
-        self, config_dir: Path, arguments: list[str], *, allow_force: bool = False
+        self,
+        config_dir: Path,
+        arguments: list[str],
+        *,
+        allow_force: bool = False,
+        allow_resync: bool = False,
     ) -> ProcessSpec:
         if not config_dir.is_absolute():
             raise ValueError(f"Configuration directory must be absolute: {config_dir}")
         all_arguments = ("--confdir", str(config_dir), *arguments)
         # A last line of defence: no code path here may ever emit these.
         # Not an assert, which Python drops when run with -O.
-        # Only a confirmed run past the deletion limit may carry --force.
-        forbidden = FORBIDDEN_OPTIONS - ({"--force"} if allow_force else set())
+        # Only a confirmed run past the deletion limit may carry --force,
+        # and only a confirmed full comparison --resync.
+        allowed = {"--force"} if allow_force else set()
+        if allow_resync:
+            allowed |= {"--resync", "--resync-auth"}
+        forbidden = FORBIDDEN_OPTIONS - allowed
         if forbidden.intersection(all_arguments):
             raise RuntimeError("Refusing to build a destructive OneDrive command")
         return ProcessSpec(program=self._executable, arguments=all_arguments)

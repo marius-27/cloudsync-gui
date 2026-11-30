@@ -21,6 +21,8 @@ from cloudsync_gui.domain.models import (
     AccountProfile,
     CloudAccount,
     ProviderType,
+    SelectionMode,
+    SelectiveSync,
     SyncDirection,
     SyncTarget,
 )
@@ -62,6 +64,13 @@ def profile_to_record(profile: AccountProfile) -> dict[str, Any]:
         record["deletion_limit"] = target.deletion_limit
     if target.mount_point is not None:
         record["mount_point"] = str(target.mount_point)
+    if not target.selection.is_everything:
+        selection = target.selection
+        record["selection"] = {
+            "mode": selection.mode.value,
+            "included": [str(path) for path in selection.included],
+            "excluded": [str(path) for path in selection.excluded],
+        }
     if profile.remote_identity is not None:
         record["remote_identity"] = profile.remote_identity
     return record
@@ -89,6 +98,7 @@ def record_to_profile(record: dict[str, Any]) -> AccountProfile:
                 interval_seconds=_interval(record),
                 deletion_limit=_optional_count(record, "deletion_limit"),
                 mount_point=_optional_path(record, "mount_point"),
+                selection=_selection(record),
             ),
         )
         # Always written; a hand-edited file without it gets the safe default.
@@ -125,6 +135,29 @@ def _optional_count(record: dict[str, Any], key: str) -> int | None:
     if isinstance(value, bool) or not isinstance(value, int):
         raise TypeError(f"{key} must be a whole number")
     return value
+
+
+def _selection(record: dict[str, Any]) -> SelectiveSync:
+    """Files without a selection synchronize everything (the default)."""
+    value = record.get("selection")
+    if value is None:
+        return SelectiveSync()
+    if not isinstance(value, dict):
+        raise TypeError("selection must be a table")
+    folders: dict[str, tuple[str, ...]] = {}
+    for key in ("included", "excluded"):
+        paths = value.get(key, [])
+        if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
+            raise TypeError(f"selection.{key} must be a list of folder paths")
+        folders[key] = tuple(paths)
+    mode = value.get("mode")
+    if not isinstance(mode, str):
+        raise TypeError("selection.mode must be text")
+    return SelectiveSync(
+        SelectionMode(mode),
+        tuple(map(PurePosixPath, folders["included"])),
+        tuple(map(PurePosixPath, folders["excluded"])),
+    )
 
 
 def _optional_path(record: dict[str, Any], key: str) -> Path | None:

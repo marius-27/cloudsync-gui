@@ -67,6 +67,15 @@ ISOLATED_ENVIRONMENT_PREFIXES = ("RCLONE_",)
 into a local folder (verified with v1.76.0). None are inherited."""
 
 
+def _filter_from(filters_file: Path | None) -> tuple[str, ...]:
+    """Only the chosen folders, for ``rclone copy`` (D29)."""
+    if filters_file is None:
+        return ()
+    if not filters_file.is_absolute():
+        raise ValueError(f"The filters file must be absolute: {filters_file}")
+    return ("--filter-from", str(filters_file))
+
+
 def remote_spec(remote_path: PurePosixPath) -> str:
     """``gdrive:/Documents`` style address of a folder on the account's drive.
 
@@ -136,6 +145,8 @@ class GoogleDriveCommandBuilder:
         remote_path: PurePosixPath,
         local_path: Path,
         backup_dir: Path,
+        *,
+        filters_file: Path | None = None,
     ) -> ProcessSpec:
         """Bring the Drive folder's files into the local folder.
 
@@ -164,6 +175,7 @@ class GoogleDriveCommandBuilder:
                 str(local_path),
                 "--backup-dir",
                 str(backup_dir),
+                *_filter_from(filters_file),
             ],
         )
 
@@ -172,6 +184,8 @@ class GoogleDriveCommandBuilder:
         files: RcloneAccountFiles,
         local_path: Path,
         remote_path: PurePosixPath,
+        *,
+        filters_file: Path | None = None,
     ) -> ProcessSpec:
         """Send the local folder's files to the Drive folder.
 
@@ -186,7 +200,15 @@ class GoogleDriveCommandBuilder:
         """
         if not local_path.is_absolute():
             raise ValueError(f"Local paths must be absolute: {local_path}")
-        return self._spec(files, ["copy", str(local_path), remote_spec(remote_path)])
+        return self._spec(
+            files,
+            [
+                "copy",
+                str(local_path),
+                remote_spec(remote_path),
+                *_filter_from(filters_file),
+            ],
+        )
 
     def bisync(
         self,
@@ -199,6 +221,7 @@ class GoogleDriveCommandBuilder:
         policy: BisyncPolicy | None = None,
         check_access: bool = False,
         force: bool = False,
+        filters_file: Path | None = None,
     ) -> ProcessSpec:
         """Synchronize the local and the Drive folder in both directions.
 
@@ -223,7 +246,7 @@ class GoogleDriveCommandBuilder:
                 or the paths are too long for bisync's state file names.
         """
         arguments = self._bisync_arguments(
-            local_path, remote_path, workdir, local_backup_dir, policy
+            local_path, remote_path, workdir, local_backup_dir, policy, filters_file
         )
         if check_access:
             arguments += ["--check-access", "--check-filename", ACCESS_CHECK_FILE]
@@ -240,6 +263,7 @@ class GoogleDriveCommandBuilder:
         workdir: Path,
         local_backup_dir: Path,
         policy: BisyncPolicy | None = None,
+        filters_file: Path | None = None,
     ) -> ProcessSpec:
         """The initial reconciliation: ``bisync --resync`` (D15).
 
@@ -252,7 +276,7 @@ class GoogleDriveCommandBuilder:
             ValueError: As for :meth:`bisync`.
         """
         arguments = self._bisync_arguments(
-            local_path, remote_path, workdir, local_backup_dir, policy
+            local_path, remote_path, workdir, local_backup_dir, policy, filters_file
         )
         return self._spec(
             files,
@@ -267,9 +291,10 @@ class GoogleDriveCommandBuilder:
         workdir: Path,
         local_backup_dir: Path,
         policy: BisyncPolicy | None,
+        filters_file: Path | None = None,
     ) -> list[str]:
-        for path in (local_path, workdir, local_backup_dir):
-            if not path.is_absolute():
+        for path in (local_path, workdir, local_backup_dir, filters_file):
+            if path is not None and not path.is_absolute():
                 raise ValueError(f"Local paths must be absolute: {path}")
         for name, path in (("state", workdir), ("backup", local_backup_dir)):
             if paths_overlap(local_path, path):
@@ -289,6 +314,9 @@ class GoogleDriveCommandBuilder:
             "--backup-dir1",
             str(local_backup_dir),
             *(policy or BisyncPolicy()).options(),
+            # Only the chosen folders (D29). Changed rules need a --resync,
+            # which bisync demands by itself and only a reconciliation passes.
+            *(() if filters_file is None else ("--filters-file", str(filters_file))),
         ]
 
     def authorize(

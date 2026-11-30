@@ -1,6 +1,6 @@
 """What is synchronized: a local folder, a remote folder and a direction."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
 
@@ -9,6 +9,7 @@ from cloudsync_gui.domain.models.provider import (
     DEFAULT_SYNC_INTERVAL,
     MAXIMUM_SYNC_INTERVAL,
 )
+from cloudsync_gui.domain.models.selection import SelectiveSync
 
 
 class SyncDirection(StrEnum):
@@ -42,6 +43,9 @@ class SyncTarget:
     was added (e.g. ``/run/media/u/USB``). If the folder is no longer on it,
     that drive is not mounted and nothing may run. None: not recorded
     (accounts added before this was kept)."""
+    selection: SelectiveSync = field(default_factory=SelectiveSync)
+    """Which folders inside the two folders are synchronized (D26);
+    everything by default."""
 
     def __post_init__(self) -> None:
         if not self.local_path.is_absolute():

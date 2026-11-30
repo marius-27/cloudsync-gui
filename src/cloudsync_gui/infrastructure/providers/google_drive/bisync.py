@@ -158,29 +158,63 @@ def sign_in_fingerprint(refresh_token: str) -> str:
     return hashlib.sha256(refresh_token.encode()).hexdigest()
 
 
-def is_reconciled(workdir: Path, local_path: Path, remote: str, sign_in: str) -> bool:
+def _marker(workdir: Path) -> dict[str, object] | None:
+    try:
+        data = json.loads((workdir / RECONCILED_MARKER).read_text())
+    except OSError, ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def reconciled_with_other_folders(
+    workdir: Path, local_path: Path, remote: str, sign_in: str, filters: str | None
+) -> bool:
+    """Whether this pair was reconciled, but for other chosen folders (D29):
+    the filters changed, so a new confirmed reconciliation is needed."""
+    data = _marker(workdir)
+    return (
+        data is not None
+        and data.get("local") == str(local_path)
+        and data.get("remote") == remote
+        and data.get("sign_in") == sign_in
+        and data.get("filters") != filters
+    )
+
+
+def is_reconciled(
+    workdir: Path,
+    local_path: Path,
+    remote: str,
+    sign_in: str,
+    filters: str | None = None,
+) -> bool:
     """Whether this exact pair, under this sign-in, has been reconciled.
 
     A marker for other folders (the account was pointed elsewhere) or for an
     earlier sign-in (perhaps another Google user's Drive) does not count:
     those listings say nothing about what is compared now, and using them
-    would turn every difference into a copy or a deletion. An unreadable or
+    would turn every difference into a copy or a deletion. The same holds for
+    listings made with other filters (``filters``: their signature, None for
+    none, as in markers written before selections existed). An unreadable or
     damaged marker counts as missing, so the safe answer is always "no".
     """
-    try:
-        data = json.loads((workdir / RECONCILED_MARKER).read_text())
-    except OSError, ValueError:
-        return False
+    data = _marker(workdir)
     return (
-        isinstance(data, dict)
+        data is not None
         and data.get("local") == str(local_path)
         and data.get("remote") == remote
         and data.get("sign_in") == sign_in
+        and data.get("filters") == filters
     )
 
 
 def mark_reconciled(
-    workdir: Path, local_path: Path, remote: str, sign_in: str, at: datetime
+    workdir: Path,
+    local_path: Path,
+    remote: str,
+    sign_in: str,
+    at: datetime,
+    filters: str | None = None,
 ) -> None:
     """Record that the pair's initial reconciliation succeeded (0600 file).
 
@@ -195,6 +229,7 @@ def mark_reconciled(
             "reconciled_at": at.isoformat(),
             # The first run copied the check file to the other side.
             "access_check": True,
+            "filters": filters,
         },
         indent=2,
     )

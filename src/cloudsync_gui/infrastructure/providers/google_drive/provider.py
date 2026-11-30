@@ -4,10 +4,13 @@ import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from cloudsync_gui.domain.contracts import (
+    BrowsingProvider,
+    CancelListing,
     CancelPreview,
+    FolderListCallback,
     ForcingProvider,
     PreviewCallback,
     PreviewingProvider,
@@ -17,6 +20,8 @@ from cloudsync_gui.domain.models import (
     AccountId,
     CloudAccount,
     EngineInfo,
+    FolderListing,
+    FolderListingFailure,
     OAuthClient,
     PreviewFailure,
     ProviderType,
@@ -58,6 +63,7 @@ from cloudsync_gui.infrastructure.providers.google_drive.bisync import (
     is_reconciled,
     mark_access_check_ready,
     mark_reconciled,
+    reconciled_with_other_folders,
     remove_stale_locks,
     sign_in_fingerprint,
 )
@@ -74,6 +80,10 @@ from cloudsync_gui.infrastructure.providers.google_drive.config import (
 from cloudsync_gui.infrastructure.providers.google_drive.detection import (
     RcloneDetection,
     detect_rclone,
+)
+from cloudsync_gui.infrastructure.providers.google_drive.filters import (
+    filters_signature,
+    rclone_filters,
 )
 from cloudsync_gui.infrastructure.providers.google_drive.instances import (
     transfers_using,
@@ -92,6 +102,7 @@ from cloudsync_gui.infrastructure.providers.google_drive.output import (
 from cloudsync_gui.infrastructure.providers.google_drive.storage import (
     StorageResult,
     parse_about_json,
+    parse_folder_list_json,
 )
 from cloudsync_gui.infrastructure.providers.statuses import StatusBook, StatusListener
 
@@ -135,6 +146,13 @@ LOCKED_BY_EARLIER_RUN = (
 
 HERE = "on this computer"
 ONLINE = "in Google Drive"
+
+SELECTION_CHANGED = (
+    "The folders chosen for this account changed. Two-way synchronization needs "
+    "a new full comparison of the local and the Google Drive folder first; it "
+    "runs only after you confirm it. Folders no longer chosen stay where they "
+    "are, on both sides, and are no longer synchronized."
+)
 
 NOT_TWO_WAY = "Only two-way accounts have a first, full synchronization."
 
@@ -264,6 +282,8 @@ class _Plan:
     carries_check_file: bool = False
     """A two-way run that still has to copy the check file to the other
     side: the first run, or the first one since the check was introduced."""
+    filters: str | None = None
+    """The signature of the run's filter rules (D29); None: no filters."""
 
 
 @dataclass(slots=True)
@@ -281,6 +301,8 @@ class _Run:
     """bisync's state, for two-way runs."""
     sign_in: str | None = None
     """The sign-in the two-way run's listings belong to."""
+    filters: str | None = None
+    """The signature of the filter rules the listings are made with."""
     sign_in_lost: bool = False
     mass_deletion: MassDeletion | None = None
     access: AccessFailure | None = None
@@ -290,7 +312,9 @@ class _Run:
     conflicts: list[str] = field(default_factory=list)
 
 
-class GoogleDriveProvider(ReconcilingProvider, PreviewingProvider, ForcingProvider):
+class GoogleDriveProvider(
+    ReconcilingProvider, PreviewingProvider, ForcingProvider, BrowsingProvider
+):
     """Runs rclone for Google Drive accounts.
 
     rclone has no continuous monitor mode like the OneDrive client: every
@@ -486,6 +510,7 @@ class GoogleDriveProvider(ReconcilingProvider, PreviewingProvider, ForcingProvid
             prepared.backup_dir,
             prepared.workdir,
             prepared.sign_in,
+            filters=prepared.filters,
             carries_check_file=prepared.carries_check_file,
         )
 
@@ -550,6 +575,14 @@ class GoogleDriveProvider(ReconcilingProvider, PreviewingProvider, ForcingProvid
             # E.g. the keyring holding the configuration password is locked.
             return _Refusal(str(error))
 
+        # Only the chosen folders (D29); None: everything, no filter at all.
+        filters = rclone_filters(account.sync_target.selection)
+        signature = filters_signature(filters)
+        try:
+            filters_file = self._config_store.write_filters(account.id, filters)
+        except OSError as error:
+            return _Refusal(f"Could not write the chosen folders: {error}")
+
         builder = GoogleDriveCommandBuilder(detection.executable)
         remote_folder = account.sync_target.remote_path
         workdir: Path | None = None
@@ -568,14 +601,18 @@ class GoogleDriveProvider(ReconcilingProvider, PreviewingProvider, ForcingProvid
                     sign_in_required=True,
                 )
             sign_in = sign_in_fingerprint(refresh_token)
+            remote = remote_spec(remote_folder)
             reconciled = is_reconciled(
-                workdir, local_folder, remote_spec(remote_folder), sign_in
+                workdir, local_folder, remote, sign_in, signature
             )
             if reconcile is None:
                 reconcile = not reconciled
             if not reconcile and not reconciled:
+                other_folders = reconciled_with_other_folders(
+                    workdir, local_folder, remote, sign_in, signature
+                )
                 return _Refusal(
-                    RECONCILIATION_REQUIRED,
+                    SELECTION_CHANGED if other_folders else RECONCILIATION_REQUIRED,
                     reconciliation_required=True,
                 )
 
@@ -589,14 +626,20 @@ class GoogleDriveProvider(ReconcilingProvider, PreviewingProvider, ForcingProvid
         carries_check_file = False
         try:
             if direction is SyncDirection.UPLOAD_ONLY:
-                spec = builder.upload(files, local_folder, remote_folder)
+                spec = builder.upload(
+                    files, local_folder, remote_folder, filters_file=filters_file
+                )
             else:
                 backup_dir = new_backup_dir(
                     self._backup_root, account.id, self._clock()
                 )
                 if workdir is None:
                     spec = builder.download(
-                        files, remote_folder, local_folder, backup_dir
+                        files,
+                        remote_folder,
+                        local_folder,
+                        backup_dir,
+                        filters_file=filters_file,
                     )
                 else:
                     policy = BisyncPolicy(max_delete_percent=account.deletion_limit)
@@ -609,6 +652,7 @@ class GoogleDriveProvider(ReconcilingProvider, PreviewingProvider, ForcingProvid
                             workdir=workdir,
                             local_backup_dir=backup_dir,
                             policy=policy,
+                            filters_file=filters_file,
                         )
                     else:
                         carries_check_file = not access_check_ready(workdir)
@@ -621,6 +665,7 @@ class GoogleDriveProvider(ReconcilingProvider, PreviewingProvider, ForcingProvid
                             policy=policy,
                             check_access=not carries_check_file,
                             force=force,
+                            filters_file=filters_file,
                         )
         except (OSError, ValueError) as error:
             return _Refusal(f"Could not prepare the {operation.name}: {error}")
@@ -633,6 +678,7 @@ class GoogleDriveProvider(ReconcilingProvider, PreviewingProvider, ForcingProvid
             workdir=workdir,
             sign_in=sign_in,
             carries_check_file=carries_check_file,
+            filters=signature,
         )
 
     def _claim(self, prepared: _Plan) -> Lock | _Refusal:
@@ -727,6 +773,7 @@ class GoogleDriveProvider(ReconcilingProvider, PreviewingProvider, ForcingProvid
                         remote_spec(target.remote_path),
                         run.sign_in,
                         now,
+                        run.filters,
                     )
                 except OSError as error:
                     _log.error("Could not record the reconciliation: %s", error)
@@ -867,6 +914,76 @@ class GoogleDriveProvider(ReconcilingProvider, PreviewingProvider, ForcingProvid
             ).format(operation=operation.name, done=operation.done, missing=missing)
         details = result.error_output[-1] if result.error_output else None
         return f"{reason} {details}" if details else reason
+
+    def list_folders(
+        self,
+        account: CloudAccount,
+        folder: PurePosixPath | None,
+        on_done: FolderListCallback,
+    ) -> CancelListing:
+        """List one level of Drive folders with ``rclone lsjson --dirs-only``.
+
+        Read-only; it may run while the account synchronizes. A problem
+        found before rclone starts is reported to ``on_done`` at once.
+        """
+        detection = self._detection_result()
+        if detection.executable is None or not detection.info.usable:
+            on_done(FolderListingFailure("rclone is missing or unsupported."))
+            return lambda: None
+        try:
+            if not self._config_store.has_token(account.id):
+                on_done(
+                    FolderListingFailure(
+                        "This account is not signed in yet.", sign_in_required=True
+                    )
+                )
+                return lambda: None
+            files = self._config_store.files(account.id)
+        except OSError as error:
+            on_done(FolderListingFailure(str(error)))
+            return lambda: None
+
+        remote = account.sync_target.remote_path
+        if folder is not None:
+            remote = remote.joinpath(*folder.parts)
+        stdout: list[str] = []
+        cancelled = False
+
+        def collect(line: OutputLine) -> None:
+            if line.stream is OutputStream.STDOUT:
+                stdout.append(line.text)
+
+        def finished(result: ProcessResult) -> None:
+            if cancelled:
+                return
+            if not result.succeeded:
+                if any(map(is_authentication_failure, result.error_output)):
+                    on_done(
+                        FolderListingFailure(SIGN_IN_EXPIRED, sign_in_required=True)
+                    )
+                    return
+                details = result.error_output[-1] if result.error_output else ""
+                message = f"The Google Drive folders could not be listed. {details}"
+                on_done(FolderListingFailure(message.strip()))
+                return
+            try:
+                names = parse_folder_list_json("\n".join(stdout))
+            except ValueError as error:
+                on_done(FolderListingFailure(str(error)))
+                return
+            on_done(FolderListing(folder, names))
+
+        spec = GoogleDriveCommandBuilder(detection.executable).list_folders(
+            files, remote
+        )
+        handle = self._runner.start(spec, on_output=collect, on_finished=finished)
+
+        def cancel() -> None:
+            nonlocal cancelled
+            cancelled = True
+            handle.stop(grace_period=self._stop_grace_period)
+
+        return cancel
 
     def fetch_storage(self, account: CloudAccount, on_result: StorageCallback) -> None:
         """Ask Google how much space the account has; answer through ``on_result``.

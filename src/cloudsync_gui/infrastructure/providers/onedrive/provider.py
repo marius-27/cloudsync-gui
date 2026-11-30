@@ -4,10 +4,13 @@ import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from cloudsync_gui.domain.contracts import (
+    BrowsingProvider,
+    CancelListing,
     CancelPreview,
+    FolderListCallback,
     ForcingProvider,
     PreviewCallback,
     PreviewingProvider,
@@ -41,6 +44,7 @@ from cloudsync_gui.infrastructure.providers.onedrive.commands import (
     OneDriveCommandBuilder,
 )
 from cloudsync_gui.infrastructure.providers.onedrive.config import (
+    DATABASE_FILE_NAME,
     OneDriveConfig,
     OneDriveConfigStore,
 )
@@ -60,6 +64,9 @@ from cloudsync_gui.infrastructure.providers.onedrive.output import (
     is_authentication_failure,
     is_big_delete,
     is_resync_request,
+)
+from cloudsync_gui.infrastructure.providers.onedrive.remote_folders import (
+    list_known_folders,
 )
 from cloudsync_gui.infrastructure.providers.statuses import StatusBook, StatusListener
 from cloudsync_gui.infrastructure.timers import Cancel, Scheduler, qt_schedule
@@ -88,6 +95,13 @@ FIRST_TWO_WAY_REQUIRED = (
     "The first two-way synchronization of this account merges this computer's "
     "folder with OneDrive: every file found on only one side is copied to the "
     "other. It starts only once you have confirmed it."
+)
+
+SELECTION_CHANGED = (
+    "The folders chosen for this account changed. OneDrive needs a full "
+    "comparison of this computer's folder with OneDrive before it synchronizes "
+    "again; it starts only once you have confirmed it. Folders no longer chosen "
+    "stay on this computer and are no longer synchronized."
 )
 
 DELETION_LIMIT_REACHED = (
@@ -121,12 +135,25 @@ class _Refusal:
     reconciliation_required: bool = False
 
 
+@dataclass(frozen=True, slots=True)
+class _Prepared:
+    """A run that may start."""
+
+    executable: Path
+    config_dir: Path
+    resync: bool
+    """The chosen folders changed: only a confirmed ``--resync`` may run."""
+    rules_signature: str
+
+
 def utc_now() -> datetime:
     """The current time, timezone-aware as the domain requires."""
     return datetime.now(UTC)
 
 
-class OneDriveProvider(ReconcilingProvider, PreviewingProvider, ForcingProvider):
+class OneDriveProvider(
+    ReconcilingProvider, PreviewingProvider, ForcingProvider, BrowsingProvider
+):
     """Runs one ``onedrive --monitor`` process per account.
 
     Translates the generic CloudProvider calls into configuration files and
@@ -175,6 +202,11 @@ class OneDriveProvider(ReconcilingProvider, PreviewingProvider, ForcingProvider)
         self._reconciling: dict[AccountId, Path] = {}
         """Accounts running their confirmed first two-way synchronization,
         with the folder it is made for."""
+        self._resyncing: set[AccountId] = set()
+        """Accounts running a confirmed full comparison (``--resync``)."""
+        self._applying: dict[AccountId, str] = {}
+        """The rules each running client was started with (their signature),
+        recorded as applied once it has run without asking for a resync."""
         self._quiet_timers: dict[AccountId, Cancel] = {}
         """For activity between cycles, which has no end message."""
 
@@ -240,6 +272,20 @@ class OneDriveProvider(ReconcilingProvider, PreviewingProvider, ForcingProvider)
             lambda builder, confdir: builder.sync_once(confdir, force=True),
         )
 
+    def list_folders(
+        self,
+        account: CloudAccount,
+        folder: PurePosixPath | None,
+        on_done: FolderListCallback,
+    ) -> CancelListing:
+        """The OneDrive folders the client's database knows (D27).
+
+        Read-only and quick, so ``on_done`` is called before this returns.
+        """
+        database = self._config_store.config_dir(account.id) / DATABASE_FILE_NAME
+        on_done(list_known_folders(database, folder))
+        return lambda: None
+
     def preview(self, account: CloudAccount, on_done: PreviewCallback) -> CancelPreview:
         """Dry-run the next run (``--sync --dry-run``): what it would change.
 
@@ -252,8 +298,7 @@ class OneDriveProvider(ReconcilingProvider, PreviewingProvider, ForcingProvider)
         if isinstance(prepared, _Refusal):
             on_done(PreviewFailure(prepared.message))
             return lambda: None
-        executable, config_dir = prepared
-        claimed = self._claim(account, config_dir)
+        claimed = self._claim(account, prepared.config_dir)
         if isinstance(claimed, _Refusal):
             on_done(PreviewFailure(claimed.message))
             return lambda: None
@@ -273,7 +318,9 @@ class OneDriveProvider(ReconcilingProvider, PreviewingProvider, ForcingProvider)
 
         _log.info("Previewing OneDrive for %s", account.id)
         handle = self._runner.start(
-            OneDriveCommandBuilder(executable).sync_once(config_dir, dry_run=True),
+            OneDriveCommandBuilder(prepared.executable).sync_once(
+                prepared.config_dir, dry_run=True, resync=prepared.resync
+            ),
             on_output=lambda line: reader.feed(line.text),
             on_finished=finished,
         )
@@ -297,15 +344,22 @@ class OneDriveProvider(ReconcilingProvider, PreviewingProvider, ForcingProvider)
         if isinstance(prepared, _Refusal):
             self._refuse(account, prepared)
             return
-        executable, config_dir = prepared
-        lock = self._claim(account, config_dir)
+        lock = self._claim(account, prepared.config_dir)
         if isinstance(lock, _Refusal):
             self._refuse(account, lock)
             return
         self._locks[account.id] = lock
 
         target = account.sync_target
-        spec = command(OneDriveCommandBuilder(executable), config_dir)
+        builder = OneDriveCommandBuilder(prepared.executable)
+        if prepared.resync:
+            # Only reached for the confirmed full comparison (D28).
+            spec = builder.sync_once(prepared.config_dir, resync=True)
+            self._resyncing.add(account.id)
+        else:
+            spec = command(builder, prepared.config_dir)
+            self._resyncing.discard(account.id)
+        self._applying[account.id] = prepared.rules_signature
         self._sign_in_lost.discard(account.id)
         self._resync_requested.discard(account.id)
         self._stopped_at_limit.discard(account.id)
@@ -327,12 +381,12 @@ class OneDriveProvider(ReconcilingProvider, PreviewingProvider, ForcingProvider)
 
     def _prepare(
         self, account: CloudAccount, *, reconcile: bool
-    ) -> tuple[Path, Path] | _Refusal:
+    ) -> _Prepared | _Refusal:
         """Check everything a run needs and write its configuration.
 
-        Returns the client's executable and the account's configuration
-        directory, or why nothing may run. ``reconcile`` allows the first,
-        confirmed two-way run.
+        Returns what the run needs, or why nothing may run. ``reconcile``
+        allows the confirmed first two-way run, and the confirmed full
+        comparison after the chosen folders changed (D28).
         """
         detection = self._detection_result()
         if detection.executable is None or not detection.info.usable:
@@ -371,7 +425,14 @@ class OneDriveProvider(ReconcilingProvider, PreviewingProvider, ForcingProvider)
             account.id, target.local_path
         ):
             return _Refusal(FIRST_TWO_WAY_REQUIRED, reconciliation_required=True)
-        return detection.executable, written.config_dir
+        if written.selection_changed and not reconcile:
+            return _Refusal(SELECTION_CHANGED, reconciliation_required=True)
+        return _Prepared(
+            detection.executable,
+            written.config_dir,
+            resync=written.selection_changed,
+            rules_signature=written.rules_signature,
+        )
 
     def _claim(self, account: CloudAccount, config_dir: Path) -> Lock | _Refusal:
         """Take the account's lock, unless another client works on it."""
@@ -497,6 +558,7 @@ class OneDriveProvider(ReconcilingProvider, PreviewingProvider, ForcingProvider)
                 self._config_store.mark_two_way_ready(account_id, reconciled_folder)
             except OSError as error:
                 _log.error("Could not record the first two-way run: %s", error)
+        self._record_applied_rules(account_id, result)
 
         stopped_at_limit = account_id in self._stopped_at_limit
         self._stopped_at_limit.discard(account_id)
@@ -545,6 +607,32 @@ class OneDriveProvider(ReconcilingProvider, PreviewingProvider, ForcingProvider)
                     deletion_limit_exceeded=deletion_limit_exceeded,
                 )
             )
+
+    def _record_applied_rules(
+        self, account_id: AccountId, result: ProcessResult
+    ) -> None:
+        """Remember the rules the client accepted, so a later change of the
+        chosen folders is noticed (D28).
+
+        The client checks its rules when it starts and exits asking for a
+        resync if they changed; a run that went on accepted them. A full
+        comparison must complete, though: one stopped half-way is asked for
+        again.
+        """
+        signature = self._applying.pop(account_id, None)
+        resyncing = account_id in self._resyncing
+        self._resyncing.discard(account_id)
+        if signature is None or account_id in self._resync_requested:
+            return
+        stopped = result.exit_status is ExitStatus.STOPPED
+        if not (result.succeeded or (stopped and not resyncing)):
+            return
+        if self._config_store.applied_selection(account_id) == signature:
+            return
+        try:
+            self._config_store.mark_selection_applied(account_id, signature)
+        except OSError as error:
+            _log.error("Could not record the chosen folders: %s", error)
 
     def _detection_result(self) -> ClientDetection:
         if self._detection is None:

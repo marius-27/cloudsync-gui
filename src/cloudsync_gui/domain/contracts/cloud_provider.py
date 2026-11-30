@@ -2,10 +2,13 @@
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable
+from pathlib import PurePosixPath
 
 from cloudsync_gui.domain.models import (
     CloudAccount,
     EngineInfo,
+    FolderListing,
+    FolderListingFailure,
     PreviewFailure,
     ProviderType,
     SyncPreview,
@@ -92,6 +95,29 @@ class ForcingProvider(CloudProvider):
 
         Does not block; progress and end are reported through the status.
         Later runs have the limit again.
+        """
+
+
+type FolderListCallback = Callable[[FolderListing | FolderListingFailure], None]
+type CancelListing = Callable[[], None]
+
+
+class BrowsingProvider(CloudProvider):
+    """A provider that can list an account's cloud folders (D27)."""
+
+    @abstractmethod
+    def list_folders(
+        self,
+        account: CloudAccount,
+        folder: PurePosixPath | None,
+        on_done: FolderListCallback,
+    ) -> CancelListing:
+        """List the folders directly inside ``folder``, relative to the
+        account's synchronized cloud folder (None: that folder itself).
+
+        Does not block and changes nothing. ``on_done`` is called once,
+        possibly before this returns, unless the returned function cancels
+        it first.
         """
 
 

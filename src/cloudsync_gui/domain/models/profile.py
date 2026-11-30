@@ -8,6 +8,7 @@ from typing import Self
 from cloudsync_gui.domain.errors import DomainValidationError
 from cloudsync_gui.domain.models.account import AccountId, CloudAccount
 from cloudsync_gui.domain.models.provider import ProviderType
+from cloudsync_gui.domain.models.selection import SelectiveSync
 from cloudsync_gui.domain.models.sync_target import SyncDirection
 
 MAX_DISPLAY_NAME_LENGTH = 60
@@ -96,6 +97,15 @@ class AccountProfile:
             DomainValidationError: Outside what the service accepts.
         """
         target = replace(self.account.sync_target, deletion_limit=limit)
+        return replace(self, account=replace(self.account, sync_target=target))
+
+    def with_selection(self, selection: SelectiveSync) -> Self:
+        """The same profile synchronizing only ``selection``.
+
+        See :func:`needs_full_comparison`: a changed selection needs a
+        confirmed full comparison of both sides before regular runs.
+        """
+        target = replace(self.account.sync_target, selection=selection)
         return replace(self, account=replace(self.account, sync_target=target))
 
     def signed_in_as(self, identity: str) -> Self:

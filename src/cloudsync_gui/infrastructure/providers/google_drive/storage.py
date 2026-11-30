@@ -44,3 +44,24 @@ class StorageResult:
     error: str | None = None
     sign_in_required: bool = False
     """The account's Google sign-in is missing, expired or revoked."""
+
+
+def parse_folder_list_json(text: str) -> tuple[str, ...]:
+    """The folder names in ``rclone lsjson --dirs-only`` output.
+
+    Raises:
+        ValueError: Not a JSON list of objects with a text ``Name``.
+    """
+    try:
+        data = json.loads(text or "[]")
+    except json.JSONDecodeError as error:
+        raise ValueError(f"rclone lsjson did not return JSON: {error}") from error
+    if not isinstance(data, list):
+        raise ValueError("rclone lsjson did not return a JSON list")
+    names: list[str] = []
+    for entry in data:
+        if not isinstance(entry, dict) or not isinstance(entry.get("Name"), str):
+            raise ValueError(f"rclone lsjson returned an unexpected entry: {entry!r}")
+        if entry.get("IsDir") is True:
+            names.append(entry["Name"])
+    return tuple(names)

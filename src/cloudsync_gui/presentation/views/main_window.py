@@ -21,17 +21,24 @@ from cloudsync_gui.application.accounts import (
     AuthorizationResult,
     AuthorizationSession,
 )
-from cloudsync_gui.domain.models import AccountProfile, FolderChecker, ProviderType
+from cloudsync_gui.domain.models import (
+    AccountProfile,
+    FolderChecker,
+    ProviderType,
+    supports_selection,
+)
 from cloudsync_gui.presentation.dialogs import (
     AccountWizard,
     DeletionLimitDialog,
     DirectionDialog,
+    FolderSelectionDialog,
     IntervalDialog,
     ProviderSelectionDialog,
     RemoveAccountDialog,
     SelectAccountDialog,
     SignInDialog,
 )
+from cloudsync_gui.presentation.dialogs.folder_selection_dialog import ListFolders
 from cloudsync_gui.presentation.labels import provider_label
 from cloudsync_gui.presentation.themes import Theme, apply_theme
 from cloudsync_gui.presentation.views.pages import Page, PlaceholderPage
@@ -65,6 +72,8 @@ class MainWindow(QMainWindow):
     """Emitted with the AccountProfile and its new interval in seconds."""
     deletion_limit_change_requested = Signal(object, int)
     """Emitted with the AccountProfile and its new deletion limit."""
+    selection_change_requested = Signal(object, object)
+    """Emitted with the AccountProfile and the SelectiveSync chosen for it."""
     reauthentication_requested = Signal(object)
     """Emitted with the AccountProfile the user wants to sign in again."""
     account_removal_requested = Signal(object, bool)
@@ -84,8 +93,10 @@ class MainWindow(QMainWindow):
         active_accounts: Callable[[], list[AccountProfile]] = list,
         stoppable_accounts: Callable[[], list[AccountProfile]] | None = None,
         manage_access_urls: Mapping[ProviderType, str] | None = None,
+        browse_folders: Callable[[AccountProfile], ListFolders] | None = None,
     ) -> None:
         super().__init__(parent)
+        self._browse_folders = browse_folders
         self._list_accounts = list_accounts
         self._protected_folders = tuple(protected_folders)
         self._check_folder = check_folder
@@ -105,6 +116,7 @@ class MainWindow(QMainWindow):
         self.direction_action = self._create_direction_action()
         self.interval_action = self._create_interval_action()
         self.deletion_limit_action = self._create_deletion_limit_action()
+        self.folders_action = self._create_folders_action()
         self.sign_in_again_action = self._create_sign_in_again_action()
         self.remove_account_action = self._create_remove_account_action()
         self.quit_action = self._create_quit_action()
@@ -332,6 +344,37 @@ class MainWindow(QMainWindow):
         if accepted and limit != profile.account.deletion_limit:
             self.deletion_limit_change_requested.emit(profile, limit)
 
+    def choose_folders(self) -> None:
+        """Pick an account, then which of its folders are synchronized."""
+        title = self.tr("Choose Folders")
+        profile = self._pick_one(
+            title=title, prompt=self.tr("Choose the account whose folders to choose.")
+        )
+        if profile is None:
+            return
+        if self._browse_folders is None or not supports_selection(profile.provider):
+            QMessageBox.information(
+                self,
+                title,
+                self.tr(
+                    "Choosing folders is not available for '{name}' in this "
+                    "version yet."
+                ).format(name=profile.display_name),
+            )
+            return
+        dialog = FolderSelectionDialog(
+            profile, self._browse_folders(profile), parent=self
+        )
+        accepted = dialog.exec() == FolderSelectionDialog.DialogCode.Accepted
+        selection = dialog.selection
+        _discard(dialog)
+        if (
+            accepted
+            and selection is not None
+            and selection != profile.account.sync_target.selection
+        ):
+            self.selection_change_requested.emit(profile, selection)
+
     def _pick_one(self, *, title: str, prompt: str) -> AccountProfile | None:
         """The only account, or the one the user picks; None if cancelled."""
         profiles = self._list_accounts()
@@ -451,6 +494,11 @@ class MainWindow(QMainWindow):
         action.triggered.connect(self.change_deletion_limit)
         return action
 
+    def _create_folders_action(self) -> QAction:
+        action = QAction(self.tr("Choose &Folders…"), self)
+        action.triggered.connect(self.choose_folders)
+        return action
+
     def _create_sign_in_again_action(self) -> QAction:
         action = QAction(self.tr("Sign &In Again…"), self)
         action.triggered.connect(self.sign_in_again)
@@ -513,6 +561,7 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.direction_action)
         file_menu.addAction(self.interval_action)
         file_menu.addAction(self.deletion_limit_action)
+        file_menu.addAction(self.folders_action)
         file_menu.addAction(self.sign_in_again_action)
         file_menu.addAction(self.remove_account_action)
         file_menu.addSeparator()
