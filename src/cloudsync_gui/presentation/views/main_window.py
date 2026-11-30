@@ -41,6 +41,9 @@ from cloudsync_gui.presentation.dialogs import (
     SignInDialog,
 )
 from cloudsync_gui.presentation.dialogs.folder_selection_dialog import ListFolders
+from cloudsync_gui.presentation.dialogs.provider_limitations_dialog import (
+    ProviderLimitationsDialog,
+)
 from cloudsync_gui.presentation.labels import provider_label
 from cloudsync_gui.presentation.themes import Theme, apply_theme
 from cloudsync_gui.presentation.views.pages import Page, PlaceholderPage
@@ -127,6 +130,8 @@ class MainWindow(QMainWindow):
         self.remove_account_action = self._create_remove_account_action()
         self.quit_action = self._create_quit_action()
         self.about_action = self._create_about_action()
+        self.limitations_action = QAction(self.tr("Cloud Service Limitations…"), self)
+        self.limitations_action.triggered.connect(self.show_provider_limitations)
         self.theme_actions = self._create_theme_actions()
         self._build_menus()
 
@@ -604,6 +609,12 @@ class MainWindow(QMainWindow):
         action.triggered.connect(self.request_quit)
         return action
 
+    def show_provider_limitations(self) -> None:
+        """Show the known limitations of each supported cloud service."""
+        dialog = ProviderLimitationsDialog(self)
+        dialog.exec()
+        _discard(dialog)
+
     def _create_about_action(self) -> QAction:
         action = QAction(self.tr("&About CloudSync GUI"), self)
         action.triggered.connect(self._show_about)
@@ -632,6 +643,7 @@ class MainWindow(QMainWindow):
             theme_menu.addAction(action)
 
         help_menu = self.menuBar().addMenu(self.tr("&Help"))
+        help_menu.addAction(self.limitations_action)
         help_menu.addAction(self.about_action)
 
     def _build_navigation(self) -> None:
