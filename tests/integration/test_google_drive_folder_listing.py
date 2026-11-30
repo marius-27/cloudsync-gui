@@ -12,6 +12,7 @@ from cloudsync_gui.domain.models import (
     FolderListingFailure,
     SyncDirection,
 )
+from cloudsync_gui.infrastructure.local_folders import list_local_folders
 from tests.integration.test_google_drive_preview import account, make_app
 from tests.integration.test_google_drive_sync_lifecycle import (
     REAL_RCLONE,
@@ -74,3 +75,24 @@ def test_listing_changes_nothing(app: Application) -> None:
     after = sorted(p.as_posix() for p in app.root.rglob("*") if "cache" not in p.parts)
     assert [p for p in after if p not in before and "commands" not in p] == []
     assert not app.sync.status(profile.account).is_active
+
+
+def test_this_computer_and_drive_together(app: Application) -> None:
+    profile = account(app, SyncDirection.BIDIRECTIONAL)
+    local = profile.account.sync_target.local_path
+    for folder in ("Work", "Drafts"):
+        (local / folder).mkdir()
+    for folder in ("Work", "Shared"):
+        (app.online / folder).mkdir()
+    results: list[FolderListing | FolderListingFailure] = []
+    browsing = FolderBrowsing(app.sync._resolve_provider, list_local_folders)
+    browsing.list_both(profile.account, None, results.append)
+    wait_until(lambda: bool(results), 30_000)
+    assert results == [
+        FolderListing(
+            None,
+            ("Drafts", "Shared", "Work"),
+            only_here=frozenset({"Drafts"}),
+            only_online=frozenset({"Shared"}),
+        )
+    ]

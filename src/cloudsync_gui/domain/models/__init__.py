@@ -5,7 +5,11 @@ from cloudsync_gui.domain.models.account import (
     CloudAccount,
     is_safe_account_id,
 )
-from cloudsync_gui.domain.models.browsing import FolderListing, FolderListingFailure
+from cloudsync_gui.domain.models.browsing import (
+    FolderListing,
+    FolderListingFailure,
+    merge_listings,
+)
 from cloudsync_gui.domain.models.credentials import (
     CredentialKey,
     CredentialKind,
@@ -117,6 +121,7 @@ __all__ = [
     "folder_path",
     "has_continuous_mode",
     "is_safe_account_id",
+    "merge_listings",
     "minimum_sync_interval",
     "needs_confirmation",
     "needs_full_comparison",

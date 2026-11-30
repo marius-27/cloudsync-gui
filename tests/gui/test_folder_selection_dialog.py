@@ -253,3 +253,27 @@ def test_sub_folders_follow_what_the_user_chose_for_their_folder(
     ]
     assert item(dialog, "Work").checkState(0) == Qt.CheckState.Unchecked
     assert accept(dialog) == SelectiveSync.everything_except("Work")
+
+
+def test_each_folder_says_where_it_is_missing(qtbot: QtBot) -> None:
+    def listing(folder: PurePosixPath | None, on_done: Callback) -> Callable[[], None]:
+        on_done(
+            FolderListing(
+                folder,
+                ("Both", "Here", "Online"),
+                only_here=frozenset({"Here"}),
+                only_online=frozenset({"Online"}),
+                notice="The cloud is slow <b>",
+            )
+        )
+        return lambda: None
+
+    dialog = FolderSelectionDialog(profile(), listing)
+    qtbot.addWidget(dialog)
+    tips = {n: item(dialog, n).toolTip(0) for n in names(dialog)}
+    assert tips == {
+        "Both": "",
+        "Here": "Only on this computer",
+        "Online": "Only in the cloud",
+    }
+    assert dialog.status.text() == "The cloud is slow &lt;b&gt;"

@@ -54,7 +54,11 @@ _STATES = {
 
 
 class FolderSelectionDialog(QDialog):
-    """A tree of the account's cloud folders with tick boxes.
+    """A tree of the account's folders with tick boxes.
+
+    ``list_folders`` may list the cloud, this computer, or both together
+    (see :meth:`FolderBrowsing.list_both`): each folder says where it is
+    missing.
 
     Folders are listed one level at a time, when opened. Folders the
     current selection names but the listing lacks (removed online, or not
@@ -169,10 +173,14 @@ class FolderSelectionDialog(QDialog):
                 | Qt.ItemFlag.ItemIsAutoTristate
             )
             if name not in result.names:
-                item.setToolTip(0, self.tr("Not found in the cloud right now"))
+                item.setToolTip(0, self.tr("Not found here or in the cloud right now"))
                 font = item.font(0)
                 font.setItalic(True)
                 item.setFont(0, font)
+            elif name in result.only_here:
+                item.setToolTip(0, self.tr("Only on this computer"))
+            elif name in result.only_online:
+                item.setToolTip(0, self.tr("Only in the cloud"))
             item.setCheckState(0, self._initial_state(inherited, path))
             items.append(item)
         if parent is None:
@@ -187,7 +195,7 @@ class FolderSelectionDialog(QDialog):
                 parent.setChildIndicatorPolicy(
                     QTreeWidgetItem.ChildIndicatorPolicy.DontShowIndicator
                 )
-        self.status.setText("")
+        self.status.setText(escape(result.notice) if result.notice else "")
 
     def _initial_state(
         self, inherited: Qt.CheckState | None, path: PurePosixPath
