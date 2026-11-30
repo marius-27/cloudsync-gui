@@ -17,10 +17,21 @@ from cloudsync_gui.infrastructure.permissions import (
     make_private_directory,
     write_private_file,
 )
+from cloudsync_gui.infrastructure.providers.onedrive.selection import (
+    EVERYTHING,
+    OneDriveRules,
+    onedrive_rules,
+)
 
 CONFIG_FILE_NAME = "config"
 DATABASE_FILE_NAME = "items.sqlite3"
 """The client's sync database inside a configuration directory."""
+
+SYNC_LIST_FILE_NAME = "sync_list"
+"""The client's "only these folders" rules (D28)."""
+
+SELECTION_MARKER_NAME = "cloudsync-applied-selection"
+"""The rules the client last ran with successfully, as their signature."""
 
 TWO_WAY_MARKER_NAME = "cloudsync-two-way-ready"
 """Written once the first two-way synchronization, confirmed by the user,
@@ -53,6 +64,8 @@ class OneDriveConfig:
     direction: SyncDirection = SyncDirection.BIDIRECTIONAL
     monitor_interval: int = MINIMUM_MONITOR_INTERVAL
     classify_as_big_delete: int = DEFAULT_BIG_DELETE_THRESHOLD
+    rules: OneDriveRules = EVERYTHING
+    """Which folders are synchronized (D28): skip_dir here, sync_list beside."""
 
     def __post_init__(self) -> None:
         if not self.sync_dir.is_absolute():
@@ -67,14 +80,19 @@ class OneDriveConfig:
             )
         if self.classify_as_big_delete < 1:
             raise ValueError("classify_as_big_delete must be at least 1")
+        if any(
+            character in path for path in self.rules.skip_dir for character in '"|\n\r'
+        ):
+            raise ValueError("skip_dir paths must not contain quotes, '|' or newlines")
 
     @classmethod
     def for_account(cls, account: CloudAccount) -> OneDriveConfig:
         """Build the configuration for ``account``'s sync target.
 
         Raises:
-            ValueError: The account syncs a remote sub-folder. Choosing a
-                OneDrive folder needs selective sync, which comes later.
+            ValueError: The account syncs a remote sub-folder (OneDrive
+                folders are chosen with a selection instead), or its
+                selection has names OneDrive does not allow.
         """
         target = account.sync_target
         if target.remote_path != PurePosixPath("/"):
@@ -87,6 +105,7 @@ class OneDriveConfig:
             direction=target.direction,
             monitor_interval=target.interval_seconds,
             classify_as_big_delete=account.deletion_limit,
+            rules=onedrive_rules(target.selection),
         )
 
     def render(self) -> str:
@@ -107,6 +126,8 @@ class OneDriveConfig:
             # restored, instead of being deleted for good.
             "use_recycle_bin": "true",
         }
+        if self.rules.skip_dir:
+            settings["skip_dir"] = "|".join(self.rules.skip_dir)
         if self.direction is SyncDirection.DOWNLOAD_ONLY:
             # Never add cleanup_local_files: it deletes local data.
             settings["download_only"] = "true"
@@ -145,6 +166,11 @@ class ConfigWriteResult:
     The client then needs ``--resync`` (documented behaviour), which must
     never be run without the user's explicit approval.
     """
+    selection_changed: bool = False
+    """True when the chosen folders changed since the client last ran
+    successfully (it then needs a confirmed ``--resync``, D28)."""
+    rules_signature: str = EVERYTHING.signature
+    """To record once a run with these rules has succeeded."""
 
 
 class OneDriveConfigStore:
@@ -195,10 +221,34 @@ class OneDriveConfigStore:
             self.mark_two_way_ready(account_id, config.sync_dir)
 
         write_private_file(config_file, config.render())
+        sync_list = directory / SYNC_LIST_FILE_NAME
+        if config.rules.sync_list is None:
+            sync_list.unlink(missing_ok=True)
+        else:
+            write_private_file(sync_list, config.rules.sync_list)
 
+        signature = config.rules.signature
+        applied = self.applied_selection(account_id)
+        if applied is None and signature == EVERYTHING.signature:
+            # Synchronized everything before selections existed.
+            applied = signature
         return ConfigWriteResult(
             config_dir=directory,
             resync_required=has_synced and sync_dir_changed,
+            selection_changed=has_synced and applied != signature,
+            rules_signature=signature,
+        )
+
+    def applied_selection(self, account_id: AccountId) -> str | None:
+        """The signature of the rules the client last ran with successfully."""
+        try:
+            return (self.config_dir(account_id) / SELECTION_MARKER_NAME).read_text()
+        except OSError:
+            return None
+
+    def mark_selection_applied(self, account_id: AccountId, signature: str) -> None:
+        write_private_file(
+            self.config_dir(account_id) / SELECTION_MARKER_NAME, signature
         )
 
     def is_two_way_ready(self, account_id: AccountId, sync_dir: Path) -> bool:

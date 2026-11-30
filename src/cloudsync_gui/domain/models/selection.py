@@ -19,6 +19,7 @@ from enum import StrEnum
 from pathlib import PurePosixPath
 
 from cloudsync_gui.domain.errors import DomainValidationError
+from cloudsync_gui.domain.models.provider import ProviderType
 
 
 class SelectionMode(StrEnum):
@@ -174,3 +175,38 @@ def needs_full_comparison(old: SelectiveSync, new: SelectiveSync) -> bool:
     ``sync_list`` changes, ``bisync --resync`` when the filters change).
     """
     return old != new
+
+
+SELECTIVE_SYNC_PROVIDERS = frozenset({ProviderType.ONEDRIVE})
+"""Services whose engine applies a selection so far (stage 13)."""
+
+
+def supports_selection(provider: ProviderType) -> bool:
+    """Whether only some folders of an account of ``provider`` can be
+    synchronized."""
+    return provider in SELECTIVE_SYNC_PROVIDERS
+
+
+_ONEDRIVE_FORBIDDEN = frozenset('"*:<>?\\|')
+"""Characters OneDrive does not allow in names; its rules files would also
+read some of them as patterns or separators."""
+
+
+def selection_problem(provider: ProviderType, selection: SelectiveSync) -> str | None:
+    """Why the service cannot synchronize ``selection``, if it cannot."""
+    if provider is not ProviderType.ONEDRIVE:
+        return None
+    for path in (*selection.included, *selection.excluded):
+        for name in path.parts:
+            forbidden = sorted(_ONEDRIVE_FORBIDDEN.intersection(name))
+            if forbidden:
+                return (
+                    f"OneDrive does not allow {' '.join(forbidden)} in folder "
+                    f"names: {path}"
+                )
+            if name != name.strip():
+                return (
+                    "OneDrive does not allow spaces at the start or end of "
+                    f"folder names: {path}"
+                )
+    return None

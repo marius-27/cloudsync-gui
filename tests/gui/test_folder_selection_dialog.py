@@ -4,10 +4,11 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
+from unittest.mock import patch
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QTreeWidgetItem
+from PySide6.QtWidgets import QDialog, QMessageBox, QTreeWidgetItem
 from pytestqt.qtbot import QtBot
 
 from cloudsync_gui.domain.models import (
@@ -18,9 +19,12 @@ from cloudsync_gui.domain.models import (
     FolderListingFailure,
     ProviderType,
     SelectiveSync,
+    SyncDirection,
     SyncTarget,
 )
 from cloudsync_gui.presentation.dialogs import FolderSelectionDialog
+from cloudsync_gui.presentation.views.main_window import MainWindow
+from tests.gui.test_direction_dialog import profile as direction_profile
 
 P = PurePosixPath
 EVERYTHING = SelectiveSync()
@@ -277,3 +281,43 @@ def test_each_folder_says_where_it_is_missing(qtbot: QtBot) -> None:
         "Online": "Only in the cloud",
     }
     assert dialog.status.text() == "The cloud is slow &lt;b&gt;"
+
+
+def test_the_menu_opens_the_folders_of_the_chosen_account(qtbot: QtBot) -> None:
+    onedrive = direction_profile(SyncDirection.BIDIRECTIONAL)
+    asked: list[AccountProfile] = []
+
+    def browse(chosen: AccountProfile) -> FakeCloud:
+        asked.append(chosen)
+        return FakeCloud()
+
+    window = MainWindow(list_accounts=lambda: [onedrive], browse_folders=browse)
+    qtbot.addWidget(window)
+
+    def untick_music(self: FolderSelectionDialog) -> int:
+        item(self, "Music").setCheckState(0, Qt.CheckState.Unchecked)
+        self.ok_button.click()
+        return QDialog.DialogCode.Accepted.value
+
+    with (
+        patch.object(FolderSelectionDialog, "exec", untick_music),
+        qtbot.waitSignal(window.selection_change_requested) as blocker,
+    ):
+        window.folders_action.trigger()
+    assert asked == [onedrive]
+    assert blocker.args == [onedrive, SelectiveSync.everything_except("Music")]
+
+    google = direction_profile(SyncDirection.BIDIRECTIONAL, ProviderType.GOOGLE_DRIVE)
+    window = MainWindow(list_accounts=lambda: [google], browse_folders=browse)
+    qtbot.addWidget(window)
+    with (
+        patch.object(QMessageBox, "information") as information,
+        # Never shown; if it were, it must not wait for a click.
+        patch.object(
+            FolderSelectionDialog, "exec", return_value=QDialog.DialogCode.Rejected
+        ) as shown,
+        qtbot.assertNotEmitted(window.selection_change_requested),
+    ):
+        window.folders_action.trigger()
+    shown.assert_not_called()
+    assert "not available" in information.call_args.args[2]

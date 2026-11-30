@@ -3,6 +3,7 @@
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
+import pytest
 from PySide6.QtWidgets import QDialogButtonBox
 from pytestqt.qtbot import QtBot
 
@@ -14,6 +15,8 @@ from cloudsync_gui.domain.models import (
     PreviewFailure,
     PreviewTally,
     ProviderType,
+    SelectiveSync,
+    SyncDirection,
     SyncPreview,
     SyncTarget,
 )
@@ -147,3 +150,39 @@ def test_onedrive_explains_its_own_merge(qtbot: QtBot) -> None:
     assert "Google" not in text
     assert "merged" in dialog.understood.text()
     assert not dialog.start_button.isEnabled()
+
+
+def test_the_reason_is_shown_first_and_never_interpreted(qtbot: QtBot) -> None:
+    reason = "The folders chosen {for} this account changed <b>"
+    dialog = ReconciliationDialog(ONEDRIVE_PROFILE, BACKUPS, reason=reason)
+    qtbot.addWidget(dialog)
+    text = dialog.explanation.text()
+    assert text.startswith("<p>The folders chosen {for} this account changed &lt;b&gt;")
+
+
+def test_a_selection_is_explained(qtbot: QtBot) -> None:
+    chosen = ONEDRIVE_PROFILE.with_selection(SelectiveSync.only(["Work"]))
+    dialog = ReconciliationDialog(chosen, BACKUPS)
+    qtbot.addWidget(dialog)
+    assert "Folders left out stay on this computer" in dialog.explanation.text()
+    plain = ReconciliationDialog(ONEDRIVE_PROFILE, BACKUPS)
+    qtbot.addWidget(plain)
+    assert "left out" not in plain.explanation.text()
+
+
+@pytest.mark.parametrize(
+    "direction", [SyncDirection.DOWNLOAD_ONLY, SyncDirection.UPLOAD_ONLY]
+)
+def test_one_way_onedrive_accounts_are_compared_not_merged(
+    qtbot: QtBot, direction: SyncDirection
+) -> None:
+    one_way = ONEDRIVE_PROFILE.with_direction(direction).with_selection(
+        SelectiveSync.only(["Work"])
+    )
+    dialog = ReconciliationDialog(one_way, BACKUPS)
+    qtbot.addWidget(dialog)
+    text = dialog.explanation.text()
+    assert "one direction only" in text
+    assert "Nothing is deleted" in text
+    assert "uploaded" not in text
+    assert "compared again" in dialog.understood.text()

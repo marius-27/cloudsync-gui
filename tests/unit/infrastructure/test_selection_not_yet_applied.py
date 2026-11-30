@@ -1,4 +1,4 @@
-"""Until the engines apply a selection (stage 13), they refuse to run one.
+"""Until rclone applies a selection (stage 13, commit 5), it refuses to run one.
 
 Running anyway would synchronize every folder, not the ones chosen.
 """
@@ -14,13 +14,9 @@ from cloudsync_gui.domain.models import (
     SelectiveSync,
     SyncDirection,
     SyncPreview,
-    SyncState,
 )
 from tests.unit.infrastructure.google_drive.test_provider import (
     Harness as GoogleHarness,
-)
-from tests.unit.infrastructure.onedrive.test_provider import (
-    Harness as OneDriveHarness,
 )
 
 SELECTION = SelectiveSync.only(["Work"])
@@ -30,18 +26,6 @@ def selective(account: CloudAccount) -> CloudAccount:
     return replace(
         account, sync_target=replace(account.sync_target, selection=SELECTION)
     )
-
-
-@pytest.mark.parametrize("command", ["sync_now", "start_sync"])
-def test_onedrive_refuses(tmp_path: Path, command: str) -> None:
-    harness = OneDriveHarness(tmp_path)
-    harness.sign_in()
-    account = selective(harness.account)
-    getattr(harness.provider, command)(account)
-    assert harness.runner.runs == []
-    status = harness.provider.get_status(account)
-    assert status.state is SyncState.ERROR
-    assert "only some folders" in (status.error_message or "")
 
 
 @pytest.mark.parametrize("direction", list(SyncDirection))

@@ -65,6 +65,8 @@ from cloudsync_gui.domain.models.selection import (
     SelectiveSync,
     folder_path,
     needs_full_comparison,
+    selection_problem,
+    supports_selection,
 )
 from cloudsync_gui.domain.models.storage import StorageUsage
 from cloudsync_gui.domain.models.sync_status import SyncState, SyncStatus
@@ -128,4 +130,6 @@ __all__ = [
     "needs_the_user",
     "new_account_id",
     "paths_overlap",
+    "selection_problem",
+    "supports_selection",
 ]

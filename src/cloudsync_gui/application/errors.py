@@ -63,3 +63,11 @@ class ForcedRunNotSupportedError(ApplicationError):
 
 class BrowsingNotSupportedError(ApplicationError):
     """The account's engine cannot list its cloud folders."""
+
+
+class SelectionNotSupportedError(ApplicationError):
+    """The account's engine cannot synchronize only some folders yet."""
+
+
+class InvalidSelectionError(ApplicationError):
+    """The chosen folders cannot be synchronized by the account's service."""

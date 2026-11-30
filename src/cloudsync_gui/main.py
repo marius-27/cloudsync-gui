@@ -28,6 +28,7 @@ from cloudsync_gui.application.errors import (
 )
 from cloudsync_gui.application.safety import EmptyFolderGuard
 from cloudsync_gui.application.scheduling import PeriodicScheduler
+from cloudsync_gui.application.selection import FolderBrowsing, SelectionChange
 from cloudsync_gui.application.synchronization import SyncService
 from cloudsync_gui.domain.models import (
     MAX_PARALLEL_RUNS,
@@ -37,6 +38,7 @@ from cloudsync_gui.domain.models import (
     OAuthClient,
     PreviewFailure,
     ProviderType,
+    SelectiveSync,
     SyncDirection,
     SyncState,
     SyncStatus,
@@ -48,6 +50,7 @@ from cloudsync_gui.infrastructure.folders import (
     holds_files,
     standard_folder_rules,
 )
+from cloudsync_gui.infrastructure.local_folders import list_local_folders
 from cloudsync_gui.infrastructure.locations import (
     application_directories,
     folders_overlap,
@@ -200,6 +203,7 @@ def main() -> int:
         emptied_folder=lambda account: empty_folders.problem(account),
         back_up=config_backups.back_up,
     )
+    browsing = FolderBrowsing(providers.get, list_local_folders)
 
     def saved_account(account_id: AccountId) -> CloudAccount | None:
         try:
@@ -260,6 +264,10 @@ def main() -> int:
             or scheduler.is_scheduled(profile.id)
         ],
         manage_access_urls={ProviderType.ONEDRIVE: MICROSOFT_ACCESS_URL},
+        # Both sides' folders: the selection applies to both (D26, D27).
+        browse_folders=lambda profile: (
+            lambda folder, on_done: browsing.list_both(profile.account, folder, on_done)
+        ),
     )
 
     def save_account(profile: AccountProfile, client: OAuthClient | None) -> None:
@@ -503,6 +511,23 @@ def main() -> int:
             message.format(name=updated.display_name, minutes=seconds // 60)
         )
 
+    selection_change = SelectionChange(
+        repository=accounts, status_of=sync.status, back_up=config_backups.back_up
+    )
+
+    def change_selection(profile: AccountProfile, selection: SelectiveSync) -> None:
+        try:
+            updated = selection_change.change(profile, selection)
+        except (ApplicationError, AccountStorageError) as error:
+            QMessageBox.warning(window, window.tr("Folders not changed"), str(error))
+            return
+        window.statusBar().showMessage(
+            window.tr(
+                "The folders of '{name}' changed. Its next synchronization first "
+                "asks to compare both sides."
+            ).format(name=updated.display_name)
+        )
+
     deletion_limit_change = DeletionLimitChange(
         repository=accounts, back_up=config_backups.back_up
     )
@@ -603,7 +628,12 @@ def main() -> int:
             return
         if profile is None:
             return
-        dialog = ReconciliationDialog(profile, default_backup_root(), parent=window)
+        dialog = ReconciliationDialog(
+            profile,
+            default_backup_root(),
+            parent=window,
+            reason=status.error_message,
+        )
         # A dry run first (FR-07): the dialog shows what would change and
         # allows starting only once it has answered.
         try:
@@ -696,6 +726,7 @@ def main() -> int:
     window.direction_change_requested.connect(change_direction)
     window.interval_change_requested.connect(change_interval)
     window.deletion_limit_change_requested.connect(change_deletion_limit)
+    window.selection_change_requested.connect(change_selection)
     window.reauthentication_requested.connect(
         lambda profile: sign_in(profile, renew=True)
     )
