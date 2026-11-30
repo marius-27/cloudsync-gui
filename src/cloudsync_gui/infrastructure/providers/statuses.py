@@ -41,6 +41,7 @@ class StatusBook:
         *,
         sign_in_required: bool = False,
         reconciliation_required: bool = False,
+        deletion_limit_exceeded: bool = False,
     ) -> None:
         """Move an account whose status was set before into the error state.
 
@@ -52,5 +53,6 @@ class StatusBook:
                 message,
                 sign_in_required=sign_in_required,
                 reconciliation_required=reconciliation_required,
+                deletion_limit_exceeded=deletion_limit_exceeded,
             )
         )

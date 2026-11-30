@@ -86,11 +86,13 @@ def test_mass_deletion_stops_without_changing_anything(
     status = setup.status()
     assert status.state is SyncState.ERROR
     assert (status.error_message or "").startswith(
+        # 7 files and the check file, which bisync counts too.
         "The two-way synchronization stopped without changing anything: 5 of "
-        "7 files disappeared in Google Drive, more than 50%, and would have "
+        "8 files disappeared in Google Drive, more than 50%, and would have "
         "been deleted on this computer as well."
     )
     assert sorted(p.name for p in setup.local.iterdir()) == [
+        ".cloudsync-check",
         "file1.txt",
         "file2.txt",
         "file3.txt",

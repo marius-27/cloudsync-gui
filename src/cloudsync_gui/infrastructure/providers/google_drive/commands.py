@@ -7,6 +7,7 @@ from pathlib import Path, PurePosixPath
 from cloudsync_gui.domain.models import Secret, paths_overlap
 from cloudsync_gui.infrastructure.processes import ProcessSpec
 from cloudsync_gui.infrastructure.providers.google_drive.bisync import (
+    ACCESS_CHECK_FILE,
     RESYNC_MODE,
     BisyncPolicy,
     paths_fit_state_names,
@@ -196,29 +197,39 @@ class GoogleDriveCommandBuilder:
         workdir: Path,
         local_backup_dir: Path,
         policy: BisyncPolicy | None = None,
+        check_access: bool = False,
+        force: bool = False,
     ) -> ProcessSpec:
         """Synchronize the local and the Drive folder in both directions.
 
         A regular (incremental) run: it needs the listings of an earlier
         run in ``workdir`` and stops without changing anything if there are
-        none. ``--resync`` and ``--force`` are never added here.
+        none. ``--resync`` is never added here, and ``--force`` only with
+        ``force``: a single run the user confirmed after one stopped at the
+        deletion limit (D23). It bypasses only ``--max-delete``; the check
+        file is still checked.
 
         Local files that bisync replaces or deletes are moved into
         ``local_backup_dir`` (as for downloads, D13). Online, a replaced
         file keeps its old content in Drive's version history and a deleted
         one goes to the Drive trash (D14), so no online backup folder is used.
 
+        With ``check_access`` bisync first checks that the check file is
+        on both sides, and stops otherwise (see ``ACCESS_CHECK_FILE``).
+
         Raises:
             ValueError: A path is relative; the state or backup folder
                 overlaps the local folder (it would be synchronized too);
                 or the paths are too long for bisync's state file names.
         """
-        return self._spec(
-            files,
-            self._bisync_arguments(
-                local_path, remote_path, workdir, local_backup_dir, policy
-            ),
+        arguments = self._bisync_arguments(
+            local_path, remote_path, workdir, local_backup_dir, policy
         )
+        if check_access:
+            arguments += ["--check-access", "--check-filename", ACCESS_CHECK_FILE]
+        if force:
+            arguments.append("--force")
+        return self._spec(files, arguments, allow_force=force)
 
     def reconcile(
         self,
@@ -315,6 +326,7 @@ class GoogleDriveCommandBuilder:
         environment: dict[str, str] | None = None,
         secret_environment: dict[str, Secret] | None = None,
         allow_resync: bool = False,
+        allow_force: bool = False,
     ) -> ProcessSpec:
         for path in (files.config_file, files.cache_dir):
             if not path.is_absolute():
@@ -328,8 +340,12 @@ class GoogleDriveCommandBuilder:
             *arguments,
         )
         # A last line of defence: no code path here may ever emit these.
-        # Only the confirmed initial reconciliation may carry --resync.
-        forbidden = FORBIDDEN_OPTIONS - ({"--resync"} if allow_resync else set())
+        # Only the confirmed initial reconciliation may carry --resync, and
+        # only a confirmed run past the deletion limit --force.
+        allowed = {"--resync"} if allow_resync else set()
+        if allow_force:
+            allowed.add("--force")
+        forbidden = FORBIDDEN_OPTIONS - allowed
         if FORBIDDEN_SUBCOMMANDS.intersection(arguments) or forbidden.intersection(
             arguments
         ):

@@ -10,10 +10,12 @@ from cloudsync_gui.domain.models import (
     AccountId,
     AccountProfile,
     CloudAccount,
+    FolderRules,
     ProviderType,
     SyncDirection,
     SyncTarget,
 )
+from cloudsync_gui.infrastructure.folders import check_sync_folder
 from cloudsync_gui.presentation.dialogs import AccountWizard
 from cloudsync_gui.presentation.dialogs.account_wizard import (
     suggest_folder,
@@ -264,3 +266,75 @@ def test_automatic_start_is_off_unless_ticked(qtbot: QtBot, tmp_path: Path) -> N
     profile = wizard.profile()
     assert profile is not None
     assert profile.start_automatically
+
+
+def checked_wizard(
+    qtbot: QtBot, home: Path, existing: tuple[AccountProfile, ...] = ()
+) -> AccountWizard:
+    """A wizard checking folders as the application does, ``home`` being
+    the home folder (it lies in /tmp, which the real rules refuse)."""
+    rules = FolderRules(protected=(home / ".config",), home=home)
+    wizard = AccountWizard(
+        ProviderType.GOOGLE_DRIVE,
+        existing,
+        home=home,
+        check_folder=lambda folder, direction, others: check_sync_folder(
+            folder, direction, rules, others=others, may_be_missing=True
+        ),
+        clock=lambda: NOW,
+    )
+    qtbot.addWidget(wizard)
+    return wizard
+
+
+def test_a_folder_sharing_files_with_another_account_is_refused(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
+    existing = existing_profile("Work", tmp_path / "Drive")
+    wizard = checked_wizard(qtbot, tmp_path, (existing,))
+    page = wizard.details_page
+    page.folder_edit.setText(str(tmp_path / "Drive" / "Team"))
+    assert not page.isComplete()
+    assert "shares files with the folder of 'Work'" in page.error_label.text()
+
+
+def test_the_direction_decides_whether_writing_is_needed(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
+    folder = tmp_path / "Archive"
+    folder.mkdir()
+    folder.chmod(0o500)
+    try:
+        wizard = checked_wizard(qtbot, tmp_path)
+        page = wizard.details_page
+        page.folder_edit.setText(str(folder))
+        assert not page.isComplete()
+        assert "not allowed to write" in page.error_label.text()
+
+        upload = page.direction_combo.findData(SyncDirection.UPLOAD_ONLY.value)
+        with qtbot.waitSignal(page.completeChanged):
+            page.direction_combo.setCurrentIndex(upload)
+        assert page.isComplete()
+    finally:
+        folder.chmod(0o700)
+
+
+def test_settings_folders_are_refused(qtbot: QtBot, tmp_path: Path) -> None:
+    wizard = checked_wizard(qtbot, tmp_path)
+    page = wizard.details_page
+    page.folder_edit.setText(str(tmp_path / ".config" / "Drive"))
+    assert not page.isComplete()
+    assert "must never be uploaded" in page.error_label.text()
+
+
+def test_a_folder_to_create_is_announced(qtbot: QtBot, tmp_path: Path) -> None:
+    wizard = checked_wizard(qtbot, tmp_path)
+    wizard.details_page.folder_edit.setText(str(tmp_path / "New Drive"))
+    assert wizard.details_page.isComplete()
+    wizard.show()
+    wizard.next()  # the Google client page
+    wizard.next()
+    assert "created when the account is added" in (
+        wizard.summary_page.summary_label.text()
+    )
+    assert not (tmp_path / "New Drive").exists()  # the wizard creates nothing

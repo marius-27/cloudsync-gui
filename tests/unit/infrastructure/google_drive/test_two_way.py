@@ -20,6 +20,9 @@ from cloudsync_gui.infrastructure.providers.google_drive import (
     mark_reconciled,
     sign_in_fingerprint,
 )
+from cloudsync_gui.infrastructure.providers.google_drive.bisync import (
+    ACCESS_CHECK_FILE,
+)
 from cloudsync_gui.infrastructure.providers.google_drive.output import (
     MassDeletion,
     conflict_name,
@@ -114,7 +117,14 @@ class TestRegularRuns:
             "--workdir",
             str(harness.store.workdir(account.id)),
         )
-        assert arguments[-len(BisyncPolicy().options()) :] == BisyncPolicy().options()
+        # The policy, then the check of the check file on both sides.
+        expected = (
+            *BisyncPolicy().options(),
+            "--check-access",
+            "--check-filename",
+            ACCESS_CHECK_FILE,
+        )
+        assert arguments[-len(expected) :] == expected
         assert "--resync" not in arguments
         assert "--resync-mode" not in arguments
         assert harness.provider.get_status(account).state is SyncState.SYNCING

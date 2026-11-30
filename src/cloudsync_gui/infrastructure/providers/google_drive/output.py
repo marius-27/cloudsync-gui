@@ -3,6 +3,8 @@
 import re
 from dataclasses import dataclass
 
+from cloudsync_gui.domain.models import PreviewAction, PreviewTally, SyncPreview
+
 _AUTHENTICATION_MARKERS = (
     "config reconnect",
     "invalid_grant",
@@ -96,3 +98,100 @@ def needs_resync(text: str) -> bool:
 def lock_found(text: str) -> bool:
     """Whether bisync refused to run because of another run's lock file."""
     return _LOCK_FOUND_MARKER in text
+
+
+_DRY_RUN_SKIP = re.compile(
+    r"NOTICE: (?P<path>.+): Skipped "
+    r"(?P<what>copy|move into backup dir|move|delete) as --dry-run is set"
+)
+"""One action of a dry run (checked with rclone v1.76.0, copy and bisync).
+"move into backup dir" is a deletion that keeps the file in the backup."""
+
+_DRY_RUN_SIDE = re.compile(
+    r"(?:copying files to|Do queued copies to)\s+- Path(?P<side>[12])\b"
+)
+"""bisync's heading before the actions on one side (``--resync``, then
+regular runs); Path1 is the local folder, Path2 Google Drive."""
+
+
+class DryRunReader:
+    """Turns the lines of an ``rclone … --dry-run`` into a preview.
+
+    ``towards`` says where a copy goes for a one-way transfer: ``"local"``
+    for a download, ``"online"`` for an upload. For a two-way run (None),
+    bisync's own headings say which side the following copies go to.
+    A ``move`` is the backup of a local file about to be replaced (D13).
+    """
+
+    def __init__(self, towards: str | None) -> None:
+        if towards not in (None, "local", "online"):
+            raise ValueError(f"Unknown direction: {towards}")
+        self._towards = towards
+        self._tally = PreviewTally()
+
+    def feed(self, text: str) -> None:
+        side = _DRY_RUN_SIDE.search(text)
+        if side is not None:
+            self._towards = "local" if side["side"] == "1" else "online"
+            return
+        skipped = _DRY_RUN_SKIP.search(text)
+        if skipped is None or self._towards is None:
+            return
+        path, what = skipped["path"], skipped["what"]
+        local = self._towards == "local"
+        if what == "copy":
+            action = PreviewAction.DOWNLOAD if local else PreviewAction.UPLOAD
+        elif what in ("delete", "move into backup dir"):
+            action = (
+                PreviewAction.DELETE_LOCAL if local else PreviewAction.DELETE_ONLINE
+            )
+        elif local:
+            action = PreviewAction.REPLACE_LOCAL
+        else:
+            return  # no backups are made online (D14)
+        self._tally.add(action, path)
+
+    def result(self) -> SyncPreview:
+        return self._tally.result()
+
+
+_ACCESS_FAILURE = re.compile(
+    r"Access test failed: Path1 count (?P<local>\d+), Path2 count (?P<online>\d+)"
+)
+
+
+_EMPTY_SIDE = re.compile(r"Empty current Path(?P<side>[12]) listing")
+
+
+@dataclass(frozen=True, slots=True)
+class AccessFailure:
+    """bisync found one side unusable before changing anything (v1.76.0).
+
+    Either ``--check-access`` missed the check file ("Access test failed:
+    Path1 count 1, Path2 count 0 - .cloudsync-check"), or a whole side was
+    empty ("Empty current Path2 listing. Cannot sync to an empty
+    directory"), which bisync refuses by itself.
+    """
+
+    found_locally: bool
+    found_online: bool
+    side_empty: bool = False
+
+
+def access_failure(text: str) -> AccessFailure | None:
+    """The unusable side reported on this line, if any."""
+    found = _ACCESS_FAILURE.search(text)
+    if found is not None:
+        return AccessFailure(
+            found_locally=int(found["local"]) > 0,
+            found_online=int(found["online"]) > 0,
+        )
+    empty = _EMPTY_SIDE.search(text)
+    if empty is not None:
+        local_empty = empty["side"] == "1"
+        return AccessFailure(
+            found_locally=not local_empty,
+            found_online=local_empty,
+            side_empty=True,
+        )
+    return None

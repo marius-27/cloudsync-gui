@@ -18,8 +18,9 @@ FORBIDDEN_OPTIONS = frozenset(
 )
 """Options this builder never produces.
 
-Each can delete or overwrite data, or log the account out. They will only
-be added later, behind explicit user confirmation (FR-07).
+Each can delete or overwrite data, or log the account out. ``--force`` is
+only produced by :meth:`OneDriveCommandBuilder.sync_once` for a run the
+user confirmed (D23); the others are never produced.
 """
 
 
@@ -35,16 +36,24 @@ class OneDriveCommandBuilder:
             raise ValueError(f"Executable path must be absolute: {executable}")
         self._executable = executable
 
-    def sync_once(self, config_dir: Path, *, dry_run: bool = False) -> ProcessSpec:
+    def sync_once(
+        self, config_dir: Path, *, dry_run: bool = False, force: bool = False
+    ) -> ProcessSpec:
         """One synchronization, then exit.
 
         With ``dry_run`` the client only reports what it would do, without
-        downloading, uploading or deleting anything.
+        downloading, uploading or deleting anything. With ``force`` it
+        carries out deletions above ``classify_as_big_delete``: only for a
+        single run the user confirmed after one stopped there (D23).
         """
+        if dry_run and force:
+            raise ValueError("A dry run is never forced")
         arguments = ["--sync", "--verbose"]
         if dry_run:
             arguments.append("--dry-run")
-        return self._spec(config_dir, arguments)
+        if force:
+            arguments.append("--force")
+        return self._spec(config_dir, arguments, allow_force=force)
 
     def monitor(self, config_dir: Path) -> ProcessSpec:
         """Keep running and synchronize whenever something changes.
@@ -90,12 +99,16 @@ class OneDriveCommandBuilder:
             ],
         )
 
-    def _spec(self, config_dir: Path, arguments: list[str]) -> ProcessSpec:
+    def _spec(
+        self, config_dir: Path, arguments: list[str], *, allow_force: bool = False
+    ) -> ProcessSpec:
         if not config_dir.is_absolute():
             raise ValueError(f"Configuration directory must be absolute: {config_dir}")
         all_arguments = ("--confdir", str(config_dir), *arguments)
         # A last line of defence: no code path here may ever emit these.
         # Not an assert, which Python drops when run with -O.
-        if FORBIDDEN_OPTIONS.intersection(all_arguments):
+        # Only a confirmed run past the deletion limit may carry --force.
+        forbidden = FORBIDDEN_OPTIONS - ({"--force"} if allow_force else set())
+        if forbidden.intersection(all_arguments):
             raise RuntimeError("Refusing to build a destructive OneDrive command")
         return ProcessSpec(program=self._executable, arguments=all_arguments)

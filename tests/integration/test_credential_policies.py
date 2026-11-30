@@ -348,7 +348,8 @@ def lived(world: World) -> tuple[World, AccountProfile, AccountProfile]:
         None,
     )
 
-    world.sync.start(onedrive.account)
+    # The first two-way run (confirmed) is the first to reach the client.
+    world.sync.reconcile(onedrive.account, confirmed=True)
     wait_until(lambda: world.sync.status(onedrive.account).state is SyncState.ERROR)
     assert world.sync.status(onedrive.account).sign_in_required
 

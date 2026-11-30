@@ -1,11 +1,14 @@
 """The contract every cloud service integration must fulfil."""
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 
 from cloudsync_gui.domain.models import (
     CloudAccount,
     EngineInfo,
+    PreviewFailure,
     ProviderType,
+    SyncPreview,
     SyncStatus,
 )
 
@@ -70,4 +73,41 @@ class ReconcilingProvider(CloudProvider):
         """Run the initial reconciliation once, without blocking.
 
         Its progress and end are reported through the account's status.
+        """
+
+
+class ForcingProvider(CloudProvider):
+    """A provider whose runs stop above the account's deletion limit, and
+    can be run once past it (FR-07, D23).
+
+    A run that would delete more than the limit stops without deleting
+    anything and reports ``deletion_limit_exceeded`` in the status. The
+    application calls :meth:`sync_past_deletion_limit` only after the user
+    has confirmed that those deletions are wanted.
+    """
+
+    @abstractmethod
+    def sync_past_deletion_limit(self, account: CloudAccount) -> None:
+        """Synchronize once, carrying out deletions above the limit.
+
+        Does not block; progress and end are reported through the status.
+        Later runs have the limit again.
+        """
+
+
+type PreviewCallback = Callable[[SyncPreview | PreviewFailure], None]
+type CancelPreview = Callable[[], None]
+
+
+class PreviewingProvider(CloudProvider):
+    """A provider that can show what its next run would do (FR-07)."""
+
+    @abstractmethod
+    def preview(self, account: CloudAccount, on_done: PreviewCallback) -> CancelPreview:
+        """Dry-run the account's next run, without blocking.
+
+        For a two-way account whose first run still has to be confirmed,
+        that first run is previewed. ``on_done`` is called once, from the
+        event loop, unless the returned function cancels it first. The
+        account's status is not changed.
         """

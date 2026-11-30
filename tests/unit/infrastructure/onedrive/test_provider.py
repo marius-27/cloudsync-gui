@@ -90,10 +90,16 @@ class Harness:
             ),
         )
 
-    def sign_in(self) -> None:
+    def sign_in(self, *, first_two_way_done: bool = True) -> None:
+        """Signed in; by default also past the confirmed first two-way run,
+        which only the tests about that first run start without."""
         directory = self.store.config_dir(self.account.id)
         directory.mkdir(parents=True, exist_ok=True)
         (directory / TOKEN_FILE_NAME).write_text("token")
+        if first_two_way_done:
+            self.store.mark_two_way_ready(
+                self.account.id, self.account.sync_target.local_path
+            )
 
     # Methods rather than properties: mypy would otherwise remember the value
     # checked by one assert and call the next, different, check unreachable.

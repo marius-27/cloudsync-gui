@@ -57,6 +57,7 @@ from cloudsync_gui.infrastructure.providers.google_drive import (
     RcloneConfigStore,
     RcloneDetection,
 )
+from cloudsync_gui.infrastructure.providers.google_drive.bisync import ACCESS_CHECK_FILE
 from tests.fakes import InMemoryCredentialStore
 from tests.integration.test_qt_process_runner import wait_until
 
@@ -213,10 +214,11 @@ def change_direction(
 
 
 def files(folder: Path) -> dict[str, str]:
+    """The user's files in ``folder`` (the two-way check file left out)."""
     return {
         path.relative_to(folder).as_posix(): path.read_text()
         for path in sorted(folder.rglob("*"))
-        if path.is_file()
+        if path.is_file() and path.name != ACCESS_CHECK_FILE
     }
 
 

@@ -37,6 +37,8 @@ class TestOneDriveConfig:
             "monitor_interval": "300",
             "monitor_log_frequency": "1",
             "classify_as_big_delete": "1000",
+            "bypass_data_preservation": "false",
+            "use_recycle_bin": "true",
         }
 
     def test_download_only_never_cleans_up_local_files(self) -> None:

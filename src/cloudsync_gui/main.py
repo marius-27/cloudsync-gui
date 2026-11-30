@@ -7,6 +7,7 @@ implementations and connects the layers together.
 import logging
 import sys
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 
 from PySide6.QtCore import QTimer
@@ -15,11 +16,17 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from cloudsync_gui.application.accounts import (
     AccountDisconnection,
     AuthorizationSession,
+    DeletionLimitChange,
     DirectionChange,
     IntervalChange,
     RevocationResult,
 )
-from cloudsync_gui.application.errors import ApplicationError
+from cloudsync_gui.application.errors import (
+    ApplicationError,
+    ConfigurationBackupError,
+    EmptyFolderError,
+)
+from cloudsync_gui.application.safety import EmptyFolderGuard
 from cloudsync_gui.application.scheduling import PeriodicScheduler
 from cloudsync_gui.application.synchronization import SyncService
 from cloudsync_gui.domain.models import (
@@ -28,18 +35,26 @@ from cloudsync_gui.domain.models import (
     AccountProfile,
     CloudAccount,
     OAuthClient,
+    PreviewFailure,
     ProviderType,
     SyncDirection,
+    SyncState,
     SyncStatus,
     has_continuous_mode,
 )
 from cloudsync_gui.infrastructure.credentials import KeyringCredentialStore
+from cloudsync_gui.infrastructure.folders import (
+    check_sync_folder,
+    holds_files,
+    standard_folder_rules,
+)
 from cloudsync_gui.infrastructure.locations import (
     application_directories,
     folders_overlap,
     private_data_roots,
 )
 from cloudsync_gui.infrastructure.logs import LOGGER_NAME, configure_logging
+from cloudsync_gui.infrastructure.mounts import mount_point_of
 from cloudsync_gui.infrastructure.permissions import (
     InsecureLocationError,
     enforce_private_trees,
@@ -48,9 +63,16 @@ from cloudsync_gui.infrastructure.persistence import (
     AccountStorageError,
     TomlAccountRepository,
 )
+from cloudsync_gui.infrastructure.persistence.config_backups import (
+    ConfigBackupStore,
+)
+from cloudsync_gui.infrastructure.persistence.folder_history import (
+    JsonFolderHistory,
+)
 from cloudsync_gui.infrastructure.processes import QtProcessRunner
 from cloudsync_gui.infrastructure.providers import ProviderFactory
 from cloudsync_gui.infrastructure.providers.google_drive import (
+    ACCESS_CHECK_FILE,
     TWO_WAY_STOP_GRACE_PERIOD,
     GoogleAccessRevoker,
     GoogleDriveAccountCleanup,
@@ -78,9 +100,12 @@ from cloudsync_gui.infrastructure.providers.onedrive.provider import (
 from cloudsync_gui.infrastructure.timers import qt_schedule
 from cloudsync_gui.infrastructure.watching import WatchdogChangeMonitor
 from cloudsync_gui.presentation.application import configure_application
-from cloudsync_gui.presentation.dialogs import ReconciliationDialog
+from cloudsync_gui.presentation.dialogs import (
+    DeletionPastLimitDialog,
+    ReconciliationDialog,
+)
 from cloudsync_gui.presentation.dialogs.account_wizard import direction_labels
-from cloudsync_gui.presentation.labels import status_message
+from cloudsync_gui.presentation.labels import folder_issue_message, status_message
 from cloudsync_gui.presentation.views import MainWindow
 
 
@@ -109,6 +134,8 @@ def main() -> int:
         log.warning("Settings are not private: %s", insecure_location)
 
     accounts = TomlAccountRepository()
+    # Copies of the settings, taken before every risky change (D22).
+    config_backups = ConfigBackupStore()
     runner = QtProcessRunner()
     # No engine may outlive the application.
     app.aboutToQuit.connect(lambda: runner.shutdown())
@@ -145,11 +172,33 @@ def main() -> int:
             runner, rclone_configs, on_status_changed=status_changed
         ),
     )
+    # Places no synchronized folder may be in (settings, keys, the system's
+    # own folders, temporary ones), checked when an account is added and
+    # before each of its runs.
+    folder_rules = standard_folder_rules()
+
+    def local_folder_problem(account: CloudAccount) -> str | None:
+        folder = account.sync_target.local_path
+        problem = check_sync_folder(
+            folder,
+            account.sync_target.direction,
+            folder_rules,
+            expected_mount=account.sync_target.mount_point,
+        )
+        if problem is None:
+            return None
+        return folder_issue_message(
+            problem.issue, folder, problem.other_account, problem.mount_point
+        )
+
     # Never two runs on the same files, whichever accounts or engines.
     sync = SyncService(
         providers.get,
         accounts=lambda: [profile.account for profile in list_accounts()],
         folders_overlap=folders_overlap,
+        folder_problem=local_folder_problem,
+        emptied_folder=lambda account: empty_folders.problem(account),
+        back_up=config_backups.back_up,
     )
 
     def saved_account(account_id: AccountId) -> CloudAccount | None:
@@ -174,6 +223,14 @@ def main() -> int:
         max_parallel=MAX_PARALLEL_RUNS,
     )
     status_listeners.append(scheduler.on_status)
+    # Remembers whether each folder had files at its last good run.
+    empty_folders = EmptyFolderGuard(
+        JsonFolderHistory(),
+        # The two-way check file is the application's, not the user's.
+        lambda folder: holds_files(folder, ignored=frozenset({ACCESS_CHECK_FILE})),
+        saved_account,
+    )
+    status_listeners.append(empty_folders.on_status)
     continuous = {p for p in ProviderType if has_continuous_mode(p)}
 
     disconnection = AccountDisconnection(
@@ -185,11 +242,15 @@ def main() -> int:
         },
         revokers={ProviderType.GOOGLE_DRIVE: GoogleAccessRevoker(rclone_configs)},
         credentials=credentials,
+        back_up=config_backups.back_up,
     )
 
     window = MainWindow(
         list_accounts=list_accounts,
         protected_folders=private_data_roots(),
+        check_folder=lambda folder, direction, others: check_sync_folder(
+            folder, direction, folder_rules, others=others, may_be_missing=True
+        ),
         can_revoke=disconnection.can_revoke,
         active_accounts=lambda: sync.active(list_accounts()),
         stoppable_accounts=lambda: [
@@ -202,9 +263,35 @@ def main() -> int:
     )
 
     def save_account(profile: AccountProfile, client: OAuthClient | None) -> None:
+        folder = profile.account.sync_target.local_path
         try:
+            # Created now, so the first run finds it (a missing folder is
+            # refused then: it may be a drive that is not mounted).
+            folder.mkdir(parents=True, exist_ok=True)
+            # Remembered, so a run notices when that drive is not mounted.
+            profile = replace(
+                profile,
+                account=replace(
+                    profile.account,
+                    sync_target=replace(
+                        profile.account.sync_target,
+                        mount_point=mount_point_of(folder.resolve()),
+                    ),
+                ),
+            )
+        except OSError as error:
+            QMessageBox.critical(
+                window,
+                window.tr("Account not saved"),
+                window.tr("The folder {folder} could not be created: {error}").format(
+                    folder=folder, error=error.strerror or error
+                ),
+            )
+            return
+        try:
+            config_backups.back_up(f"before adding account '{profile.display_name}'")
             accounts.save(profile)
-        except AccountStorageError as error:
+        except (AccountStorageError, ConfigurationBackupError) as error:
             QMessageBox.critical(window, window.tr("Account not saved"), str(error))
             return
         if client is not None:
@@ -294,6 +381,7 @@ def main() -> int:
             QMessageBox.warning(window, window.tr("Account not removed"), str(error))
             return
         scheduler.disable(profile.id)
+        start_after_first_run.discard(profile.id)
         window.statusBar().showMessage(
             window.tr(
                 "Account '{name}' removed. Its files were kept in {folder}."
@@ -312,26 +400,65 @@ def main() -> int:
         window.statusBar().showMessage(status_message(name, status))
 
     asked_to_reconcile: set[AccountId] = set()
+    # Accounts already asked whether to delete past their limit (D23).
+    asked_past_limit: set[AccountId] = set()
+
+    def emptied_on_purpose(profile: AccountProfile, error: EmptyFolderError) -> bool:
+        """Ask whether an emptied folder may be synchronized (deleting online)."""
+        answer = QMessageBox.warning(
+            window,
+            window.tr("Folder emptied?"),
+            window.tr(
+                "{error}\n\nIf you emptied it on purpose, synchronizing deletes "
+                "the same files from the cloud as well. Synchronize '{name}' "
+                "anyway?"
+            ).format(error=error, name=profile.display_name),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return False
+        empty_folders.accept_empty(profile.account)
+        return True
 
     def sync_now(profile: AccountProfile) -> None:
-        # Asked for by the user: a needed reconciliation is offered again.
+        # Asked for by the user: a needed reconciliation is offered again,
+        # as is a run past the deletion limit.
         asked_to_reconcile.discard(profile.id)
+        asked_past_limit.discard(profile.id)
         try:
             sync.sync_now(profile.account)
+        except EmptyFolderError as error:
+            if emptied_on_purpose(profile, error):
+                sync_now(profile)
         except ApplicationError as error:
             QMessageBox.warning(window, window.tr("Cannot synchronize"), str(error))
+
+    # Continuous accounts asked to start: if their first two-way run has to
+    # be confirmed first, they start once it has completed.
+    start_after_first_run: set[AccountId] = set()
 
     def start_sync(profile: AccountProfile) -> None:
         asked_to_reconcile.discard(profile.id)
+        asked_past_limit.discard(profile.id)
         try:
             if has_continuous_mode(profile.provider):
+                start_after_first_run.add(profile.id)
                 sync.start(profile.account)
             else:
                 scheduler.enable(profile.account)
+        except EmptyFolderError as error:
+            start_after_first_run.discard(profile.id)
+            if emptied_on_purpose(profile, error):
+                start_sync(profile)
         except ApplicationError as error:
             QMessageBox.warning(window, window.tr("Cannot synchronize"), str(error))
 
-    direction_change = DirectionChange(repository=accounts, status_of=sync.status)
+    direction_change = DirectionChange(
+        repository=accounts,
+        status_of=sync.status,
+        back_up=config_backups.back_up,
+    )
 
     def change_direction(
         profile: AccountProfile, direction: str, confirmed: bool
@@ -357,7 +484,9 @@ def main() -> int:
             # new one right away rather than at the next synchronization.
             sign_in(updated)
 
-    interval_change = IntervalChange(repository=accounts)
+    interval_change = IntervalChange(
+        repository=accounts, back_up=config_backups.back_up
+    )
 
     def change_interval(profile: AccountProfile, seconds: int) -> None:
         try:
@@ -374,7 +503,27 @@ def main() -> int:
             message.format(name=updated.display_name, minutes=seconds // 60)
         )
 
+    deletion_limit_change = DeletionLimitChange(
+        repository=accounts, back_up=config_backups.back_up
+    )
+
+    def change_deletion_limit(profile: AccountProfile, limit: int) -> None:
+        try:
+            updated = deletion_limit_change.change(profile, limit)
+        except (ApplicationError, AccountStorageError) as error:
+            QMessageBox.warning(
+                window, window.tr("Deletion limit not changed"), str(error)
+            )
+            return
+        message = window.tr("'{name}' now stops above {limit} deletions.").format(
+            name=updated.display_name, limit=limit
+        )
+        if sync.status(updated.account).is_active:
+            message += " " + window.tr("This applies the next time it starts.")
+        window.statusBar().showMessage(message)
+
     def stop_sync(profile: AccountProfile) -> None:
+        start_after_first_run.discard(profile.id)
         scheduler.disable(profile.id)
         sync.stop(profile.account)
 
@@ -401,6 +550,11 @@ def main() -> int:
             profiles = accounts.list_all()
         except AccountStorageError:
             return
+        start_after_first_run.update(
+            profile.id
+            for profile in profiles
+            if profile.start_automatically and profile.provider in continuous
+        )
         failures = sync.start_automatically(profiles, providers=continuous)
         for account_id, error in failures.items():
             log.warning("Account %s did not start: %s", account_id, error)
@@ -450,6 +604,12 @@ def main() -> int:
         if profile is None:
             return
         dialog = ReconciliationDialog(profile, default_backup_root(), parent=window)
+        # A dry run first (FR-07): the dialog shows what would change and
+        # allows starting only once it has answered.
+        try:
+            dialog.preview_started(sync.preview(profile.account, dialog.show_preview))
+        except ApplicationError as error:
+            dialog.show_preview(PreviewFailure(str(error)))
         accepted = dialog.exec() == ReconciliationDialog.DialogCode.Accepted
         confirmed = dialog.confirmed
         dialog.deleteLater()
@@ -459,6 +619,56 @@ def main() -> int:
             sync.reconcile(profile.account, confirmed=True)
         except ApplicationError as error:
             QMessageBox.warning(window, window.tr("Cannot synchronize"), str(error))
+            return
+        first_runs.add(profile.id)
+
+    def offer_deletion_past_limit(status: SyncStatus) -> None:
+        """Ask whether a run stopped at the deletion limit may delete anyway,
+        and run once past it only if confirmed (D23)."""
+        if not status.deletion_limit_exceeded or status.account_id in asked_past_limit:
+            return
+        asked_past_limit.add(status.account_id)
+        try:
+            profile = accounts.get(status.account_id)
+        except AccountStorageError:
+            return
+        if profile is None:
+            return
+        dialog = DeletionPastLimitDialog(
+            profile, status.error_message or "", default_backup_root(), parent=window
+        )
+        accepted = dialog.exec() == DeletionPastLimitDialog.DialogCode.Accepted
+        confirmed = dialog.confirmed
+        dialog.deleteLater()
+        if not (accepted and confirmed):
+            return
+        try:
+            sync.sync_past_deletion_limit(profile.account, confirmed=True)
+        except ApplicationError as error:
+            QMessageBox.warning(window, window.tr("Cannot synchronize"), str(error))
+            return
+        # A continuous account starts again (with the limit) afterwards.
+        first_runs.add(profile.id)
+
+    # Confirmed first two-way runs (and runs past the deletion limit) going
+    # on, to start continuous ones after.
+    first_runs: set[AccountId] = set()
+
+    def start_after_confirmed_first_run(status: SyncStatus) -> None:
+        if status.account_id not in first_runs or status.is_active:
+            return
+        first_runs.discard(status.account_id)
+        if (
+            status.state is not SyncState.STOPPED
+            or status.account_id not in start_after_first_run
+        ):
+            return
+        try:
+            profile = accounts.get(status.account_id)
+        except AccountStorageError:
+            return
+        if profile is not None:
+            start_sync(profile)
 
     # Engines report from inside process callbacks: ask from the event loop
     # instead, never from the middle of one.
@@ -467,6 +677,14 @@ def main() -> int:
     )
     status_listeners.append(
         lambda status: QTimer.singleShot(0, lambda: offer_reconciliation(status))
+    )
+    status_listeners.append(
+        lambda status: QTimer.singleShot(0, lambda: offer_deletion_past_limit(status))
+    )
+    status_listeners.append(
+        lambda status: QTimer.singleShot(
+            0, lambda: start_after_confirmed_first_run(status)
+        )
     )
 
     window.account_created.connect(save_account)
@@ -477,6 +695,7 @@ def main() -> int:
     window.quit_requested.connect(quit_gracefully)
     window.direction_change_requested.connect(change_direction)
     window.interval_change_requested.connect(change_interval)
+    window.deletion_limit_change_requested.connect(change_deletion_limit)
     window.reauthentication_requested.connect(
         lambda profile: sign_in(profile, renew=True)
     )

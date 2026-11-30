@@ -77,6 +77,8 @@ def service(
     confdir = store.config_dir(account.id)
     confdir.mkdir(parents=True)
     (confdir / TOKEN_FILE_NAME).write_text("token")
+    # Past the confirmed first two-way run (tested on its own elsewhere).
+    store.mark_two_way_ready(account.id, account.sync_target.local_path)
 
     yield SyncService(factory.get), account
     runner.shutdown(grace_period=1)

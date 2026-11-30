@@ -84,3 +84,12 @@ def test_stored_enum_values_never_change(
     member: ProviderType | SyncDirection, value: str
 ) -> None:
     assert member.value == value
+
+
+def test_a_recorded_mount_point_must_be_absolute() -> None:
+    with pytest.raises(DomainValidationError, match="Mount point"):
+        SyncTarget(
+            local_path=Path("/home/u/Drive"),
+            remote_path=PurePosixPath("/"),
+            mount_point=Path("relative"),
+        )

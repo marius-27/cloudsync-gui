@@ -6,12 +6,19 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
-from cloudsync_gui.domain.contracts import ReconcilingProvider
+from cloudsync_gui.domain.contracts import (
+    CancelPreview,
+    ForcingProvider,
+    PreviewCallback,
+    PreviewingProvider,
+    ReconcilingProvider,
+)
 from cloudsync_gui.domain.models import (
     AccountId,
     CloudAccount,
     EngineInfo,
     OAuthClient,
+    PreviewFailure,
     ProviderType,
     SyncDirection,
     SyncState,
@@ -29,6 +36,7 @@ from cloudsync_gui.infrastructure.processes import (
     ProcessHandle,
     ProcessResult,
     ProcessRunner,
+    ProcessSpec,
 )
 from cloudsync_gui.infrastructure.processes.inspection import (
     ProcessLister,
@@ -41,9 +49,14 @@ from cloudsync_gui.infrastructure.providers.google_drive.backups import (
     restore_interrupted,
 )
 from cloudsync_gui.infrastructure.providers.google_drive.bisync import (
+    ACCESS_CHECK_FILE,
     DEFAULT_MAX_LOCK_MINUTES,
+    BisyncPolicy,
+    access_check_ready,
+    ensure_access_check_file,
     forget_reconciliation,
     is_reconciled,
+    mark_access_check_ready,
     mark_reconciled,
     remove_stale_locks,
     sign_in_fingerprint,
@@ -55,6 +68,7 @@ from cloudsync_gui.infrastructure.providers.google_drive.commands import (
 from cloudsync_gui.infrastructure.providers.google_drive.config import (
     DriveScope,
     DriveSettings,
+    RcloneAccountFiles,
     RcloneConfigStore,
 )
 from cloudsync_gui.infrastructure.providers.google_drive.detection import (
@@ -65,7 +79,10 @@ from cloudsync_gui.infrastructure.providers.google_drive.instances import (
     transfers_using,
 )
 from cloudsync_gui.infrastructure.providers.google_drive.output import (
+    AccessFailure,
+    DryRunReader,
     MassDeletion,
+    access_failure,
     conflict_name,
     is_authentication_failure,
     lock_found,
@@ -121,12 +138,38 @@ ONLINE = "in Google Drive"
 
 NOT_TWO_WAY = "Only two-way accounts have a first, full synchronization."
 
+NOTHING_TO_FORCE = (
+    "Only two-way synchronizations delete files, so only they can stop at the "
+    "deletion limit."
+)
+
 LOCK_FILE_NAME = ".cloudsync.lock"
 """Held in the account's configuration directory while rclone transfers."""
 
 STOP_GRACE_PERIOD = 10.0
 """Seconds ``rclone copy`` gets to exit by itself. On SIGTERM v1.76.0 exits
 at once and deletes its unfinished ``.partial`` file, so this is plenty."""
+
+CHECK_FILE_MISSING_HERE = (
+    "The check file {file} is missing from the folder {local} on this "
+    "computer, so nothing was synchronized: is it the right folder? If you "
+    "deleted the file, copy it back from the Google Drive folder {remote}."
+)
+FOLDER_EMPTY_HERE = (
+    "The folder {local} on this computer is empty, so nothing was "
+    "synchronized: synchronizing would delete every file in Google Drive. Is "
+    "it the right folder, and is its drive mounted?"
+)
+FOLDER_EMPTY_ONLINE = (
+    "The Google Drive folder {remote} is empty, so nothing was synchronized: "
+    "synchronizing would delete every file here. Was the folder moved, "
+    "renamed or emptied online?"
+)
+CHECK_FILE_MISSING_ONLINE = (
+    "The check file {file} is missing from the Google Drive folder {remote}, "
+    "so nothing was synchronized: was the folder moved, renamed or emptied "
+    "online? If you deleted the file, copy it back from {local}."
+)
 
 TWO_WAY_STOP_GRACE_PERIOD = 60.0
 """Seconds ``rclone bisync`` gets to exit by itself.
@@ -199,6 +242,30 @@ def settings_for(
     return DriveSettings.with_client(scope, client)
 
 
+@dataclass(frozen=True, slots=True)
+class _Refusal:
+    """Why a run (or its preview) cannot start."""
+
+    message: str
+    sign_in_required: bool = False
+    reconciliation_required: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _Plan:
+    """A run that may start: its command and what it needs afterwards."""
+
+    spec: ProcessSpec
+    files: RcloneAccountFiles
+    operation: _Operation
+    backup_dir: Path | None
+    workdir: Path | None
+    sign_in: str | None
+    carries_check_file: bool = False
+    """A two-way run that still has to copy the check file to the other
+    side: the first run, or the first one since the check was introduced."""
+
+
 @dataclass(slots=True)
 class _Run:
     """A transfer in progress for one account."""
@@ -216,12 +283,14 @@ class _Run:
     """The sign-in the two-way run's listings belong to."""
     sign_in_lost: bool = False
     mass_deletion: MassDeletion | None = None
+    access: AccessFailure | None = None
     state_lost: bool = False
     locked: bool = False
+    carries_check_file: bool = False
     conflicts: list[str] = field(default_factory=list)
 
 
-class GoogleDriveProvider(ReconcilingProvider):
+class GoogleDriveProvider(ReconcilingProvider, PreviewingProvider, ForcingProvider):
     """Runs rclone for Google Drive accounts.
 
     rclone has no continuous monitor mode like the OneDrive client: every
@@ -304,6 +373,62 @@ class GoogleDriveProvider(ReconcilingProvider):
         """
         self._run(account, reconcile=True)
 
+    def sync_past_deletion_limit(self, account: CloudAccount) -> None:
+        """One two-way run with ``bisync --force`` (D23), confirmed by the user.
+
+        Only two-way runs delete, so only they can stop at the limit; for
+        other accounts nothing is started. Files deleted here are moved to
+        the run's backup folder, files deleted in Drive go to its trash.
+        """
+        self._run(account, force=True)
+
+    def preview(self, account: CloudAccount, on_done: PreviewCallback) -> CancelPreview:
+        """Dry-run the next run (``--dry-run``): what it would transfer.
+
+        The same checks and the same command as the real run, holding the
+        account's lock meanwhile. The status is left alone; rclone writes
+        nothing but its ``*-dry`` listings. A problem found before rclone
+        starts is reported to ``on_done`` at once.
+        """
+        prepared = self._prepare(account, reconcile=None)
+        if isinstance(prepared, _Refusal):
+            on_done(PreviewFailure(prepared.message))
+            return lambda: None
+        claimed = self._claim(prepared)
+        if isinstance(claimed, _Refusal):
+            on_done(PreviewFailure(claimed.message))
+            return lambda: None
+
+        towards = {DOWNLOAD: "local", UPLOAD: "online"}.get(prepared.operation)
+        reader = DryRunReader(towards)
+        cancelled = False
+
+        def finished(result: ProcessResult) -> None:
+            claimed.release()
+            if cancelled:
+                return
+            if result.succeeded:
+                on_done(reader.result())
+                return
+            details = result.error_output[-1] if result.error_output else ""
+            on_done(PreviewFailure(f"The dry run did not complete. {details}".strip()))
+
+        _log.info(
+            "Previewing the Google Drive %s for %s", prepared.operation.name, account.id
+        )
+        handle = self._runner.start(
+            replace(prepared.spec, arguments=(*prepared.spec.arguments, "--dry-run")),
+            on_output=lambda line: reader.feed(line.text),
+            on_finished=finished,
+        )
+
+        def cancel() -> None:
+            nonlocal cancelled
+            cancelled = True
+            handle.stop(grace_period=self._stop_grace_period)
+
+        return cancel
+
     def stop_sync(self, account: CloudAccount) -> None:
         """Ask a running transfer to stop; it is killed after a grace period."""
         run = self._runs.get(account.id)
@@ -319,65 +444,111 @@ class GoogleDriveProvider(ReconcilingProvider):
         )
         run.handle.stop(grace_period=grace)
 
-    def _run(self, account: CloudAccount, *, reconcile: bool = False) -> None:
+    def _run(
+        self, account: CloudAccount, *, reconcile: bool = False, force: bool = False
+    ) -> None:
         status = self.get_status(account)
         if status.is_active:
             return
         self._book.set(status.transition_to(SyncState.STARTING))
 
+        prepared = self._prepare(account, reconcile=reconcile, force=force)
+        if isinstance(prepared, _Refusal):
+            self._refuse(account, prepared)
+            return
+        claimed = self._claim(prepared)
+        if isinstance(claimed, _Refusal):
+            self._refuse(account, claimed)
+            return
+        if prepared.carries_check_file:
+            # Copied to the other side by this run; checked from then on.
+            try:
+                ensure_access_check_file(account.sync_target.local_path)
+            except OSError as error:
+                claimed.release()
+                self._refuse(
+                    account, _Refusal(f"Could not create the check file: {error}")
+                )
+                return
+        operation = prepared.operation
+        _log.info("Starting the Google Drive %s for %s", operation.name, account.id)
+        self._book.set(self.get_status(account).transition_to(SyncState.SYNCING))
+        handle = self._runner.start(
+            prepared.spec,
+            on_output=lambda line: self._on_output(account.id, line),
+            on_finished=lambda result: self._on_finished(account.id, result),
+        )
+        self._runs[account.id] = _Run(
+            handle,
+            claimed,
+            account,
+            operation,
+            prepared.backup_dir,
+            prepared.workdir,
+            prepared.sign_in,
+            carries_check_file=prepared.carries_check_file,
+        )
+
+    def _refuse(self, account: CloudAccount, refusal: _Refusal) -> None:
+        self._book.fail(
+            account.id,
+            refusal.message,
+            sign_in_required=refusal.sign_in_required,
+            reconciliation_required=refusal.reconciliation_required,
+        )
+
+    def _prepare(
+        self, account: CloudAccount, *, reconcile: bool | None, force: bool = False
+    ) -> _Plan | _Refusal:
+        """Check everything a run needs and build its command.
+
+        ``reconcile`` None: the run that would come next (the first two-way
+        run if it is still to be confirmed), for a preview.
+        """
         direction = account.sync_target.direction
         two_way = direction is SyncDirection.BIDIRECTIONAL
-        if reconcile and not two_way:
-            self._book.fail(account.id, NOT_TWO_WAY)
-            return
+        if reconcile is True and not two_way:
+            return _Refusal(NOT_TWO_WAY)
+        if force and not two_way:
+            return _Refusal(NOTHING_TO_FORCE)
 
         detection = self._detection_result()
         if detection.executable is None or not detection.info.usable:
             reason = detection.info.unsupported_reason
-            self._book.fail(account.id, reason or "rclone is missing or unsupported.")
-            return
+            return _Refusal(reason or "rclone is missing or unsupported.")
 
         # Checked again here, not only in the wizard: the accounts file can
         # be edited by hand, and a download into ~/.config would overwrite
         # the settings of other programs.
         local_folder = account.sync_target.local_path
         if touches_private_data(local_folder, self._protected_folders):
-            self._book.fail(
-                account.id,
+            return _Refusal(
                 "The local folder holds or is inside private settings and "
                 "sign-in data, which must never be synchronized.",
             )
-            return
 
         try:
             self._config_store.write(account.id, settings_for(account))
             signed_in = self._config_store.has_token(account.id)
         except (OSError, ValueError) as error:
-            self._book.fail(account.id, f"Could not write the configuration: {error}")
-            return
+            return _Refusal(f"Could not write the configuration: {error}")
 
         if not signed_in:
-            self._book.fail(
-                account.id, "This account is not signed in yet.", sign_in_required=True
-            )
-            return
+            return _Refusal("This account is not signed in yet.", sign_in_required=True)
 
         if direction is not SyncDirection.DOWNLOAD_ONLY and not local_folder.is_dir():
             # An unmounted disk or a deleted folder: nothing to upload, and
             # rclone would only fail later with a vaguer message. A two-way
             # run would even download everything into a new, empty folder.
-            self._book.fail(
-                account.id,
+            return _Refusal(
                 UPLOAD.missing_source.format(local=local_folder),
             )
-            return
 
         try:
             files = self._config_store.files(account.id)
         except OSError as error:
             # E.g. the keyring holding the configuration password is locked.
-            self._book.fail(account.id, str(error))
-            return
+            return _Refusal(str(error))
 
         builder = GoogleDriveCommandBuilder(detection.executable)
         remote_folder = account.sync_target.remote_path
@@ -388,30 +559,25 @@ class GoogleDriveProvider(ReconcilingProvider):
                 refresh_token = self._config_store.refresh_token(account.id)
                 workdir = self._config_store.prepare_workdir(account.id)
             except (OSError, ValueError) as error:
-                self._book.fail(
-                    account.id, f"Could not prepare the synchronization: {error}"
-                )
-                return
+                return _Refusal(f"Could not prepare the synchronization: {error}")
             if refresh_token is None:
                 # Without it rclone cannot stay signed in, and the listings
                 # could not be tied to this sign-in.
-                self._book.fail(
-                    account.id,
+                return _Refusal(
                     "The Google sign-in of this account is incomplete. Sign in again.",
                     sign_in_required=True,
                 )
-                return
             sign_in = sign_in_fingerprint(refresh_token)
             reconciled = is_reconciled(
                 workdir, local_folder, remote_spec(remote_folder), sign_in
             )
+            if reconcile is None:
+                reconcile = not reconciled
             if not reconcile and not reconciled:
-                self._book.fail(
-                    account.id,
+                return _Refusal(
                     RECONCILIATION_REQUIRED,
                     reconciliation_required=True,
                 )
-                return
 
         if direction is SyncDirection.UPLOAD_ONLY:
             operation = UPLOAD
@@ -420,6 +586,7 @@ class GoogleDriveProvider(ReconcilingProvider):
         else:
             operation = RECONCILE if reconcile else TWO_WAY
         backup_dir: Path | None = None
+        carries_check_file = False
         try:
             if direction is SyncDirection.UPLOAD_ONLY:
                 spec = builder.upload(files, local_folder, remote_folder)
@@ -432,31 +599,53 @@ class GoogleDriveProvider(ReconcilingProvider):
                         files, remote_folder, local_folder, backup_dir
                     )
                 else:
-                    build = builder.reconcile if reconcile else builder.bisync
-                    spec = build(
-                        files,
-                        local_folder,
-                        remote_folder,
-                        workdir=workdir,
-                        local_backup_dir=backup_dir,
-                    )
+                    policy = BisyncPolicy(max_delete_percent=account.deletion_limit)
+                    if reconcile:
+                        carries_check_file = True
+                        spec = builder.reconcile(
+                            files,
+                            local_folder,
+                            remote_folder,
+                            workdir=workdir,
+                            local_backup_dir=backup_dir,
+                            policy=policy,
+                        )
+                    else:
+                        carries_check_file = not access_check_ready(workdir)
+                        spec = builder.bisync(
+                            files,
+                            local_folder,
+                            remote_folder,
+                            workdir=workdir,
+                            local_backup_dir=backup_dir,
+                            policy=policy,
+                            check_access=not carries_check_file,
+                            force=force,
+                        )
         except (OSError, ValueError) as error:
-            self._book.fail(
-                account.id, f"Could not prepare the {operation.name}: {error}"
-            )
-            return
+            return _Refusal(f"Could not prepare the {operation.name}: {error}")
 
+        return _Plan(
+            spec=spec,
+            files=files,
+            operation=operation,
+            backup_dir=backup_dir,
+            workdir=workdir,
+            sign_in=sign_in,
+            carries_check_file=carries_check_file,
+        )
+
+    def _claim(self, prepared: _Plan) -> Lock | _Refusal:
+        """Take the account's lock, unless another rclone works on it."""
+        files, workdir = prepared.files, prepared.workdir
         try:
             lock = try_lock(files.config_file.parent / LOCK_FILE_NAME)
         except OSError as error:
-            self._book.fail(account.id, f"Could not lock the account: {error}")
-            return
+            return _Refusal(f"Could not lock the account: {error}")
         if lock is None:
-            self._book.fail(
-                account.id,
+            return _Refusal(
                 "This account is being synchronized by another CloudSync GUI window.",
             )
-            return
 
         # Checked while holding the account's lock, so no other window of
         # this application can start an rclone for the account meanwhile.
@@ -472,13 +661,11 @@ class GoogleDriveProvider(ReconcilingProvider):
         )
         if others:
             lock.release()
-            self._book.fail(
-                account.id,
+            return _Refusal(
                 f"Another rclone process ({others[0].pid}) is already transferring "
                 "this account's files, perhaps one left running by an earlier "
                 "session. Stop it before synchronizing.",
             )
-            return
         if workdir is not None and processes is not None:
             # No bisync can be running on this account now: any lock file
             # left in its state is from a run that was killed or crashed.
@@ -486,17 +673,7 @@ class GoogleDriveProvider(ReconcilingProvider):
                 remove_stale_locks(workdir)
             except OSError as error:
                 _log.warning("Could not remove a stale bisync lock: %s", error)
-
-        _log.info("Starting the Google Drive %s for %s", operation.name, account.id)
-        self._book.set(self.get_status(account).transition_to(SyncState.SYNCING))
-        handle = self._runner.start(
-            spec,
-            on_output=lambda line: self._on_output(account.id, line),
-            on_finished=lambda result: self._on_finished(account.id, result),
-        )
-        self._runs[account.id] = _Run(
-            handle, lock, account, operation, backup_dir, workdir, sign_in
-        )
+        return lock
 
     def _on_output(self, account_id: AccountId, line: OutputLine) -> None:
         """Remember what the run reports: only its last lines reach the end."""
@@ -515,6 +692,9 @@ class GoogleDriveProvider(ReconcilingProvider):
             run.state_lost = True
         if lock_found(line.text):
             run.locked = True
+        access = access_failure(line.text)
+        if access is not None:
+            run.access = access
 
     def _on_finished(self, account_id: AccountId, result: ProcessResult) -> None:
         run = self._runs.pop(account_id, None)
@@ -562,6 +742,16 @@ class GoogleDriveProvider(ReconcilingProvider):
                         )
                     )
                     return
+            if (
+                run is not None
+                and run.operation is TWO_WAY
+                and run.carries_check_file
+                and run.workdir is not None
+            ):
+                try:
+                    mark_access_check_ready(run.workdir)
+                except OSError as error:
+                    _log.error("Could not record the check file: %s", error)
             self._book.set(SyncStatus(account_id=account_id, last_sync_at=now))
             return
 
@@ -576,6 +766,7 @@ class GoogleDriveProvider(ReconcilingProvider):
             map(is_authentication_failure, result.error_output)
         )
         reconciliation_required = False
+        deletion_limit_exceeded = False
         if sign_in_required:
             message = SIGN_IN_EXPIRED
         elif run is not None and run.state_lost and run.workdir is not None:
@@ -587,8 +778,26 @@ class GoogleDriveProvider(ReconcilingProvider):
                 _log.error("Could not drop the reconciliation marker: %s", error)
         elif run is not None and run.locked:
             message = LOCKED_BY_EARLIER_RUN
+        elif run is not None and run.access is not None:
+            access = run.access
+            if access.side_empty:
+                template = (
+                    FOLDER_EMPTY_HERE
+                    if not access.found_locally
+                    else FOLDER_EMPTY_ONLINE
+                )
+            elif not access.found_locally:
+                template = CHECK_FILE_MISSING_HERE
+            else:
+                template = CHECK_FILE_MISSING_ONLINE
+            message = template.format(
+                file=ACCESS_CHECK_FILE,
+                local=run.account.sync_target.local_path,
+                remote=run.account.sync_target.remote_path,
+            )
         elif run is not None and run.mass_deletion is not None:
             deletion = run.mass_deletion
+            deletion_limit_exceeded = True
             message = MASS_DELETION.format(
                 count=deletion.count,
                 total=deletion.total,
@@ -608,6 +817,7 @@ class GoogleDriveProvider(ReconcilingProvider):
                     message,
                     sign_in_required=sign_in_required,
                     reconciliation_required=reconciliation_required,
+                    deletion_limit_exceeded=deletion_limit_exceeded,
                 )
             )
         else:
@@ -618,6 +828,7 @@ class GoogleDriveProvider(ReconcilingProvider):
                     error_message=message,
                     sign_in_required=sign_in_required,
                     reconciliation_required=reconciliation_required,
+                    deletion_limit_exceeded=deletion_limit_exceeded,
                 )
             )
 

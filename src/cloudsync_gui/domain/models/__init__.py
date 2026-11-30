@@ -17,15 +17,32 @@ from cloudsync_gui.domain.models.direction_change import (
     needs_confirmation,
 )
 from cloudsync_gui.domain.models.engine import EngineInfo
+from cloudsync_gui.domain.models.folders import (
+    REMOVABLE_MEDIA_FOLDERS,
+    SYSTEM_FOLDERS,
+    TEMPORARY_FOLDERS,
+    FolderChecker,
+    FolderIssue,
+    FolderProblem,
+    FolderRules,
+)
 from cloudsync_gui.domain.models.oauth_client import (
     GOOGLE_CLIENT_ID_SUFFIX,
     OAuthClient,
+)
+from cloudsync_gui.domain.models.preview import (
+    PreviewAction,
+    PreviewFailure,
+    PreviewTally,
+    SyncPreview,
 )
 from cloudsync_gui.domain.models.profile import AccountProfile, new_account_id
 from cloudsync_gui.domain.models.provider import (
     DEFAULT_SYNC_INTERVAL,
     MAXIMUM_SYNC_INTERVAL,
     ProviderType,
+    default_deletion_limit,
+    deletion_limit_range,
     minimum_sync_interval,
 )
 from cloudsync_gui.domain.models.scheduling import (
@@ -52,6 +69,9 @@ __all__ = [
     "GOOGLE_CLIENT_ID_SUFFIX",
     "MAXIMUM_SYNC_INTERVAL",
     "MAX_PARALLEL_RUNS",
+    "REMOVABLE_MEDIA_FOLDERS",
+    "SYSTEM_FOLDERS",
+    "TEMPORARY_FOLDERS",
     "AccountId",
     "AccountProfile",
     "CloudAccount",
@@ -59,7 +79,14 @@ __all__ = [
     "CredentialKind",
     "DirectionChangeRisk",
     "EngineInfo",
+    "FolderChecker",
+    "FolderIssue",
+    "FolderProblem",
+    "FolderRules",
     "OAuthClient",
+    "PreviewAction",
+    "PreviewFailure",
+    "PreviewTally",
     "ProviderType",
     "RetryPolicy",
     "RiskLevel",
@@ -67,9 +94,12 @@ __all__ = [
     "Secret",
     "StorageUsage",
     "SyncDirection",
+    "SyncPreview",
     "SyncState",
     "SyncStatus",
     "SyncTarget",
+    "default_deletion_limit",
+    "deletion_limit_range",
     "direction_change_risks",
     "has_continuous_mode",
     "is_safe_account_id",

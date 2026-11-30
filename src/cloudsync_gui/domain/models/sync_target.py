@@ -33,11 +33,24 @@ class SyncTarget:
     interval_seconds: int = DEFAULT_SYNC_INTERVAL
     """How often the cloud is checked for changes. Local changes are sent as
     soon as they are noticed, where the engine can watch the folder."""
+    deletion_limit: int | None = None
+    """Above how many deletions a run stops before deleting anything; its
+    unit depends on the service (see :func:`deletion_limit_range`). None:
+    the service's default."""
+    mount_point: Path | None = None
+    """Where the filesystem holding the folder was mounted when the account
+    was added (e.g. ``/run/media/u/USB``). If the folder is no longer on it,
+    that drive is not mounted and nothing may run. None: not recorded
+    (accounts added before this was kept)."""
 
     def __post_init__(self) -> None:
         if not self.local_path.is_absolute():
             raise DomainValidationError(
                 f"Local path must be absolute: {self.local_path}"
+            )
+        if self.mount_point is not None and not self.mount_point.is_absolute():
+            raise DomainValidationError(
+                f"Mount point must be absolute: {self.mount_point}"
             )
         if not self.remote_path.is_absolute():
             raise DomainValidationError(

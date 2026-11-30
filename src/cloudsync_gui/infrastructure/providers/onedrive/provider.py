@@ -2,16 +2,24 @@
 
 import logging
 from collections.abc import Callable, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
-from cloudsync_gui.domain.contracts import CloudProvider
+from cloudsync_gui.domain.contracts import (
+    CancelPreview,
+    ForcingProvider,
+    PreviewCallback,
+    PreviewingProvider,
+    ReconcilingProvider,
+)
 from cloudsync_gui.domain.models import (
     AccountId,
     CloudAccount,
     EngineInfo,
+    PreviewFailure,
     ProviderType,
+    SyncDirection,
     SyncState,
     SyncStatus,
     paths_overlap,
@@ -46,9 +54,11 @@ from cloudsync_gui.infrastructure.providers.onedrive.instances import (
     sync_dir_of,
 )
 from cloudsync_gui.infrastructure.providers.onedrive.output import (
+    DryRunReader,
     OneDriveEvent,
     classify_line,
     is_authentication_failure,
+    is_big_delete,
     is_resync_request,
 )
 from cloudsync_gui.infrastructure.providers.statuses import StatusBook, StatusListener
@@ -74,6 +84,20 @@ RESYNC_REQUIRED = (
     "be confirmed first; this will be possible in a later version."
 )
 
+FIRST_TWO_WAY_REQUIRED = (
+    "The first two-way synchronization of this account merges this computer's "
+    "folder with OneDrive: every file found on only one side is copied to the "
+    "other. It starts only once you have confirmed it."
+)
+
+DELETION_LIMIT_REACHED = (
+    "OneDrive stopped without deleting anything online: a folder removed from "
+    "this computer holds more items than this account's deletion limit, and "
+    "they would have been deleted from OneDrive as well. This protects against "
+    "a folder that was deleted or not mounted by mistake. Check the folder "
+    "before synchronizing again."
+)
+
 type CommandChoice = Callable[[OneDriveCommandBuilder, Path], ProcessSpec]
 """Which client command a run uses: continuous monitor or a single sync."""
 
@@ -88,16 +112,29 @@ type Detector = Callable[[], ClientDetection]
 type Clock = Callable[[], datetime]
 
 
+@dataclass(frozen=True, slots=True)
+class _Refusal:
+    """Why a run (or its preview) cannot start."""
+
+    message: str
+    sign_in_required: bool = False
+    reconciliation_required: bool = False
+
+
 def utc_now() -> datetime:
     """The current time, timezone-aware as the domain requires."""
     return datetime.now(UTC)
 
 
-class OneDriveProvider(CloudProvider):
+class OneDriveProvider(ReconcilingProvider, PreviewingProvider, ForcingProvider):
     """Runs one ``onedrive --monitor`` process per account.
 
     Translates the generic CloudProvider calls into configuration files and
     client commands, and keeps a SyncStatus for every account it handles.
+
+    A two-way account's first synchronization merges both sides. It runs
+    only through :meth:`reconcile`, once the user has confirmed it (FR-07);
+    until it has completed, other runs report ``reconciliation_required``.
     """
 
     def __init__(
@@ -131,8 +168,13 @@ class OneDriveProvider(CloudProvider):
         self._processes: dict[AccountId, ProcessHandle] = {}
         self._sign_in_lost: set[AccountId] = set()
         self._resync_requested: set[AccountId] = set()
+        self._stopped_at_limit: set[AccountId] = set()
+        """Accounts whose client refused to delete above the limit."""
         self._in_cycle: set[AccountId] = set()
         """Accounts in a monitor cycle the client reports the end of."""
+        self._reconciling: dict[AccountId, Path] = {}
+        """Accounts running their confirmed first two-way synchronization,
+        with the folder it is made for."""
         self._quiet_timers: dict[AccountId, Cancel] = {}
         """For activity between cycles, which has no end message."""
 
@@ -169,75 +211,182 @@ class OneDriveProvider(CloudProvider):
         """
         self._run(account, lambda builder, confdir: builder.sync_once(confdir))
 
-    def _run(self, account: CloudAccount, command: CommandChoice) -> None:
+    def reconcile(self, account: CloudAccount) -> None:
+        """Run the confirmed first two-way synchronization: ``--sync`` once.
+
+        Nothing is deleted on either side (the client has no record of
+        earlier files yet). Where the same file differs, the OneDrive
+        version is kept and the local one is preserved beside it as
+        ``name-computer-safeBackup-1.ext`` (the client's ``safeBackup``).
+        Once it completes, regular runs and the monitor may follow.
+        """
+        self._run(
+            account,
+            lambda builder, confdir: builder.sync_once(confdir),
+            reconcile=True,
+        )
+
+    def sync_past_deletion_limit(self, account: CloudAccount) -> None:
+        """Run ``onedrive --sync --force`` once (D23), confirmed by the user.
+
+        The client then carries out the deletions above
+        ``classify_as_big_delete`` that stopped the last run. Items deleted
+        online go to the OneDrive recycle bin, local ones to the desktop's
+        trash (D24). A continuous account is started again afterwards by
+        the application, without ``--force``.
+        """
+        self._run(
+            account,
+            lambda builder, confdir: builder.sync_once(confdir, force=True),
+        )
+
+    def preview(self, account: CloudAccount, on_done: PreviewCallback) -> CancelPreview:
+        """Dry-run the next run (``--sync --dry-run``): what it would change.
+
+        For a two-way account whose first run is still to be confirmed,
+        that first run is previewed. The same checks as for a real run come
+        first, and the account's lock is held meanwhile; the client works on
+        a copy of its database, and the status is left alone.
+        """
+        prepared = self._prepare(account, reconcile=True)
+        if isinstance(prepared, _Refusal):
+            on_done(PreviewFailure(prepared.message))
+            return lambda: None
+        executable, config_dir = prepared
+        claimed = self._claim(account, config_dir)
+        if isinstance(claimed, _Refusal):
+            on_done(PreviewFailure(claimed.message))
+            return lambda: None
+
+        reader = DryRunReader()
+        cancelled = False
+
+        def finished(result: ProcessResult) -> None:
+            claimed.release()
+            if cancelled:
+                return
+            if result.succeeded:
+                on_done(reader.result())
+                return
+            details = result.error_output[-1] if result.error_output else ""
+            on_done(PreviewFailure(f"The dry run did not complete. {details}".strip()))
+
+        _log.info("Previewing OneDrive for %s", account.id)
+        handle = self._runner.start(
+            OneDriveCommandBuilder(executable).sync_once(config_dir, dry_run=True),
+            on_output=lambda line: reader.feed(line.text),
+            on_finished=finished,
+        )
+
+        def cancel() -> None:
+            nonlocal cancelled
+            cancelled = True
+            handle.stop(grace_period=self._stop_grace_period)
+
+        return cancel
+
+    def _run(
+        self, account: CloudAccount, command: CommandChoice, *, reconcile: bool = False
+    ) -> None:
         status = self.get_status(account)
         if status.is_active:
             return
         self._book.set(status.transition_to(SyncState.STARTING))
 
+        prepared = self._prepare(account, reconcile=reconcile)
+        if isinstance(prepared, _Refusal):
+            self._refuse(account, prepared)
+            return
+        executable, config_dir = prepared
+        lock = self._claim(account, config_dir)
+        if isinstance(lock, _Refusal):
+            self._refuse(account, lock)
+            return
+        self._locks[account.id] = lock
+
+        target = account.sync_target
+        spec = command(OneDriveCommandBuilder(executable), config_dir)
+        self._sign_in_lost.discard(account.id)
+        self._resync_requested.discard(account.id)
+        self._stopped_at_limit.discard(account.id)
+        if reconcile and target.direction is SyncDirection.BIDIRECTIONAL:
+            self._reconciling[account.id] = target.local_path
+        self._processes[account.id] = self._runner.start(
+            spec,
+            on_output=lambda line: self._on_output(account.id, line),
+            on_finished=lambda result: self._on_finished(account.id, result),
+        )
+
+    def _refuse(self, account: CloudAccount, refusal: _Refusal) -> None:
+        self._book.fail(
+            account.id,
+            refusal.message,
+            sign_in_required=refusal.sign_in_required,
+            reconciliation_required=refusal.reconciliation_required,
+        )
+
+    def _prepare(
+        self, account: CloudAccount, *, reconcile: bool
+    ) -> tuple[Path, Path] | _Refusal:
+        """Check everything a run needs and write its configuration.
+
+        Returns the client's executable and the account's configuration
+        directory, or why nothing may run. ``reconcile`` allows the first,
+        confirmed two-way run.
+        """
         detection = self._detection_result()
         if detection.executable is None or not detection.info.usable:
-            self._book.fail(
-                account.id, "The OneDrive client is missing or unsupported."
-            )
-            return
+            return _Refusal("The OneDrive client is missing or unsupported.")
 
         # Checked again here, not only in the wizard: the accounts file can
         # be edited by hand.
         if touches_private_data(
             account.sync_target.local_path, self._protected_folders
         ):
-            self._book.fail(
-                account.id,
+            return _Refusal(
                 "The local folder holds or is inside private settings and "
-                "sign-in data, which must never be uploaded.",
+                "sign-in data, which must never be uploaded."
             )
-            return
 
         try:
             written = self._config_store.write(
                 account.id, OneDriveConfig.for_account(account)
             )
         except (OSError, ValueError) as error:
-            self._book.fail(account.id, f"Could not write the configuration: {error}")
-            return
+            return _Refusal(f"Could not write the configuration: {error}")
 
         if written.resync_required:
-            self._book.fail(account.id, RESYNC_REQUIRED)
-            return
+            return _Refusal(RESYNC_REQUIRED)
         if not (written.config_dir / TOKEN_FILE_NAME).exists():
             # Starting the client now would make it wait for an interactive
             # login on a terminal the user cannot see.
-            self._book.fail(
-                account.id, "This account is not signed in yet.", sign_in_required=True
-            )
-            return
+            return _Refusal("This account is not signed in yet.", sign_in_required=True)
 
-        conflict = self._conflict(account, written.config_dir)
+        target = account.sync_target
+        if target.direction is not SyncDirection.BIDIRECTIONAL:
+            # After a one-way period both sides differ again: merging them
+            # must be confirmed anew.
+            self._config_store.forget_two_way(account.id)
+        elif not reconcile and not self._config_store.is_two_way_ready(
+            account.id, target.local_path
+        ):
+            return _Refusal(FIRST_TWO_WAY_REQUIRED, reconciliation_required=True)
+        return detection.executable, written.config_dir
+
+    def _claim(self, account: CloudAccount, config_dir: Path) -> Lock | _Refusal:
+        """Take the account's lock, unless another client works on it."""
+        conflict = self._conflict(account, config_dir)
         if conflict is not None:
-            self._book.fail(account.id, conflict)
-            return
+            return _Refusal(conflict)
         try:
-            lock = try_lock(written.config_dir / LOCK_FILE_NAME)
+            lock = try_lock(config_dir / LOCK_FILE_NAME)
         except OSError as error:
-            self._book.fail(account.id, f"Could not lock the account: {error}")
-            return
+            return _Refusal(f"Could not lock the account: {error}")
         if lock is None:
-            self._book.fail(
-                account.id,
-                "This account is being synchronized by another CloudSync GUI window.",
+            return _Refusal(
+                "This account is being synchronized by another CloudSync GUI window."
             )
-            return
-        self._locks[account.id] = lock
-
-        spec = command(OneDriveCommandBuilder(detection.executable), written.config_dir)
-        self._sign_in_lost.discard(account.id)
-        self._resync_requested.discard(account.id)
-        self._processes[account.id] = self._runner.start(
-            spec,
-            on_output=lambda line: self._on_output(account.id, line),
-            on_finished=lambda result: self._on_finished(account.id, result),
-        )
+        return lock
 
     def stop_sync(self, account: CloudAccount) -> None:
         handle = self._processes.get(account.id)
@@ -255,6 +404,8 @@ class OneDriveProvider(CloudProvider):
             self._sign_in_lost.add(account_id)
         if is_resync_request(line.text):
             self._resync_requested.add(account_id)
+        if is_big_delete(line.text):
+            self._stopped_at_limit.add(account_id)
         event = classify_line(line.text)
         status = self._book.find(account_id)
         if event is None or status is None:
@@ -339,8 +490,20 @@ class OneDriveProvider(CloudProvider):
         if lock is not None:
             lock.release()
         status = self._book.get(account_id)
+        reconciled_folder = self._reconciling.pop(account_id, None)
+        if reconciled_folder is not None and result.succeeded:
+            # Only a complete run counts; a stopped one is confirmed again.
+            try:
+                self._config_store.mark_two_way_ready(account_id, reconciled_folder)
+            except OSError as error:
+                _log.error("Could not record the first two-way run: %s", error)
 
-        if result.exit_status is ExitStatus.STOPPED or result.succeeded:
+        stopped_at_limit = account_id in self._stopped_at_limit
+        self._stopped_at_limit.discard(account_id)
+        if result.exit_status is ExitStatus.STOPPED or (
+            # The refusal counts even if the client exited with 0.
+            result.succeeded and not stopped_at_limit
+        ):
             # The process is gone either way; keep only the last sync time.
             self._book.set(
                 SyncStatus(account_id=account_id, last_sync_at=status.last_sync_at)
@@ -361,8 +524,17 @@ class OneDriveProvider(CloudProvider):
             message = SIGN_IN_EXPIRED
         elif account_id in self._resync_requested:
             message = RESYNC_REQUIRED
+        elif stopped_at_limit:
+            message = DELETION_LIMIT_REACHED
+        deletion_limit_exceeded = stopped_at_limit and not sign_in_required
         if status.is_active:
-            self._book.set(status.fail(message, sign_in_required=sign_in_required))
+            self._book.set(
+                status.fail(
+                    message,
+                    sign_in_required=sign_in_required,
+                    deletion_limit_exceeded=deletion_limit_exceeded,
+                )
+            )
         else:
             self._book.set(
                 replace(
@@ -370,6 +542,7 @@ class OneDriveProvider(CloudProvider):
                     state=SyncState.ERROR,
                     error_message=message,
                     sign_in_required=sign_in_required,
+                    deletion_limit_exceeded=deletion_limit_exceeded,
                 )
             )
 

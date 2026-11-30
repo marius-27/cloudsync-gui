@@ -8,6 +8,8 @@ line is simply not a status change.
 
 from enum import StrEnum
 
+from cloudsync_gui.domain.models import PreviewAction, PreviewTally, SyncPreview
+
 
 class OneDriveEvent(StrEnum):
     """A change in what the client is doing."""
@@ -81,3 +83,49 @@ mere check ("checking if --resync needed") is not a request."""
 def is_resync_request(text: str) -> bool:
     """Whether a log line says the client refuses to go on without --resync."""
     return any(marker in text for marker in _RESYNC_MARKERS)
+
+
+_BIG_DELETE_MARKER = "An attempt to remove a large volume of data from OneDrive"
+"""Client v2.5.12 (checked in the binary): "ERROR: An attempt to remove a
+large volume of data from OneDrive has been detected. Exiting client to
+preserve your data on Microsoft OneDrive", followed by "ERROR: To delete a
+large volume of data use --force or increase the config value
+'classify_as_big_delete' to a larger value"."""
+
+
+def is_big_delete(text: str) -> bool:
+    """Whether a log line says the client stopped at the deletion limit
+    (``classify_as_big_delete``) without deleting anything online."""
+    return _BIG_DELETE_MARKER in text
+
+
+_DRY_RUN_ACTIONS: tuple[tuple[str, PreviewAction], ...] = (
+    ("Uploading new file: ", PreviewAction.UPLOAD),
+    ("Uploading modified file: ", PreviewAction.UPLOAD),
+    ("Downloading file: ", PreviewAction.DOWNLOAD),
+    ("Deleting local file: ", PreviewAction.DELETE_LOCAL),
+    ("Deleting local directory: ", PreviewAction.DELETE_LOCAL),
+    ("Deleting item from Microsoft OneDrive: ", PreviewAction.DELETE_ONLINE),
+    ("Deleting online file from Microsoft OneDrive: ", PreviewAction.DELETE_ONLINE),
+    ("Deleting online folder from Microsoft OneDrive: ", PreviewAction.DELETE_ONLINE),
+)
+"""Action messages of client v2.5.12 (checked in the binary). With
+``--dry-run`` the client prints what it would do with the same messages."""
+
+
+class DryRunReader:
+    """Turns the lines of ``onedrive --sync --dry-run`` into a preview."""
+
+    def __init__(self) -> None:
+        self._tally = PreviewTally()
+
+    def feed(self, text: str) -> None:
+        stripped = text.strip()
+        for prefix, action in _DRY_RUN_ACTIONS:
+            if stripped.startswith(prefix):
+                path = stripped.removeprefix(prefix).split(" ... ", 1)[0].strip()
+                self._tally.add(action, path)
+                return
+
+    def result(self) -> SyncPreview:
+        return self._tally.result()

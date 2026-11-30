@@ -5,14 +5,27 @@ from pathlib import Path
 
 from cloudsync_gui.application.errors import (
     ApplicationError,
+    DeletionsNotConfirmedError,
+    EmptyFolderError,
     EngineNotInstalledError,
+    ForcedRunNotSupportedError,
+    LocalFolderError,
     OverlappingSyncError,
+    PreviewNotSupportedError,
     ReconciliationNotConfirmedError,
     ReconciliationNotSupportedError,
     SyncAlreadyRunningError,
     UnsupportedEngineVersionError,
 )
-from cloudsync_gui.domain.contracts import CloudProvider, ReconcilingProvider
+from cloudsync_gui.application.safety import BackUp, no_backup
+from cloudsync_gui.domain.contracts import (
+    CancelPreview,
+    CloudProvider,
+    ForcingProvider,
+    PreviewCallback,
+    PreviewingProvider,
+    ReconcilingProvider,
+)
 from cloudsync_gui.domain.models import (
     AccountId,
     AccountProfile,
@@ -28,6 +41,8 @@ type AccountList = Callable[[], Iterable[CloudAccount]]
 """Every saved account, to find those sharing a folder."""
 type FolderOverlap = Callable[[Path, Path], bool]
 """Whether two local folders share files (one is, or lies in, the other)."""
+type FolderCheck = Callable[[CloudAccount], str | None]
+"""Why the account's local folder cannot be synchronized now, or None."""
 
 
 class SyncService:
@@ -44,13 +59,22 @@ class SyncService:
         *,
         accounts: AccountList = tuple,
         folders_overlap: FolderOverlap = paths_overlap,
+        folder_problem: FolderCheck = lambda _: None,
+        emptied_folder: FolderCheck = lambda _: None,
+        back_up: BackUp = no_backup,
     ) -> None:
         """``accounts`` lets the service refuse a run whose folder overlaps
         one synchronizing now; ``folders_overlap`` decides what overlaps
-        (the application resolves symbolic links first)."""
+        (the application resolves symbolic links first). ``folder_problem``
+        checks the local folder itself before every run (FR-07), and
+        ``emptied_folder`` whether it was emptied since the last run.
+        ``back_up`` saves the settings before a reconciliation (D22)."""
         self._resolve_provider = resolve_provider
         self._accounts = accounts
         self._folders_overlap = folders_overlap
+        self._folder_problem = folder_problem
+        self._emptied_folder = emptied_folder
+        self._back_up = back_up
 
     def start(self, account: CloudAccount) -> None:
         """Start synchronizing ``account`` continuously.
@@ -62,6 +86,8 @@ class SyncService:
             SyncAlreadyRunningError: The account is already synchronizing.
             OverlappingSyncError: Another account sharing its files is
                 synchronizing.
+            LocalFolderError: The local folder is missing, unusable or a
+                place that must never be synchronized.
         """
         self._ready_provider(account).start_sync(account)
 
@@ -100,6 +126,8 @@ class SyncService:
                 continuously or once; one engine run per account at a time.
             OverlappingSyncError: Another account sharing its files is
                 synchronizing.
+            LocalFolderError: The local folder is missing, unusable or a
+                place that must never be synchronized.
         """
         self._ready_provider(account).sync_now(account)
 
@@ -118,6 +146,10 @@ class SyncService:
             SyncAlreadyRunningError: The account is already synchronizing.
             OverlappingSyncError: Another account sharing its files is
                 synchronizing.
+            LocalFolderError: The local folder is missing, unusable or a
+                place that must never be synchronized.
+            ConfigurationBackupError: The settings could not be backed up
+                first; the reconciliation did not start.
         """
         if not confirmed:
             raise ReconciliationNotConfirmedError(
@@ -129,7 +161,58 @@ class SyncService:
             raise ReconciliationNotSupportedError(
                 f"'{account.display_name}' needs no initial reconciliation."
             )
+        self._back_up(f"before reconciling '{account.display_name}'")
         provider.reconcile(account)
+
+    def sync_past_deletion_limit(
+        self, account: CloudAccount, *, confirmed: bool = False
+    ) -> None:
+        """Synchronize once, carrying out the deletions that stopped the last
+        run at the account's deletion limit (D23).
+
+        Never without ``confirmed``: the user must have seen how many files
+        would be deleted, and where. The settings are backed up first. Only
+        this run goes past the limit; the next ones stop at it again.
+
+        Raises:
+            DeletionsNotConfirmedError: ``confirmed`` is not set.
+            ForcedRunNotSupportedError: The account's engine cannot do it.
+            ConfigurationBackupError: The settings could not be backed up;
+                nothing was started.
+            ApplicationError: As for :meth:`sync_now` (engine, folder, a run
+                going on, an overlapping account).
+        """
+        if not confirmed:
+            raise DeletionsNotConfirmedError(
+                f"Deleting more files than the limit of '{account.display_name}' "
+                "allows must be confirmed first."
+            )
+        provider = self._ready_provider(account)
+        if not isinstance(provider, ForcingProvider):
+            raise ForcedRunNotSupportedError(
+                f"'{account.display_name}' cannot synchronize past its deletion limit."
+            )
+        self._back_up(f"before deleting past the limit of '{account.display_name}'")
+        provider.sync_past_deletion_limit(account)
+
+    def preview(self, account: CloudAccount, on_done: PreviewCallback) -> CancelPreview:
+        """Show what the account's next run would do, without doing it.
+
+        A dry run of the engine (FR-07), for the first two-way run if it is
+        still to be confirmed. ``on_done`` receives the preview, or why
+        there is none. The same checks as for a real run come first.
+
+        Raises:
+            PreviewNotSupportedError: The engine has no dry run.
+            ApplicationError: As for :meth:`sync_now` (engine, folder, a run
+                going on, an overlapping account).
+        """
+        provider = self._ready_provider(account)
+        if not isinstance(provider, PreviewingProvider):
+            raise PreviewNotSupportedError(
+                f"What a run of '{account.display_name}' would do cannot be shown."
+            )
+        return provider.preview(account, on_done)
 
     def _ready_provider(self, account: CloudAccount) -> CloudProvider:
         """The account's provider, after checking it can run right now."""
@@ -155,6 +238,12 @@ class SyncService:
             raise SyncAlreadyRunningError(
                 f"'{account.display_name}' is already synchronizing"
             )
+        problem = self._folder_problem(account)
+        if problem is not None:
+            raise LocalFolderError(problem)
+        emptied = self._emptied_folder(account)
+        if emptied is not None:
+            raise EmptyFolderError(emptied)
         self._check_no_overlapping_run(account)
         return provider
 

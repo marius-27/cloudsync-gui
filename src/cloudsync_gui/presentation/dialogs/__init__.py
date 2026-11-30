@@ -1,6 +1,12 @@
 """Modal dialogs."""
 
 from cloudsync_gui.presentation.dialogs.account_wizard import AccountWizard
+from cloudsync_gui.presentation.dialogs.deletion_limit_dialog import (
+    DeletionLimitDialog,
+)
+from cloudsync_gui.presentation.dialogs.deletion_past_limit_dialog import (
+    DeletionPastLimitDialog,
+)
 from cloudsync_gui.presentation.dialogs.direction_dialog import DirectionDialog
 from cloudsync_gui.presentation.dialogs.interval_dialog import IntervalDialog
 from cloudsync_gui.presentation.dialogs.provider_selection_dialog import (
@@ -19,6 +25,8 @@ from cloudsync_gui.presentation.dialogs.sign_in_dialog import SignInDialog
 
 __all__ = [
     "AccountWizard",
+    "DeletionLimitDialog",
+    "DeletionPastLimitDialog",
     "DirectionDialog",
     "IntervalDialog",
     "ProviderSelectionDialog",

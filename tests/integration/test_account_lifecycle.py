@@ -77,11 +77,12 @@ if "--auth-files" in arguments:
     with open(os.path.join(confdir, "refresh_token"), "w") as file:
         file.write("token")
     sys.exit(0)
-assert "--monitor" in arguments
+assert "--monitor" in arguments or "--sync" in arguments
 assert os.path.exists(os.path.join(confdir, "refresh_token"))
 print("Starting a sync with Microsoft OneDrive", flush=True)
 print("Sync with Microsoft OneDrive is complete", flush=True)
-time.sleep(60)
+if "--monitor" in arguments:
+    time.sleep(60)
 """
 
 SIMULATED_RCLONE = f"""#!{sys.executable}
@@ -248,6 +249,10 @@ def test_onedrive_account_from_creation_to_removal(app: Application) -> None:
     # After a restart the profiles come back as they were.
     assert app.restart_repository().list_all() == [personal, work]
 
+    # The first two-way run is confirmed, then it can run continuously.
+    app.sync.reconcile(personal.account, confirmed=True)
+    wait_until(lambda: not app.sync.status(personal.account).is_active)
+    assert app.sync.status(personal.account).state is SyncState.STOPPED
     app.sync.start(personal.account)
     wait_until(lambda: app.sync.status(personal.account).state is SyncState.IDLE)
     with pytest.raises(AccountStillSyncingError):
