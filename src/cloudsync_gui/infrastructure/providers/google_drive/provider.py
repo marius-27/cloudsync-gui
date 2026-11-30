@@ -4,10 +4,13 @@ import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from cloudsync_gui.domain.contracts import (
+    BrowsingProvider,
+    CancelListing,
     CancelPreview,
+    FolderListCallback,
     ForcingProvider,
     PreviewCallback,
     PreviewingProvider,
@@ -17,6 +20,8 @@ from cloudsync_gui.domain.models import (
     AccountId,
     CloudAccount,
     EngineInfo,
+    FolderListing,
+    FolderListingFailure,
     OAuthClient,
     PreviewFailure,
     ProviderType,
@@ -92,6 +97,7 @@ from cloudsync_gui.infrastructure.providers.google_drive.output import (
 from cloudsync_gui.infrastructure.providers.google_drive.storage import (
     StorageResult,
     parse_about_json,
+    parse_folder_list_json,
 )
 from cloudsync_gui.infrastructure.providers.statuses import StatusBook, StatusListener
 
@@ -296,7 +302,9 @@ class _Run:
     conflicts: list[str] = field(default_factory=list)
 
 
-class GoogleDriveProvider(ReconcilingProvider, PreviewingProvider, ForcingProvider):
+class GoogleDriveProvider(
+    ReconcilingProvider, PreviewingProvider, ForcingProvider, BrowsingProvider
+):
     """Runs rclone for Google Drive accounts.
 
     rclone has no continuous monitor mode like the OneDrive client: every
@@ -876,6 +884,76 @@ class GoogleDriveProvider(ReconcilingProvider, PreviewingProvider, ForcingProvid
             ).format(operation=operation.name, done=operation.done, missing=missing)
         details = result.error_output[-1] if result.error_output else None
         return f"{reason} {details}" if details else reason
+
+    def list_folders(
+        self,
+        account: CloudAccount,
+        folder: PurePosixPath | None,
+        on_done: FolderListCallback,
+    ) -> CancelListing:
+        """List one level of Drive folders with ``rclone lsjson --dirs-only``.
+
+        Read-only; it may run while the account synchronizes. A problem
+        found before rclone starts is reported to ``on_done`` at once.
+        """
+        detection = self._detection_result()
+        if detection.executable is None or not detection.info.usable:
+            on_done(FolderListingFailure("rclone is missing or unsupported."))
+            return lambda: None
+        try:
+            if not self._config_store.has_token(account.id):
+                on_done(
+                    FolderListingFailure(
+                        "This account is not signed in yet.", sign_in_required=True
+                    )
+                )
+                return lambda: None
+            files = self._config_store.files(account.id)
+        except OSError as error:
+            on_done(FolderListingFailure(str(error)))
+            return lambda: None
+
+        remote = account.sync_target.remote_path
+        if folder is not None:
+            remote = remote.joinpath(*folder.parts)
+        stdout: list[str] = []
+        cancelled = False
+
+        def collect(line: OutputLine) -> None:
+            if line.stream is OutputStream.STDOUT:
+                stdout.append(line.text)
+
+        def finished(result: ProcessResult) -> None:
+            if cancelled:
+                return
+            if not result.succeeded:
+                if any(map(is_authentication_failure, result.error_output)):
+                    on_done(
+                        FolderListingFailure(SIGN_IN_EXPIRED, sign_in_required=True)
+                    )
+                    return
+                details = result.error_output[-1] if result.error_output else ""
+                message = f"The Google Drive folders could not be listed. {details}"
+                on_done(FolderListingFailure(message.strip()))
+                return
+            try:
+                names = parse_folder_list_json("\n".join(stdout))
+            except ValueError as error:
+                on_done(FolderListingFailure(str(error)))
+                return
+            on_done(FolderListing(folder, names))
+
+        spec = GoogleDriveCommandBuilder(detection.executable).list_folders(
+            files, remote
+        )
+        handle = self._runner.start(spec, on_output=collect, on_finished=finished)
+
+        def cancel() -> None:
+            nonlocal cancelled
+            cancelled = True
+            handle.stop(grace_period=self._stop_grace_period)
+
+        return cancel
 
     def fetch_storage(self, account: CloudAccount, on_result: StorageCallback) -> None:
         """Ask Google how much space the account has; answer through ``on_result``.

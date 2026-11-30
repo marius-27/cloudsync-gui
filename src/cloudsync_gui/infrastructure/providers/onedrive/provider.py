@@ -4,10 +4,13 @@ import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from cloudsync_gui.domain.contracts import (
+    BrowsingProvider,
+    CancelListing,
     CancelPreview,
+    FolderListCallback,
     ForcingProvider,
     PreviewCallback,
     PreviewingProvider,
@@ -41,6 +44,7 @@ from cloudsync_gui.infrastructure.providers.onedrive.commands import (
     OneDriveCommandBuilder,
 )
 from cloudsync_gui.infrastructure.providers.onedrive.config import (
+    DATABASE_FILE_NAME,
     OneDriveConfig,
     OneDriveConfigStore,
 )
@@ -60,6 +64,9 @@ from cloudsync_gui.infrastructure.providers.onedrive.output import (
     is_authentication_failure,
     is_big_delete,
     is_resync_request,
+)
+from cloudsync_gui.infrastructure.providers.onedrive.remote_folders import (
+    list_known_folders,
 )
 from cloudsync_gui.infrastructure.providers.statuses import StatusBook, StatusListener
 from cloudsync_gui.infrastructure.timers import Cancel, Scheduler, qt_schedule
@@ -132,7 +139,9 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-class OneDriveProvider(ReconcilingProvider, PreviewingProvider, ForcingProvider):
+class OneDriveProvider(
+    ReconcilingProvider, PreviewingProvider, ForcingProvider, BrowsingProvider
+):
     """Runs one ``onedrive --monitor`` process per account.
 
     Translates the generic CloudProvider calls into configuration files and
@@ -245,6 +254,20 @@ class OneDriveProvider(ReconcilingProvider, PreviewingProvider, ForcingProvider)
             account,
             lambda builder, confdir: builder.sync_once(confdir, force=True),
         )
+
+    def list_folders(
+        self,
+        account: CloudAccount,
+        folder: PurePosixPath | None,
+        on_done: FolderListCallback,
+    ) -> CancelListing:
+        """The OneDrive folders the client's database knows (D27).
+
+        Read-only and quick, so ``on_done`` is called before this returns.
+        """
+        database = self._config_store.config_dir(account.id) / DATABASE_FILE_NAME
+        on_done(list_known_folders(database, folder))
+        return lambda: None
 
     def preview(self, account: CloudAccount, on_done: PreviewCallback) -> CancelPreview:
         """Dry-run the next run (``--sync --dry-run``): what it would change.

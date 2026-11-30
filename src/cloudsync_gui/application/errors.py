@@ -59,3 +59,7 @@ class DeletionsNotConfirmedError(ApplicationError):
 
 class ForcedRunNotSupportedError(ApplicationError):
     """The account's engine has no run past the deletion limit."""
+
+
+class BrowsingNotSupportedError(ApplicationError):
+    """The account's engine cannot list its cloud folders."""

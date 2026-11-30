@@ -5,6 +5,7 @@ from cloudsync_gui.domain.models.account import (
     CloudAccount,
     is_safe_account_id,
 )
+from cloudsync_gui.domain.models.browsing import FolderListing, FolderListingFailure
 from cloudsync_gui.domain.models.credentials import (
     CredentialKey,
     CredentialKind,
@@ -88,6 +89,8 @@ __all__ = [
     "EngineInfo",
     "FolderChecker",
     "FolderIssue",
+    "FolderListing",
+    "FolderListingFailure",
     "FolderProblem",
     "FolderRules",
     "FolderState",
