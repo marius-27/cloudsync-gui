@@ -37,6 +37,26 @@ def unexportable_document_type(text: str) -> str | None:
     return match["mime"] if match else None
 
 
+_DUPLICATE_NOTICE = re.compile(
+    r"(?:NOTICE|ERROR): (?P<path>.+): Duplicate (?:object|directory) "
+    r"found in (?:source|destination) - ignoring\s*$"
+)
+
+
+def duplicate_notice(text: str) -> str | None:
+    """The first duplicate's path from rclone's copy/sync notice, if present.
+
+    This is a report from an operation already in progress, not a preflight
+    or an exhaustive scan of Drive.
+    """
+    match = _DUPLICATE_NOTICE.search(text)
+    if match:
+        return match["path"]
+    if "Duplicate line (keeping latest):" in text:
+        return ""
+    return None
+
+
 _TOO_MANY_DELETES = re.compile(
     r"Safety abort: too many deletes \(>(?P<percent>\d+)%, "
     r"(?P<count>\d+) of (?P<total>\d+)\) on (?P<side>Path[12])"

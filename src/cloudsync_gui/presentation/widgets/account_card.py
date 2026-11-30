@@ -65,6 +65,7 @@ class AccountCard(QFrame):
         self.error_label = QLabel()
         self.error_label.setObjectName("accountError")
         self.error_label.setWordWrap(True)
+        self.error_label.setTextFormat(Qt.TextFormat.PlainText)
 
         self.toggle_button = QPushButton()
         self.toggle_button.setObjectName("toggleSyncButton")

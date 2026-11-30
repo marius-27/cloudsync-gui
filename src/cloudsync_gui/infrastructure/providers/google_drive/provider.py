@@ -95,6 +95,7 @@ from cloudsync_gui.infrastructure.providers.google_drive.output import (
     MassDeletion,
     access_failure,
     conflict_name,
+    duplicate_notice,
     is_authentication_failure,
     lock_found,
     mass_deletion,
@@ -312,6 +313,7 @@ class _Run:
     locked: bool = False
     carries_check_file: bool = False
     unexportable_type: str | None = None
+    duplicate_path: str | None = None
     conflicts: list[str] = field(default_factory=list)
 
 
@@ -766,6 +768,9 @@ class GoogleDriveProvider(
         skipped = unexportable_document_type(line.text)
         if skipped is not None:
             run.unexportable_type = skipped
+        duplicate = duplicate_notice(line.text)
+        if duplicate is not None and run.duplicate_path is None:
+            run.duplicate_path = duplicate
         conflict = conflict_name(line.text)
         if conflict is not None:
             run.conflicts.append(conflict)
@@ -835,13 +840,25 @@ class GoogleDriveProvider(
                     mark_access_check_ready(run.workdir)
                 except OSError as error:
                     _log.error("Could not record the check file: %s", error)
-            warning = (
-                "At least one Google document could not be exported "
-                f"({run.unexportable_type}); other items may also have been skipped. "
-                "Check the account in Google Drive."
-                if run is not None and run.unexportable_type
-                else None
-            )
+            warnings: list[str] = []
+            if run is not None and run.unexportable_type:
+                warnings.append(
+                    "At least one Google document could not be exported "
+                    f"({run.unexportable_type}); other items may also have "
+                    "been skipped. "
+                    "Check the account in Google Drive."
+                )
+            if run is not None and run.duplicate_path is not None:
+                warnings.append(
+                    (
+                        f"Duplicate name ignored: {run.duplicate_path}. "
+                        if run.duplicate_path
+                        else "Duplicate entries found in a sync listing. "
+                    )
+                    + "Some files or folders may not have synchronized. "
+                    "Check duplicates in Google Drive before continuing."
+                )
+            warning = " ".join(warnings) or None
             self._book.set(
                 SyncStatus(
                     account_id=account_id, last_sync_at=now, warning_message=warning
@@ -851,8 +868,18 @@ class GoogleDriveProvider(
 
         restore_error = self._restore(run)
         if result.exit_status is ExitStatus.STOPPED and restore_error is None:
+            warning = (
+                "A duplicate was reported before the run stopped. "
+                "Check duplicates in Google Drive before continuing."
+                if run is not None and run.duplicate_path is not None
+                else None
+            )
             self._book.set(
-                SyncStatus(account_id=account_id, last_sync_at=status.last_sync_at)
+                SyncStatus(
+                    account_id=account_id,
+                    last_sync_at=status.last_sync_at,
+                    warning_message=warning,
+                )
             )
             return
 
@@ -903,6 +930,12 @@ class GoogleDriveProvider(
             message = "The synchronization was stopped."
         else:
             message = self._failure_message(run, result)
+        if run is not None and run.duplicate_path is not None:
+            message += (
+                f" Duplicate name ignored: {run.duplicate_path}. "
+                if run.duplicate_path
+                else " Duplicate entries found in a sync listing. "
+            ) + "Check duplicates in Google Drive before continuing."
         if restore_error is not None:
             message = f"{message} {restore_error}"
         if status.is_active:
