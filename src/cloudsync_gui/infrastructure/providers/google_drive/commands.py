@@ -198,12 +198,16 @@ class GoogleDriveCommandBuilder:
         local_backup_dir: Path,
         policy: BisyncPolicy | None = None,
         check_access: bool = False,
+        force: bool = False,
     ) -> ProcessSpec:
         """Synchronize the local and the Drive folder in both directions.
 
         A regular (incremental) run: it needs the listings of an earlier
         run in ``workdir`` and stops without changing anything if there are
-        none. ``--resync`` and ``--force`` are never added here.
+        none. ``--resync`` is never added here, and ``--force`` only with
+        ``force``: a single run the user confirmed after one stopped at the
+        deletion limit (D23). It bypasses only ``--max-delete``; the check
+        file is still checked.
 
         Local files that bisync replaces or deletes are moved into
         ``local_backup_dir`` (as for downloads, D13). Online, a replaced
@@ -223,7 +227,9 @@ class GoogleDriveCommandBuilder:
         )
         if check_access:
             arguments += ["--check-access", "--check-filename", ACCESS_CHECK_FILE]
-        return self._spec(files, arguments)
+        if force:
+            arguments.append("--force")
+        return self._spec(files, arguments, allow_force=force)
 
     def reconcile(
         self,
@@ -320,6 +326,7 @@ class GoogleDriveCommandBuilder:
         environment: dict[str, str] | None = None,
         secret_environment: dict[str, Secret] | None = None,
         allow_resync: bool = False,
+        allow_force: bool = False,
     ) -> ProcessSpec:
         for path in (files.config_file, files.cache_dir):
             if not path.is_absolute():
@@ -333,8 +340,12 @@ class GoogleDriveCommandBuilder:
             *arguments,
         )
         # A last line of defence: no code path here may ever emit these.
-        # Only the confirmed initial reconciliation may carry --resync.
-        forbidden = FORBIDDEN_OPTIONS - ({"--resync"} if allow_resync else set())
+        # Only the confirmed initial reconciliation may carry --resync, and
+        # only a confirmed run past the deletion limit --force.
+        allowed = {"--resync"} if allow_resync else set()
+        if allow_force:
+            allowed.add("--force")
+        forbidden = FORBIDDEN_OPTIONS - allowed
         if FORBIDDEN_SUBCOMMANDS.intersection(arguments) or forbidden.intersection(
             arguments
         ):

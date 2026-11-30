@@ -4,6 +4,7 @@ from cloudsync_gui.domain.contracts.account_repository import AccountRepository
 from cloudsync_gui.domain.contracts.cloud_provider import (
     CancelPreview,
     CloudProvider,
+    ForcingProvider,
     PreviewCallback,
     PreviewingProvider,
     ReconcilingProvider,
@@ -23,6 +24,7 @@ __all__ = [
     "CredentialStore",
     "CredentialStoreError",
     "CredentialStoreUnavailableError",
+    "ForcingProvider",
     "PreviewCallback",
     "PreviewingProvider",
     "ReconcilingProvider",

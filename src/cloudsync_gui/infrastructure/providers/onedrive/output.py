@@ -85,6 +85,20 @@ def is_resync_request(text: str) -> bool:
     return any(marker in text for marker in _RESYNC_MARKERS)
 
 
+_BIG_DELETE_MARKER = "An attempt to remove a large volume of data from OneDrive"
+"""Client v2.5.12 (checked in the binary): "ERROR: An attempt to remove a
+large volume of data from OneDrive has been detected. Exiting client to
+preserve your data on Microsoft OneDrive", followed by "ERROR: To delete a
+large volume of data use --force or increase the config value
+'classify_as_big_delete' to a larger value"."""
+
+
+def is_big_delete(text: str) -> bool:
+    """Whether a log line says the client stopped at the deletion limit
+    (``classify_as_big_delete``) without deleting anything online."""
+    return _BIG_DELETE_MARKER in text
+
+
 _DRY_RUN_ACTIONS: tuple[tuple[str, PreviewAction], ...] = (
     ("Uploading new file: ", PreviewAction.UPLOAD),
     ("Uploading modified file: ", PreviewAction.UPLOAD),

@@ -102,6 +102,10 @@ class OneDriveConfig:
             # The client's default, written out so it can never be lost: a
             # local file about to be replaced is kept as "-safeBackup-".
             "bypass_data_preservation": "false",
+            # D24: a local file the client deletes (because it was deleted
+            # online) goes to the desktop's trash, from where it can be
+            # restored, instead of being deleted for good.
+            "use_recycle_bin": "true",
         }
         if self.direction is SyncDirection.DOWNLOAD_ONLY:
             # Never add cleanup_local_files: it deletes local data.

@@ -8,6 +8,7 @@ from pathlib import Path
 
 from cloudsync_gui.domain.contracts import (
     CancelPreview,
+    ForcingProvider,
     PreviewCallback,
     PreviewingProvider,
     ReconcilingProvider,
@@ -136,6 +137,11 @@ HERE = "on this computer"
 ONLINE = "in Google Drive"
 
 NOT_TWO_WAY = "Only two-way accounts have a first, full synchronization."
+
+NOTHING_TO_FORCE = (
+    "Only two-way synchronizations delete files, so only they can stop at the "
+    "deletion limit."
+)
 
 LOCK_FILE_NAME = ".cloudsync.lock"
 """Held in the account's configuration directory while rclone transfers."""
@@ -284,7 +290,7 @@ class _Run:
     conflicts: list[str] = field(default_factory=list)
 
 
-class GoogleDriveProvider(ReconcilingProvider, PreviewingProvider):
+class GoogleDriveProvider(ReconcilingProvider, PreviewingProvider, ForcingProvider):
     """Runs rclone for Google Drive accounts.
 
     rclone has no continuous monitor mode like the OneDrive client: every
@@ -367,6 +373,15 @@ class GoogleDriveProvider(ReconcilingProvider, PreviewingProvider):
         """
         self._run(account, reconcile=True)
 
+    def sync_past_deletion_limit(self, account: CloudAccount) -> None:
+        """One two-way run with ``bisync --force`` (D23), confirmed by the user.
+
+        Only two-way runs delete, so only they can stop at the limit; for
+        other accounts nothing is started. Files deleted here are moved to
+        the run's backup folder, files deleted in Drive go to its trash.
+        """
+        self._run(account, force=True)
+
     def preview(self, account: CloudAccount, on_done: PreviewCallback) -> CancelPreview:
         """Dry-run the next run (``--dry-run``): what it would transfer.
 
@@ -429,13 +444,15 @@ class GoogleDriveProvider(ReconcilingProvider, PreviewingProvider):
         )
         run.handle.stop(grace_period=grace)
 
-    def _run(self, account: CloudAccount, *, reconcile: bool = False) -> None:
+    def _run(
+        self, account: CloudAccount, *, reconcile: bool = False, force: bool = False
+    ) -> None:
         status = self.get_status(account)
         if status.is_active:
             return
         self._book.set(status.transition_to(SyncState.STARTING))
 
-        prepared = self._prepare(account, reconcile=reconcile)
+        prepared = self._prepare(account, reconcile=reconcile, force=force)
         if isinstance(prepared, _Refusal):
             self._refuse(account, prepared)
             return
@@ -481,7 +498,7 @@ class GoogleDriveProvider(ReconcilingProvider, PreviewingProvider):
         )
 
     def _prepare(
-        self, account: CloudAccount, *, reconcile: bool | None
+        self, account: CloudAccount, *, reconcile: bool | None, force: bool = False
     ) -> _Plan | _Refusal:
         """Check everything a run needs and build its command.
 
@@ -492,6 +509,8 @@ class GoogleDriveProvider(ReconcilingProvider, PreviewingProvider):
         two_way = direction is SyncDirection.BIDIRECTIONAL
         if reconcile is True and not two_way:
             return _Refusal(NOT_TWO_WAY)
+        if force and not two_way:
+            return _Refusal(NOTHING_TO_FORCE)
 
         detection = self._detection_result()
         if detection.executable is None or not detection.info.usable:
@@ -601,6 +620,7 @@ class GoogleDriveProvider(ReconcilingProvider, PreviewingProvider):
                             local_backup_dir=backup_dir,
                             policy=policy,
                             check_access=not carries_check_file,
+                            force=force,
                         )
         except (OSError, ValueError) as error:
             return _Refusal(f"Could not prepare the {operation.name}: {error}")
@@ -746,6 +766,7 @@ class GoogleDriveProvider(ReconcilingProvider, PreviewingProvider):
             map(is_authentication_failure, result.error_output)
         )
         reconciliation_required = False
+        deletion_limit_exceeded = False
         if sign_in_required:
             message = SIGN_IN_EXPIRED
         elif run is not None and run.state_lost and run.workdir is not None:
@@ -776,6 +797,7 @@ class GoogleDriveProvider(ReconcilingProvider, PreviewingProvider):
             )
         elif run is not None and run.mass_deletion is not None:
             deletion = run.mass_deletion
+            deletion_limit_exceeded = True
             message = MASS_DELETION.format(
                 count=deletion.count,
                 total=deletion.total,
@@ -795,6 +817,7 @@ class GoogleDriveProvider(ReconcilingProvider, PreviewingProvider):
                     message,
                     sign_in_required=sign_in_required,
                     reconciliation_required=reconciliation_required,
+                    deletion_limit_exceeded=deletion_limit_exceeded,
                 )
             )
         else:
@@ -805,6 +828,7 @@ class GoogleDriveProvider(ReconcilingProvider, PreviewingProvider):
                     error_message=message,
                     sign_in_required=sign_in_required,
                     reconciliation_required=reconciliation_required,
+                    deletion_limit_exceeded=deletion_limit_exceeded,
                 )
             )
 

@@ -100,7 +100,10 @@ from cloudsync_gui.infrastructure.providers.onedrive.provider import (
 from cloudsync_gui.infrastructure.timers import qt_schedule
 from cloudsync_gui.infrastructure.watching import WatchdogChangeMonitor
 from cloudsync_gui.presentation.application import configure_application
-from cloudsync_gui.presentation.dialogs import ReconciliationDialog
+from cloudsync_gui.presentation.dialogs import (
+    DeletionPastLimitDialog,
+    ReconciliationDialog,
+)
 from cloudsync_gui.presentation.dialogs.account_wizard import direction_labels
 from cloudsync_gui.presentation.labels import folder_issue_message, status_message
 from cloudsync_gui.presentation.views import MainWindow
@@ -397,6 +400,8 @@ def main() -> int:
         window.statusBar().showMessage(status_message(name, status))
 
     asked_to_reconcile: set[AccountId] = set()
+    # Accounts already asked whether to delete past their limit (D23).
+    asked_past_limit: set[AccountId] = set()
 
     def emptied_on_purpose(profile: AccountProfile, error: EmptyFolderError) -> bool:
         """Ask whether an emptied folder may be synchronized (deleting online)."""
@@ -417,8 +422,10 @@ def main() -> int:
         return True
 
     def sync_now(profile: AccountProfile) -> None:
-        # Asked for by the user: a needed reconciliation is offered again.
+        # Asked for by the user: a needed reconciliation is offered again,
+        # as is a run past the deletion limit.
         asked_to_reconcile.discard(profile.id)
+        asked_past_limit.discard(profile.id)
         try:
             sync.sync_now(profile.account)
         except EmptyFolderError as error:
@@ -433,6 +440,7 @@ def main() -> int:
 
     def start_sync(profile: AccountProfile) -> None:
         asked_to_reconcile.discard(profile.id)
+        asked_past_limit.discard(profile.id)
         try:
             if has_continuous_mode(profile.provider):
                 start_after_first_run.add(profile.id)
@@ -614,7 +622,36 @@ def main() -> int:
             return
         first_runs.add(profile.id)
 
-    # Confirmed first two-way runs going on, to start continuous ones after.
+    def offer_deletion_past_limit(status: SyncStatus) -> None:
+        """Ask whether a run stopped at the deletion limit may delete anyway,
+        and run once past it only if confirmed (D23)."""
+        if not status.deletion_limit_exceeded or status.account_id in asked_past_limit:
+            return
+        asked_past_limit.add(status.account_id)
+        try:
+            profile = accounts.get(status.account_id)
+        except AccountStorageError:
+            return
+        if profile is None:
+            return
+        dialog = DeletionPastLimitDialog(
+            profile, status.error_message or "", default_backup_root(), parent=window
+        )
+        accepted = dialog.exec() == DeletionPastLimitDialog.DialogCode.Accepted
+        confirmed = dialog.confirmed
+        dialog.deleteLater()
+        if not (accepted and confirmed):
+            return
+        try:
+            sync.sync_past_deletion_limit(profile.account, confirmed=True)
+        except ApplicationError as error:
+            QMessageBox.warning(window, window.tr("Cannot synchronize"), str(error))
+            return
+        # A continuous account starts again (with the limit) afterwards.
+        first_runs.add(profile.id)
+
+    # Confirmed first two-way runs (and runs past the deletion limit) going
+    # on, to start continuous ones after.
     first_runs: set[AccountId] = set()
 
     def start_after_confirmed_first_run(status: SyncStatus) -> None:
@@ -640,6 +677,9 @@ def main() -> int:
     )
     status_listeners.append(
         lambda status: QTimer.singleShot(0, lambda: offer_reconciliation(status))
+    )
+    status_listeners.append(
+        lambda status: QTimer.singleShot(0, lambda: offer_deletion_past_limit(status))
     )
     status_listeners.append(
         lambda status: QTimer.singleShot(

@@ -50,3 +50,12 @@ class ReconciliationNotConfirmedError(ApplicationError):
 class ConfigurationBackupError(ApplicationError):
     """The settings could not be backed up, so the risky change that was
     about to follow was not made."""
+
+
+class DeletionsNotConfirmedError(ApplicationError):
+    """A run past the deletion limit was asked for without the user's
+    explicit confirmation (D23)."""
+
+
+class ForcedRunNotSupportedError(ApplicationError):
+    """The account's engine has no run past the deletion limit."""

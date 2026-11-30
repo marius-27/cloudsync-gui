@@ -76,6 +76,25 @@ class ReconcilingProvider(CloudProvider):
         """
 
 
+class ForcingProvider(CloudProvider):
+    """A provider whose runs stop above the account's deletion limit, and
+    can be run once past it (FR-07, D23).
+
+    A run that would delete more than the limit stops without deleting
+    anything and reports ``deletion_limit_exceeded`` in the status. The
+    application calls :meth:`sync_past_deletion_limit` only after the user
+    has confirmed that those deletions are wanted.
+    """
+
+    @abstractmethod
+    def sync_past_deletion_limit(self, account: CloudAccount) -> None:
+        """Synchronize once, carrying out deletions above the limit.
+
+        Does not block; progress and end are reported through the status.
+        Later runs have the limit again.
+        """
+
+
 type PreviewCallback = Callable[[SyncPreview | PreviewFailure], None]
 type CancelPreview = Callable[[], None]
 

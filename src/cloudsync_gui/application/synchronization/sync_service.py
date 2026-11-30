@@ -5,8 +5,10 @@ from pathlib import Path
 
 from cloudsync_gui.application.errors import (
     ApplicationError,
+    DeletionsNotConfirmedError,
     EmptyFolderError,
     EngineNotInstalledError,
+    ForcedRunNotSupportedError,
     LocalFolderError,
     OverlappingSyncError,
     PreviewNotSupportedError,
@@ -19,6 +21,7 @@ from cloudsync_gui.application.safety import BackUp, no_backup
 from cloudsync_gui.domain.contracts import (
     CancelPreview,
     CloudProvider,
+    ForcingProvider,
     PreviewCallback,
     PreviewingProvider,
     ReconcilingProvider,
@@ -160,6 +163,37 @@ class SyncService:
             )
         self._back_up(f"before reconciling '{account.display_name}'")
         provider.reconcile(account)
+
+    def sync_past_deletion_limit(
+        self, account: CloudAccount, *, confirmed: bool = False
+    ) -> None:
+        """Synchronize once, carrying out the deletions that stopped the last
+        run at the account's deletion limit (D23).
+
+        Never without ``confirmed``: the user must have seen how many files
+        would be deleted, and where. The settings are backed up first. Only
+        this run goes past the limit; the next ones stop at it again.
+
+        Raises:
+            DeletionsNotConfirmedError: ``confirmed`` is not set.
+            ForcedRunNotSupportedError: The account's engine cannot do it.
+            ConfigurationBackupError: The settings could not be backed up;
+                nothing was started.
+            ApplicationError: As for :meth:`sync_now` (engine, folder, a run
+                going on, an overlapping account).
+        """
+        if not confirmed:
+            raise DeletionsNotConfirmedError(
+                f"Deleting more files than the limit of '{account.display_name}' "
+                "allows must be confirmed first."
+            )
+        provider = self._ready_provider(account)
+        if not isinstance(provider, ForcingProvider):
+            raise ForcedRunNotSupportedError(
+                f"'{account.display_name}' cannot synchronize past its deletion limit."
+            )
+        self._back_up(f"before deleting past the limit of '{account.display_name}'")
+        provider.sync_past_deletion_limit(account)
 
     def preview(self, account: CloudAccount, on_done: PreviewCallback) -> CancelPreview:
         """Show what the account's next run would do, without doing it.

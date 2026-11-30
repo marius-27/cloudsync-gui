@@ -63,6 +63,11 @@ class SyncStatus:
     """Two-way synchronization needs a first, full comparison of both sides
     (an initial reconciliation, ``rclone bisync --resync``) that only runs
     once the user has confirmed it. Only an error state can require it."""
+    deletion_limit_exceeded: bool = False
+    """The run stopped without deleting anything because it would have
+    deleted more than the account's deletion limit (FR-07). Only a single
+    run the user confirms may go past it (D23). Only an error state can
+    have it."""
 
     def __post_init__(self) -> None:
         if self.last_sync_at is not None and self.last_sync_at.tzinfo is None:
@@ -76,6 +81,10 @@ class SyncStatus:
         if self.reconciliation_required and self.state is not SyncState.ERROR:
             raise DomainValidationError(
                 "Only an error state can require a reconciliation"
+            )
+        if self.deletion_limit_exceeded and self.state is not SyncState.ERROR:
+            raise DomainValidationError(
+                "Only an error state can exceed the deletion limit"
             )
 
     @property
@@ -102,6 +111,7 @@ class SyncStatus:
             error_message=None,
             sign_in_required=False,
             reconciliation_required=False,
+            deletion_limit_exceeded=False,
         )
 
     def finish_sync(self, finished_at: datetime) -> Self:
@@ -118,12 +128,14 @@ class SyncStatus:
         *,
         sign_in_required: bool = False,
         reconciliation_required: bool = False,
+        deletion_limit_exceeded: bool = False,
     ) -> Self:
         """Return the status after a failure described by ``message``.
 
         ``sign_in_required`` marks failures only a new sign-in can fix, and
         ``reconciliation_required`` those only a confirmed initial
-        reconciliation can.
+        reconciliation can, and ``deletion_limit_exceeded`` a run stopped
+        at the deletion limit.
         """
         self._check_transition(SyncState.ERROR)
         return replace(
@@ -132,6 +144,7 @@ class SyncStatus:
             error_message=message,
             sign_in_required=sign_in_required,
             reconciliation_required=reconciliation_required,
+            deletion_limit_exceeded=deletion_limit_exceeded,
         )
 
     def _check_transition(self, state: SyncState) -> None:

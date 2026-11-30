@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from cloudsync_gui.domain.contracts import (
     CloudProvider,
     CredentialStore,
+    ForcingProvider,
     ReconcilingProvider,
 )
 from cloudsync_gui.domain.models import (
@@ -82,6 +83,16 @@ class FakeReconcilingProvider(FakeProvider, ReconcilingProvider):
 
     def reconcile(self, account: CloudAccount) -> None:
         self.calls.append(("reconcile", account.id))
+        self._statuses[account.id] = self.get_status(account).transition_to(
+            SyncState.STARTING
+        )
+
+
+class FakeForcingProvider(FakeProvider, ForcingProvider):
+    """A fake provider whose runs can go past the deletion limit once."""
+
+    def sync_past_deletion_limit(self, account: CloudAccount) -> None:
+        self.calls.append(("sync_past_deletion_limit", account.id))
         self._statuses[account.id] = self.get_status(account).transition_to(
             SyncState.STARTING
         )

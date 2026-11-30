@@ -8,6 +8,7 @@ from pathlib import Path
 
 from cloudsync_gui.domain.contracts import (
     CancelPreview,
+    ForcingProvider,
     PreviewCallback,
     PreviewingProvider,
     ReconcilingProvider,
@@ -57,6 +58,7 @@ from cloudsync_gui.infrastructure.providers.onedrive.output import (
     OneDriveEvent,
     classify_line,
     is_authentication_failure,
+    is_big_delete,
     is_resync_request,
 )
 from cloudsync_gui.infrastructure.providers.statuses import StatusBook, StatusListener
@@ -88,6 +90,14 @@ FIRST_TWO_WAY_REQUIRED = (
     "other. It starts only once you have confirmed it."
 )
 
+DELETION_LIMIT_REACHED = (
+    "OneDrive stopped without deleting anything online: a folder removed from "
+    "this computer holds more items than this account's deletion limit, and "
+    "they would have been deleted from OneDrive as well. This protects against "
+    "a folder that was deleted or not mounted by mistake. Check the folder "
+    "before synchronizing again."
+)
+
 type CommandChoice = Callable[[OneDriveCommandBuilder, Path], ProcessSpec]
 """Which client command a run uses: continuous monitor or a single sync."""
 
@@ -116,7 +126,7 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-class OneDriveProvider(ReconcilingProvider, PreviewingProvider):
+class OneDriveProvider(ReconcilingProvider, PreviewingProvider, ForcingProvider):
     """Runs one ``onedrive --monitor`` process per account.
 
     Translates the generic CloudProvider calls into configuration files and
@@ -158,6 +168,8 @@ class OneDriveProvider(ReconcilingProvider, PreviewingProvider):
         self._processes: dict[AccountId, ProcessHandle] = {}
         self._sign_in_lost: set[AccountId] = set()
         self._resync_requested: set[AccountId] = set()
+        self._stopped_at_limit: set[AccountId] = set()
+        """Accounts whose client refused to delete above the limit."""
         self._in_cycle: set[AccountId] = set()
         """Accounts in a monitor cycle the client reports the end of."""
         self._reconciling: dict[AccountId, Path] = {}
@@ -212,6 +224,20 @@ class OneDriveProvider(ReconcilingProvider, PreviewingProvider):
             account,
             lambda builder, confdir: builder.sync_once(confdir),
             reconcile=True,
+        )
+
+    def sync_past_deletion_limit(self, account: CloudAccount) -> None:
+        """Run ``onedrive --sync --force`` once (D23), confirmed by the user.
+
+        The client then carries out the deletions above
+        ``classify_as_big_delete`` that stopped the last run. Items deleted
+        online go to the OneDrive recycle bin, local ones to the desktop's
+        trash (D24). A continuous account is started again afterwards by
+        the application, without ``--force``.
+        """
+        self._run(
+            account,
+            lambda builder, confdir: builder.sync_once(confdir, force=True),
         )
 
     def preview(self, account: CloudAccount, on_done: PreviewCallback) -> CancelPreview:
@@ -282,6 +308,7 @@ class OneDriveProvider(ReconcilingProvider, PreviewingProvider):
         spec = command(OneDriveCommandBuilder(executable), config_dir)
         self._sign_in_lost.discard(account.id)
         self._resync_requested.discard(account.id)
+        self._stopped_at_limit.discard(account.id)
         if reconcile and target.direction is SyncDirection.BIDIRECTIONAL:
             self._reconciling[account.id] = target.local_path
         self._processes[account.id] = self._runner.start(
@@ -377,6 +404,8 @@ class OneDriveProvider(ReconcilingProvider, PreviewingProvider):
             self._sign_in_lost.add(account_id)
         if is_resync_request(line.text):
             self._resync_requested.add(account_id)
+        if is_big_delete(line.text):
+            self._stopped_at_limit.add(account_id)
         event = classify_line(line.text)
         status = self._book.find(account_id)
         if event is None or status is None:
@@ -469,7 +498,12 @@ class OneDriveProvider(ReconcilingProvider, PreviewingProvider):
             except OSError as error:
                 _log.error("Could not record the first two-way run: %s", error)
 
-        if result.exit_status is ExitStatus.STOPPED or result.succeeded:
+        stopped_at_limit = account_id in self._stopped_at_limit
+        self._stopped_at_limit.discard(account_id)
+        if result.exit_status is ExitStatus.STOPPED or (
+            # The refusal counts even if the client exited with 0.
+            result.succeeded and not stopped_at_limit
+        ):
             # The process is gone either way; keep only the last sync time.
             self._book.set(
                 SyncStatus(account_id=account_id, last_sync_at=status.last_sync_at)
@@ -490,8 +524,17 @@ class OneDriveProvider(ReconcilingProvider, PreviewingProvider):
             message = SIGN_IN_EXPIRED
         elif account_id in self._resync_requested:
             message = RESYNC_REQUIRED
+        elif stopped_at_limit:
+            message = DELETION_LIMIT_REACHED
+        deletion_limit_exceeded = stopped_at_limit and not sign_in_required
         if status.is_active:
-            self._book.set(status.fail(message, sign_in_required=sign_in_required))
+            self._book.set(
+                status.fail(
+                    message,
+                    sign_in_required=sign_in_required,
+                    deletion_limit_exceeded=deletion_limit_exceeded,
+                )
+            )
         else:
             self._book.set(
                 replace(
@@ -499,6 +542,7 @@ class OneDriveProvider(ReconcilingProvider, PreviewingProvider):
                     state=SyncState.ERROR,
                     error_message=message,
                     sign_in_required=sign_in_required,
+                    deletion_limit_exceeded=deletion_limit_exceeded,
                 )
             )
 
