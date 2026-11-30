@@ -48,6 +48,7 @@ REMOTE_NAME = "gdrive"
 """The remote's name inside each account's file, e.g. ``gdrive:/Documents``."""
 
 CONFIG_FILE_NAME = "rclone.conf"
+FILTERS_FILE_NAME = "filters.txt"
 TOKEN_KEY = "token"
 CLIENT_KEYS = ("client_id", "client_secret")
 
@@ -249,6 +250,30 @@ class RcloneConfigStore:
         """
         path = self.workdir(account_id)
         make_private_directory(path, private_from=self._state_root)
+        return path
+
+    def filters_file(self, account_id: AccountId) -> Path:
+        """The account's filter rules (D29), beside its bisync directory.
+
+        bisync keeps the rules' checksum next to them (``filters.txt.md5``).
+        """
+        return self._state_root / self._checked(account_id) / FILTERS_FILE_NAME
+
+    def write_filters(self, account_id: AccountId, filters: str | None) -> Path | None:
+        """Write the account's filter rules (0600) and return their file, or
+        remove it (and bisync's checksum) when there are none.
+
+        Raises:
+            OSError: It cannot be written or removed safely.
+        """
+        path = self.filters_file(account_id)
+        if filters is None:
+            path.unlink(missing_ok=True)
+            path.with_name(path.name + ".md5").unlink(missing_ok=True)
+            return None
+        make_private_directory(path.parent, private_from=self._state_root)
+        if not path.exists() or path.read_text() != filters:
+            write_private_file(path, filters)
         return path
 
     def write(self, account_id: AccountId, settings: DriveSettings) -> Path:

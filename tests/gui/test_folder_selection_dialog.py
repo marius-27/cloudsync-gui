@@ -22,6 +22,7 @@ from cloudsync_gui.domain.models import (
     SyncDirection,
     SyncTarget,
 )
+from cloudsync_gui.domain.models import selection as selection_module
 from cloudsync_gui.presentation.dialogs import FolderSelectionDialog
 from cloudsync_gui.presentation.views.main_window import MainWindow
 from tests.gui.test_direction_dialog import profile as direction_profile
@@ -283,7 +284,9 @@ def test_each_folder_says_where_it_is_missing(qtbot: QtBot) -> None:
     assert dialog.status.text() == "The cloud is slow &lt;b&gt;"
 
 
-def test_the_menu_opens_the_folders_of_the_chosen_account(qtbot: QtBot) -> None:
+def test_the_menu_opens_the_folders_of_the_chosen_account(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
+) -> None:
     onedrive = direction_profile(SyncDirection.BIDIRECTIONAL)
     asked: list[AccountProfile] = []
 
@@ -307,6 +310,10 @@ def test_the_menu_opens_the_folders_of_the_chosen_account(qtbot: QtBot) -> None:
     assert asked == [onedrive]
     assert blocker.args == [onedrive, SelectiveSync.everything_except("Music")]
 
+    # A service whose engine cannot apply a selection (as Google before D29).
+    monkeypatch.setattr(
+        selection_module, "SELECTIVE_SYNC_PROVIDERS", frozenset({ProviderType.ONEDRIVE})
+    )
     google = direction_profile(SyncDirection.BIDIRECTIONAL, ProviderType.GOOGLE_DRIVE)
     window = MainWindow(list_accounts=lambda: [google], browse_folders=browse)
     qtbot.addWidget(window)

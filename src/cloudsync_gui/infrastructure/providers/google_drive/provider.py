@@ -63,6 +63,7 @@ from cloudsync_gui.infrastructure.providers.google_drive.bisync import (
     is_reconciled,
     mark_access_check_ready,
     mark_reconciled,
+    reconciled_with_other_folders,
     remove_stale_locks,
     sign_in_fingerprint,
 )
@@ -79,6 +80,10 @@ from cloudsync_gui.infrastructure.providers.google_drive.config import (
 from cloudsync_gui.infrastructure.providers.google_drive.detection import (
     RcloneDetection,
     detect_rclone,
+)
+from cloudsync_gui.infrastructure.providers.google_drive.filters import (
+    filters_signature,
+    rclone_filters,
 )
 from cloudsync_gui.infrastructure.providers.google_drive.instances import (
     transfers_using,
@@ -142,10 +147,11 @@ LOCKED_BY_EARLIER_RUN = (
 HERE = "on this computer"
 ONLINE = "in Google Drive"
 
-SELECTION_NOT_SUPPORTED = (
-    "This account synchronizes only some folders, which this version cannot "
-    "do yet with {engine}. Nothing was synchronized, so that no folder is "
-    "handled differently from what was chosen."
+SELECTION_CHANGED = (
+    "The folders chosen for this account changed. Two-way synchronization needs "
+    "a new full comparison of the local and the Google Drive folder first; it "
+    "runs only after you confirm it. Folders no longer chosen stay where they "
+    "are, on both sides, and are no longer synchronized."
 )
 
 NOT_TWO_WAY = "Only two-way accounts have a first, full synchronization."
@@ -276,6 +282,8 @@ class _Plan:
     carries_check_file: bool = False
     """A two-way run that still has to copy the check file to the other
     side: the first run, or the first one since the check was introduced."""
+    filters: str | None = None
+    """The signature of the run's filter rules (D29); None: no filters."""
 
 
 @dataclass(slots=True)
@@ -293,6 +301,8 @@ class _Run:
     """bisync's state, for two-way runs."""
     sign_in: str | None = None
     """The sign-in the two-way run's listings belong to."""
+    filters: str | None = None
+    """The signature of the filter rules the listings are made with."""
     sign_in_lost: bool = False
     mass_deletion: MassDeletion | None = None
     access: AccessFailure | None = None
@@ -500,6 +510,7 @@ class GoogleDriveProvider(
             prepared.backup_dir,
             prepared.workdir,
             prepared.sign_in,
+            filters=prepared.filters,
             carries_check_file=prepared.carries_check_file,
         )
 
@@ -519,9 +530,6 @@ class GoogleDriveProvider(
         ``reconcile`` None: the run that would come next (the first two-way
         run if it is still to be confirmed), for a preview.
         """
-        if not account.sync_target.selection.is_everything:
-            # Until rclone gets the selection as filters (stage 13).
-            return _Refusal(SELECTION_NOT_SUPPORTED.format(engine="rclone"))
         direction = account.sync_target.direction
         two_way = direction is SyncDirection.BIDIRECTIONAL
         if reconcile is True and not two_way:
@@ -567,6 +575,14 @@ class GoogleDriveProvider(
             # E.g. the keyring holding the configuration password is locked.
             return _Refusal(str(error))
 
+        # Only the chosen folders (D29); None: everything, no filter at all.
+        filters = rclone_filters(account.sync_target.selection)
+        signature = filters_signature(filters)
+        try:
+            filters_file = self._config_store.write_filters(account.id, filters)
+        except OSError as error:
+            return _Refusal(f"Could not write the chosen folders: {error}")
+
         builder = GoogleDriveCommandBuilder(detection.executable)
         remote_folder = account.sync_target.remote_path
         workdir: Path | None = None
@@ -585,14 +601,18 @@ class GoogleDriveProvider(
                     sign_in_required=True,
                 )
             sign_in = sign_in_fingerprint(refresh_token)
+            remote = remote_spec(remote_folder)
             reconciled = is_reconciled(
-                workdir, local_folder, remote_spec(remote_folder), sign_in
+                workdir, local_folder, remote, sign_in, signature
             )
             if reconcile is None:
                 reconcile = not reconciled
             if not reconcile and not reconciled:
+                other_folders = reconciled_with_other_folders(
+                    workdir, local_folder, remote, sign_in, signature
+                )
                 return _Refusal(
-                    RECONCILIATION_REQUIRED,
+                    SELECTION_CHANGED if other_folders else RECONCILIATION_REQUIRED,
                     reconciliation_required=True,
                 )
 
@@ -606,14 +626,20 @@ class GoogleDriveProvider(
         carries_check_file = False
         try:
             if direction is SyncDirection.UPLOAD_ONLY:
-                spec = builder.upload(files, local_folder, remote_folder)
+                spec = builder.upload(
+                    files, local_folder, remote_folder, filters_file=filters_file
+                )
             else:
                 backup_dir = new_backup_dir(
                     self._backup_root, account.id, self._clock()
                 )
                 if workdir is None:
                     spec = builder.download(
-                        files, remote_folder, local_folder, backup_dir
+                        files,
+                        remote_folder,
+                        local_folder,
+                        backup_dir,
+                        filters_file=filters_file,
                     )
                 else:
                     policy = BisyncPolicy(max_delete_percent=account.deletion_limit)
@@ -626,6 +652,7 @@ class GoogleDriveProvider(
                             workdir=workdir,
                             local_backup_dir=backup_dir,
                             policy=policy,
+                            filters_file=filters_file,
                         )
                     else:
                         carries_check_file = not access_check_ready(workdir)
@@ -638,6 +665,7 @@ class GoogleDriveProvider(
                             policy=policy,
                             check_access=not carries_check_file,
                             force=force,
+                            filters_file=filters_file,
                         )
         except (OSError, ValueError) as error:
             return _Refusal(f"Could not prepare the {operation.name}: {error}")
@@ -650,6 +678,7 @@ class GoogleDriveProvider(
             workdir=workdir,
             sign_in=sign_in,
             carries_check_file=carries_check_file,
+            filters=signature,
         )
 
     def _claim(self, prepared: _Plan) -> Lock | _Refusal:
@@ -744,6 +773,7 @@ class GoogleDriveProvider(
                         remote_spec(target.remote_path),
                         run.sign_in,
                         now,
+                        run.filters,
                     )
                 except OSError as error:
                     _log.error("Could not record the reconciliation: %s", error)

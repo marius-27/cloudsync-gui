@@ -177,8 +177,8 @@ def needs_full_comparison(old: SelectiveSync, new: SelectiveSync) -> bool:
     return old != new
 
 
-SELECTIVE_SYNC_PROVIDERS = frozenset({ProviderType.ONEDRIVE})
-"""Services whose engine applies a selection so far (stage 13)."""
+SELECTIVE_SYNC_PROVIDERS = frozenset({ProviderType.ONEDRIVE, ProviderType.GOOGLE_DRIVE})
+"""Services whose engine applies a selection (OneDrive: D28, rclone: D29)."""
 
 
 def supports_selection(provider: ProviderType) -> bool:

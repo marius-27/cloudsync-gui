@@ -22,6 +22,7 @@ from cloudsync_gui.domain.models import (
     selection_problem,
     supports_selection,
 )
+from cloudsync_gui.domain.models import selection as selection_module
 from tests.unit.application.test_settings_backups import LoggingRepository
 
 WORK = SelectiveSync.only(["Work"])
@@ -107,7 +108,13 @@ def test_names_the_service_refuses(onedrive_account: CloudAccount) -> None:
     assert log == []
 
 
-def test_engines_without_selections_yet(google_account: CloudAccount) -> None:
+def test_engines_without_selections_yet(
+    google_account: CloudAccount, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A service whose engine cannot apply one (as Google Drive before D29)."""
+    monkeypatch.setattr(
+        selection_module, "SELECTIVE_SYNC_PROVIDERS", frozenset({ProviderType.ONEDRIVE})
+    )
     log: list[str] = []
     use_case, _ = make(profile_of(google_account), log)
     with pytest.raises(SelectionNotSupportedError):
@@ -120,9 +127,8 @@ def test_engines_without_selections_yet(google_account: CloudAccount) -> None:
     )
 
 
-def test_which_services_support_selections() -> None:
-    assert supports_selection(ProviderType.ONEDRIVE)
-    assert not supports_selection(ProviderType.GOOGLE_DRIVE)
+def test_every_service_supports_selections() -> None:
+    assert all(supports_selection(provider) for provider in ProviderType)
 
 
 @pytest.mark.parametrize(
