@@ -74,12 +74,17 @@ def write_private_file(path: Path, content: str) -> None:
     ``path``: a reader sees either the old or the new file, never half of
     one, and a crash cannot leave a truncated configuration behind.
     """
+    write_private_bytes(path, content.encode("utf-8"))
+
+
+def write_private_bytes(path: Path, content: bytes) -> None:
+    """:func:`write_private_file` for content that may not be text."""
     temporary = path.with_name(f".{path.name}.tmp")
     temporary.unlink(missing_ok=True)  # Left by a crash; may have any mode.
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
     descriptor = os.open(temporary, flags, PRIVATE_FILE_MODE)
     try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+        with os.fdopen(descriptor, "wb") as file:
             file.write(content)
             file.flush()
             os.fsync(file.fileno())

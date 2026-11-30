@@ -45,3 +45,8 @@ class ReconciliationNotSupportedError(ApplicationError):
 
 class ReconciliationNotConfirmedError(ApplicationError):
     """The initial reconciliation was requested without the user's consent."""
+
+
+class ConfigurationBackupError(ApplicationError):
+    """The settings could not be backed up, so the risky change that was
+    about to follow was not made."""

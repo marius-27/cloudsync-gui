@@ -21,7 +21,11 @@ from cloudsync_gui.application.accounts import (
     IntervalChange,
     RevocationResult,
 )
-from cloudsync_gui.application.errors import ApplicationError, EmptyFolderError
+from cloudsync_gui.application.errors import (
+    ApplicationError,
+    ConfigurationBackupError,
+    EmptyFolderError,
+)
 from cloudsync_gui.application.safety import EmptyFolderGuard
 from cloudsync_gui.application.scheduling import PeriodicScheduler
 from cloudsync_gui.application.synchronization import SyncService
@@ -58,6 +62,9 @@ from cloudsync_gui.infrastructure.permissions import (
 from cloudsync_gui.infrastructure.persistence import (
     AccountStorageError,
     TomlAccountRepository,
+)
+from cloudsync_gui.infrastructure.persistence.config_backups import (
+    ConfigBackupStore,
 )
 from cloudsync_gui.infrastructure.persistence.folder_history import (
     JsonFolderHistory,
@@ -124,6 +131,8 @@ def main() -> int:
         log.warning("Settings are not private: %s", insecure_location)
 
     accounts = TomlAccountRepository()
+    # Copies of the settings, taken before every risky change (D22).
+    config_backups = ConfigBackupStore()
     runner = QtProcessRunner()
     # No engine may outlive the application.
     app.aboutToQuit.connect(lambda: runner.shutdown())
@@ -186,6 +195,7 @@ def main() -> int:
         folders_overlap=folders_overlap,
         folder_problem=local_folder_problem,
         emptied_folder=lambda account: empty_folders.problem(account),
+        back_up=config_backups.back_up,
     )
 
     def saved_account(account_id: AccountId) -> CloudAccount | None:
@@ -229,6 +239,7 @@ def main() -> int:
         },
         revokers={ProviderType.GOOGLE_DRIVE: GoogleAccessRevoker(rclone_configs)},
         credentials=credentials,
+        back_up=config_backups.back_up,
     )
 
     window = MainWindow(
@@ -275,8 +286,9 @@ def main() -> int:
             )
             return
         try:
+            config_backups.back_up(f"before adding account '{profile.display_name}'")
             accounts.save(profile)
-        except AccountStorageError as error:
+        except (AccountStorageError, ConfigurationBackupError) as error:
             QMessageBox.critical(window, window.tr("Account not saved"), str(error))
             return
         if client is not None:
@@ -434,7 +446,11 @@ def main() -> int:
         except ApplicationError as error:
             QMessageBox.warning(window, window.tr("Cannot synchronize"), str(error))
 
-    direction_change = DirectionChange(repository=accounts, status_of=sync.status)
+    direction_change = DirectionChange(
+        repository=accounts,
+        status_of=sync.status,
+        back_up=config_backups.back_up,
+    )
 
     def change_direction(
         profile: AccountProfile, direction: str, confirmed: bool
@@ -460,7 +476,9 @@ def main() -> int:
             # new one right away rather than at the next synchronization.
             sign_in(updated)
 
-    interval_change = IntervalChange(repository=accounts)
+    interval_change = IntervalChange(
+        repository=accounts, back_up=config_backups.back_up
+    )
 
     def change_interval(profile: AccountProfile, seconds: int) -> None:
         try:
@@ -477,7 +495,9 @@ def main() -> int:
             message.format(name=updated.display_name, minutes=seconds // 60)
         )
 
-    deletion_limit_change = DeletionLimitChange(repository=accounts)
+    deletion_limit_change = DeletionLimitChange(
+        repository=accounts, back_up=config_backups.back_up
+    )
 
     def change_deletion_limit(profile: AccountProfile, limit: int) -> None:
         try:

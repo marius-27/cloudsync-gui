@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 
 from cloudsync_gui.application.errors import ApplicationError
+from cloudsync_gui.application.safety import BackUp, no_backup
 from cloudsync_gui.domain.contracts import (
     AccountRepository,
     CredentialStore,
@@ -93,6 +94,8 @@ class AccountDisconnection:
     )
     credentials: CredentialStore | None = None
     """Where the account's secrets are kept; they are deleted with it."""
+    back_up: BackUp = no_backup
+    """Called before anything is removed; if it fails, nothing is."""
 
     def can_revoke(self, provider: ProviderType) -> bool:
         """Whether the service lets this application cancel its own access."""
@@ -115,12 +118,16 @@ class AccountDisconnection:
         Raises:
             AccountStillSyncingError: The account is synchronizing.
             AccountDataRemovalError: Its data could not be deleted.
+            ConfigurationBackupError: The settings could not be backed up;
+                nothing was removed.
         """
         account = profile.account
         if self.status_of(account).is_active:
             raise AccountStillSyncingError(
                 f"Stop synchronizing '{profile.display_name}' before removing it."
             )
+
+        self.back_up(f"before removing account '{profile.display_name}'")
 
         revoker = self.revokers.get(account.provider)
         if revoke_access and revoker is not None:

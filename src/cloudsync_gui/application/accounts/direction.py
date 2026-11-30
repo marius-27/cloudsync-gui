@@ -8,6 +8,7 @@ from cloudsync_gui.application.accounts.disconnection import (
     StatusReader,
 )
 from cloudsync_gui.application.errors import ApplicationError
+from cloudsync_gui.application.safety import BackUp, no_backup
 from cloudsync_gui.domain.contracts import AccountRepository
 from cloudsync_gui.domain.models import (
     AccountProfile,
@@ -30,6 +31,8 @@ class DirectionChange:
 
     repository: AccountRepository
     status_of: StatusReader
+    back_up: BackUp = no_backup
+    """Called before the change is saved; if it fails, nothing is saved."""
 
     def risks(
         self, profile: AccountProfile, direction: SyncDirection
@@ -55,6 +58,7 @@ class DirectionChange:
             AccountStillSyncingError: The account is synchronizing.
             DirectionChangeNotConfirmedError: The change can delete or
                 overwrite files and ``confirmed`` is not set.
+            ConfigurationBackupError: The settings could not be backed up.
         """
         if self.status_of(profile.account).is_active:
             raise AccountStillSyncingError(
@@ -66,6 +70,7 @@ class DirectionChange:
                 "This change can delete or overwrite files and must be confirmed."
             )
         updated = profile.with_direction(direction)
+        self.back_up(f"before changing the direction of '{profile.display_name}'")
         self.repository.save(updated)
         _log.info(
             "Account %s now synchronizes %s (was %s)",

@@ -15,6 +15,7 @@ from cloudsync_gui.application.errors import (
     SyncAlreadyRunningError,
     UnsupportedEngineVersionError,
 )
+from cloudsync_gui.application.safety import BackUp, no_backup
 from cloudsync_gui.domain.contracts import (
     CancelPreview,
     CloudProvider,
@@ -57,17 +58,20 @@ class SyncService:
         folders_overlap: FolderOverlap = paths_overlap,
         folder_problem: FolderCheck = lambda _: None,
         emptied_folder: FolderCheck = lambda _: None,
+        back_up: BackUp = no_backup,
     ) -> None:
         """``accounts`` lets the service refuse a run whose folder overlaps
         one synchronizing now; ``folders_overlap`` decides what overlaps
         (the application resolves symbolic links first). ``folder_problem``
         checks the local folder itself before every run (FR-07), and
-        ``emptied_folder`` whether it was emptied since the last run."""
+        ``emptied_folder`` whether it was emptied since the last run.
+        ``back_up`` saves the settings before a reconciliation (D22)."""
         self._resolve_provider = resolve_provider
         self._accounts = accounts
         self._folders_overlap = folders_overlap
         self._folder_problem = folder_problem
         self._emptied_folder = emptied_folder
+        self._back_up = back_up
 
     def start(self, account: CloudAccount) -> None:
         """Start synchronizing ``account`` continuously.
@@ -141,6 +145,8 @@ class SyncService:
                 synchronizing.
             LocalFolderError: The local folder is missing, unusable or a
                 place that must never be synchronized.
+            ConfigurationBackupError: The settings could not be backed up
+                first; the reconciliation did not start.
         """
         if not confirmed:
             raise ReconciliationNotConfirmedError(
@@ -152,6 +158,7 @@ class SyncService:
             raise ReconciliationNotSupportedError(
                 f"'{account.display_name}' needs no initial reconciliation."
             )
+        self._back_up(f"before reconciling '{account.display_name}'")
         provider.reconcile(account)
 
     def preview(self, account: CloudAccount, on_done: PreviewCallback) -> CancelPreview:
