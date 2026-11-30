@@ -20,6 +20,7 @@ from cloudsync_gui.domain.models.compatibility import (
     CompatibilityProblem,
     CompatibilityReport,
 )
+from cloudsync_gui.domain.models.conflict import ConflictChoice, SyncConflict
 from cloudsync_gui.domain.models.credentials import (
     CredentialKey,
     CredentialKind,
@@ -108,6 +109,7 @@ __all__ = [
     "CompatibilityIssue",
     "CompatibilityProblem",
     "CompatibilityReport",
+    "ConflictChoice",
     "CredentialKey",
     "CredentialKind",
     "DirectionChangeRisk",
@@ -133,6 +135,7 @@ __all__ = [
     "SelectionMode",
     "SelectiveSync",
     "StorageUsage",
+    "SyncConflict",
     "SyncDirection",
     "SyncPreview",
     "SyncState",
