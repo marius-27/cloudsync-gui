@@ -136,6 +136,12 @@ LOCKED_BY_EARLIER_RUN = (
 HERE = "on this computer"
 ONLINE = "in Google Drive"
 
+SELECTION_NOT_SUPPORTED = (
+    "This account synchronizes only some folders, which this version cannot "
+    "do yet with {engine}. Nothing was synchronized, so that no folder is "
+    "handled differently from what was chosen."
+)
+
 NOT_TWO_WAY = "Only two-way accounts have a first, full synchronization."
 
 NOTHING_TO_FORCE = (
@@ -505,6 +511,9 @@ class GoogleDriveProvider(ReconcilingProvider, PreviewingProvider, ForcingProvid
         ``reconcile`` None: the run that would come next (the first two-way
         run if it is still to be confirmed), for a preview.
         """
+        if not account.sync_target.selection.is_everything:
+            # Until rclone gets the selection as filters (stage 13).
+            return _Refusal(SELECTION_NOT_SUPPORTED.format(engine="rclone"))
         direction = account.sync_target.direction
         two_way = direction is SyncDirection.BIDIRECTIONAL
         if reconcile is True and not two_way:

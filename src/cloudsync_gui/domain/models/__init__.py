@@ -54,6 +54,13 @@ from cloudsync_gui.domain.models.scheduling import (
     has_continuous_mode,
     needs_the_user,
 )
+from cloudsync_gui.domain.models.selection import (
+    FolderState,
+    SelectionMode,
+    SelectiveSync,
+    folder_path,
+    needs_full_comparison,
+)
 from cloudsync_gui.domain.models.storage import StorageUsage
 from cloudsync_gui.domain.models.sync_status import SyncState, SyncStatus
 from cloudsync_gui.domain.models.sync_target import (
@@ -83,6 +90,7 @@ __all__ = [
     "FolderIssue",
     "FolderProblem",
     "FolderRules",
+    "FolderState",
     "OAuthClient",
     "PreviewAction",
     "PreviewFailure",
@@ -92,6 +100,8 @@ __all__ = [
     "RiskLevel",
     "SchedulePolicy",
     "Secret",
+    "SelectionMode",
+    "SelectiveSync",
     "StorageUsage",
     "SyncDirection",
     "SyncPreview",
@@ -101,10 +111,12 @@ __all__ = [
     "default_deletion_limit",
     "deletion_limit_range",
     "direction_change_risks",
+    "folder_path",
     "has_continuous_mode",
     "is_safe_account_id",
     "minimum_sync_interval",
     "needs_confirmation",
+    "needs_full_comparison",
     "needs_the_user",
     "new_account_id",
     "paths_overlap",

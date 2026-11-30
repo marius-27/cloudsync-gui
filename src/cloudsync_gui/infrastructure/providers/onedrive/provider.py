@@ -90,6 +90,12 @@ FIRST_TWO_WAY_REQUIRED = (
     "other. It starts only once you have confirmed it."
 )
 
+SELECTION_NOT_SUPPORTED = (
+    "This account synchronizes only some folders, which this version cannot "
+    "do yet with {engine}. Nothing was synchronized, so that no folder is "
+    "handled differently from what was chosen."
+)
+
 DELETION_LIMIT_REACHED = (
     "OneDrive stopped without deleting anything online: a folder removed from "
     "this computer holds more items than this account's deletion limit, and "
@@ -334,6 +340,11 @@ class OneDriveProvider(ReconcilingProvider, PreviewingProvider, ForcingProvider)
         directory, or why nothing may run. ``reconcile`` allows the first,
         confirmed two-way run.
         """
+        if not account.sync_target.selection.is_everything:
+            # Until the client gets the selection as sync_list (stage 13).
+            return _Refusal(
+                SELECTION_NOT_SUPPORTED.format(engine="the OneDrive client")
+            )
         detection = self._detection_result()
         if detection.executable is None or not detection.info.usable:
             return _Refusal("The OneDrive client is missing or unsupported.")

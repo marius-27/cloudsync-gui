@@ -12,6 +12,7 @@ from cloudsync_gui.domain.models import (
     AccountProfile,
     CloudAccount,
     ProviderType,
+    SelectiveSync,
     SyncDirection,
     SyncTarget,
 )
@@ -191,6 +192,14 @@ def test_hand_written_record_is_read(path: Path) -> None:
         {"deletion_limit": "true"},
         {"deletion_limit": "0"},
         {"mount_point": '"relative/mount"'},
+        {"selection": '"Work"'},
+        {"selection": '{ mode = "some" }'},
+        {"selection": '{ included = ["Work"] }'},
+        {"selection": '{ mode = "only", included = [] }'},
+        {"selection": '{ mode = "only", included = "Work" }'},
+        {"selection": '{ mode = "only", included = [5] }'},
+        {"selection": '{ mode = "only", included = ["../.ssh"] }'},
+        {"selection": '{ mode = "only", included = ["Work"], excluded = ["Music"] }'},
     ],
 )
 def test_invalid_values_are_rejected_by_the_domain(
@@ -252,3 +261,42 @@ def test_the_drive_the_folder_is_on_is_remembered(path: Path) -> None:
     assert loaded.with_direction(
         SyncDirection.UPLOAD_ONLY
     ).account.sync_target.mount_point == Path("/run/media/u/USB")
+
+
+@pytest.mark.parametrize(
+    "selection",
+    [
+        SelectiveSync.only(["Work", "Photos/2024"], ["Work/Old"]),
+        SelectiveSync.everything_except("Videos", "Photos [2023]"),
+    ],
+)
+def test_the_selection_survives_a_restart(path: Path, selection: SelectiveSync) -> None:
+    profile = make_profile().with_selection(selection)
+    TomlAccountRepository(path).save(profile)
+    (loaded,) = reopen(path).list_all()
+    assert loaded.account.sync_target.selection == selection
+    # Kept when other settings change.
+    assert loaded.with_interval(3600).account.sync_target.selection == selection
+    assert (
+        loaded.with_direction(SyncDirection.UPLOAD_ONLY).account.sync_target.selection
+        == selection
+    )
+
+
+def test_everything_writes_no_selection(path: Path) -> None:
+    """Files stay as they were for accounts that synchronize everything."""
+    TomlAccountRepository(path).save(make_profile())
+    assert "selection" not in path.read_text()
+    (loaded,) = reopen(path).list_all()
+    assert loaded.account.sync_target.selection.is_everything
+
+
+def test_the_selection_is_readable_by_hand(path: Path) -> None:
+    profile = make_profile().with_selection(SelectiveSync.only(["Work"], ["Work/Old"]))
+    TomlAccountRepository(path).save(profile)
+    (record,) = tomllib.loads(path.read_text())["accounts"]
+    assert record["selection"] == {
+        "mode": "only",
+        "included": ["Work"],
+        "excluded": ["Work/Old"],
+    }
