@@ -29,14 +29,13 @@ from cloudsync_gui.infrastructure.providers.onedrive.selection import (
 ID = AccountId("personal")
 
 
-def test_only_some_folders_is_a_sync_list_with_exclusions_first() -> None:
+def test_only_some_folders_includes_in_sync_list_and_excludes_in_skip_dir() -> None:
+    """Never "!/A/Old" in sync_list: the client 2.5.12 then excludes /A too."""
     rules = onedrive_rules(
         SelectiveSync.only(["Photos [2023]/Best", "Documents"], ["Documents/Old Stuff"])
     )
-    assert rules.skip_dir == ()
-    assert rules.sync_list == SYNC_LIST_HEADER + (
-        "!/Documents/Old Stuff\n/Documents\n/Photos [2023]/Best\n"
-    )
+    assert rules.sync_list == SYNC_LIST_HEADER + "/Documents\n/Photos [2023]/Best\n"
+    assert rules.skip_dir == ("/Documents/Old Stuff",)
 
 
 def test_everything_except_is_skip_dir() -> None:

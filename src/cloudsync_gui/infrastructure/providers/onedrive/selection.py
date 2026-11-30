@@ -3,12 +3,16 @@
 Checked in the source of client v2.5.12 (``src/clientSideFiltering.d``):
 
 * *Only these folders* is the ``sync_list`` file, which excludes everything
-  that no rule includes. Exclusions are written first (``!/A/Old``), then
-  inclusions (``/A``). A rule starting with ``/`` and without ``*`` is
-  matched exactly, segment by segment and case-sensitively: no pattern, so
-  nothing needs escaping. A matching exclusion always wins.
-* *Everything except these folders* is ``skip_dir = "/A|/B/C"`` in the
-  configuration file: paths from the synchronized root, separated by ``|``.
+  that no rule includes, with one inclusion per folder (``/A``). A rule
+  starting with ``/`` and without ``*`` is matched exactly, segment by
+  segment and case-sensitively: no pattern, so nothing needs escaping.
+* Every exclusion, in both modes, is ``skip_dir = "/A/Old|/B"`` in the
+  configuration file: each path is matched whole, from the synchronized
+  root (as the regular expression ``^/A/Old$``, ignoring case), and the
+  client checks it before ``sync_list``. Exclusions are never written in
+  ``sync_list``: there an exact ``!/A/Old`` also excludes ``/A`` itself,
+  since its first segment matches (``clientSideFiltering.d``, "exclusion
+  parent root path match"), so nothing in ``A`` would be synchronized.
 
 OneDrive does not allow ``|``, ``*``, ``?`` and the like in names, and the
 domain refuses selections with them (:func:`selection_problem`), so the
@@ -59,10 +63,8 @@ def onedrive_rules(selection: SelectiveSync) -> OneDriveRules:
     problem = selection_problem(ProviderType.ONEDRIVE, selection)
     if problem is not None:
         raise ValueError(problem)
+    skip_dir = tuple(f"/{path}" for path in selection.excluded)
     if selection.mode is SelectionMode.EVERYTHING:
-        return OneDriveRules(None, tuple(f"/{path}" for path in selection.excluded))
-    lines = [
-        *(f"!/{path}" for path in selection.excluded),
-        *(f"/{path}" for path in selection.included),
-    ]
-    return OneDriveRules(SYNC_LIST_HEADER + "\n".join(lines) + "\n", ())
+        return OneDriveRules(None, skip_dir)
+    lines = [f"/{path}" for path in selection.included]
+    return OneDriveRules(SYNC_LIST_HEADER + "\n".join(lines) + "\n", skip_dir)

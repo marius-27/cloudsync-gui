@@ -61,8 +61,14 @@ def test_only_some_folders_is_read_as_sync_list(tmp_path: Path) -> None:
         ),
     )
     assert "Selective sync 'sync_list' configured         = true" in output
-    assert "!/Documents/Old Stuff\n/Documents\n/Photos [2023]/Best\n" in output
-    assert "Config option 'skip_dir'                      = \n" in output
+    assert (
+        "Changes made here will be overwritten.\n/Documents\n/Photos [2023]/Best\n"
+        in output
+    )
+    assert (
+        "Config option 'skip_dir'                      = /Documents/Old Stuff\n"
+        in output
+    )
 
 
 def test_everything_except_is_read_as_skip_dir(tmp_path: Path) -> None:
