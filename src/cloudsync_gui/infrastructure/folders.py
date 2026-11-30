@@ -6,10 +6,11 @@ deleted, renamed or made read-only at any time.
 """
 
 import os
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 from cloudsync_gui.domain.models import (
+    CloudAccount,
     FolderIssue,
     FolderProblem,
     FolderRules,
@@ -84,6 +85,52 @@ def check_sync_folder(
     ):
         return FolderProblem(FolderIssue.NOT_WRITABLE)
     return None
+
+
+def account_folder_problem(
+    account: CloudAccount,
+    accounts: Iterable[CloudAccount],
+    rules: FolderRules,
+    *,
+    find_mount: MountFinder = mount_point_of,
+) -> FolderProblem | None:
+    """Why ``account``'s folder cannot be synchronized now, checked before
+    every run (FR-07).
+
+    The other saved ``accounts`` are checked too (D30): their folders must
+    not share files with this one, even when they are not running, as the
+    accounts file may have been edited by hand or a symbolic link changed
+    since the account was added.
+    """
+    target = account.sync_target
+    return check_sync_folder(
+        target.local_path,
+        target.direction,
+        rules,
+        others=[
+            (other.display_name, other.sync_target.local_path)
+            for other in accounts
+            if other.id != account.id
+        ],
+        expected_mount=target.mount_point,
+        find_mount=find_mount,
+    )
+
+
+def overlapping_accounts(
+    accounts: Sequence[CloudAccount],
+) -> list[tuple[CloudAccount, CloudAccount]]:
+    """Every pair of accounts whose folders share files (D30), with symbolic
+    links resolved; such accounts are refused before every run."""
+    resolved = [
+        (account, account.sync_target.local_path.resolve()) for account in accounts
+    ]
+    return [
+        (first, second)
+        for index, (first, first_path) in enumerate(resolved)
+        for second, second_path in resolved[index + 1 :]
+        if paths_overlap(first_path, second_path)
+    ]
 
 
 def _nearest_existing(path: Path) -> Path:

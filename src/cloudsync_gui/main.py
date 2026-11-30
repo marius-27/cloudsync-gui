@@ -46,8 +46,10 @@ from cloudsync_gui.domain.models import (
 )
 from cloudsync_gui.infrastructure.credentials import KeyringCredentialStore
 from cloudsync_gui.infrastructure.folders import (
+    account_folder_problem,
     check_sync_folder,
     holds_files,
+    overlapping_accounts,
     standard_folder_rules,
 )
 from cloudsync_gui.infrastructure.local_folders import list_local_folders
@@ -182,11 +184,10 @@ def main() -> int:
 
     def local_folder_problem(account: CloudAccount) -> str | None:
         folder = account.sync_target.local_path
-        problem = check_sync_folder(
-            folder,
-            account.sync_target.direction,
+        problem = account_folder_problem(
+            account,
+            [profile.account for profile in list_accounts()],
             folder_rules,
-            expected_mount=account.sync_target.mount_point,
         )
         if problem is None:
             return None
@@ -747,6 +748,26 @@ def main() -> int:
     except AccountStorageError as error:
         QMessageBox.warning(
             window, window.tr("Accounts could not be loaded"), str(error)
+        )
+
+    # Accounts sharing files are refused before every run (D30); say so now
+    # rather than at each refused run.
+    shared = overlapping_accounts([profile.account for profile in list_accounts()])
+    if shared:
+        pairs = "\n".join(
+            f"'{first.display_name}' ({first.sync_target.local_path}) - "
+            f"'{second.display_name}' ({second.sync_target.local_path})"
+            for first, second in shared
+        )
+        QMessageBox.warning(
+            window,
+            window.tr("Accounts share files"),
+            window.tr(
+                "These accounts synchronize folders that share files, so none of "
+                "them is synchronized:\n\n{pairs}\n\nTwo accounts must never "
+                "synchronize the same files. Remove one of them and add it again "
+                "with a folder of its own."
+            ).format(pairs=pairs),
         )
 
     # Background synchronization starts once the window is up and the event
