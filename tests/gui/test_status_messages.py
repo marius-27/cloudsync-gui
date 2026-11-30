@@ -76,3 +76,10 @@ def test_start_synchronizing_emits_the_chosen_account(qtbot: QtBot) -> None:
     ):
         window.start_sync_action.trigger()
     assert blocker.args == [PROFILES[0]]
+
+
+def test_warning_is_not_shown_as_up_to_date(qtbot: QtBot) -> None:
+    status = SyncStatus(
+        account_id=AccountId("work"), warning_message="Document skipped"
+    )
+    assert status_message("Work", status) == "'Work': Document skipped"

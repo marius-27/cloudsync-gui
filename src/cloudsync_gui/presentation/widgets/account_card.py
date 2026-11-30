@@ -94,8 +94,9 @@ class AccountCard(QFrame):
             when = status.last_sync_at.astimezone().strftime("%Y-%m-%d %H:%M")
             self.last_sync_label.setText(self.tr("Last sync: {when}").format(when=when))
 
-        self.error_label.setText(status.error_message or "")
-        self.error_label.setVisible(status.error_message is not None)
+        message = status.error_message or status.warning_message
+        self.error_label.setText(message or "")
+        self.error_label.setVisible(message is not None)
 
         self.toggle_button.setText(
             self.tr("Stop") if status.is_active else self.tr("Start")

@@ -109,3 +109,13 @@ def test_open_folder_click_emits_request(
 def test_every_provider_and_state_has_a_label() -> None:
     assert all(provider_label(provider) for provider in ProviderType)
     assert all(state_label(state) for state in SyncState)
+
+
+def test_shows_nonfatal_warning(
+    card: AccountCard, onedrive_account: CloudAccount
+) -> None:
+    card.set_status(
+        SyncStatus(account_id=onedrive_account.id, warning_message="Document skipped")
+    )
+    assert not card.error_label.isHidden()
+    assert card.error_label.text() == "Document skipped"

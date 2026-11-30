@@ -99,6 +99,7 @@ from cloudsync_gui.infrastructure.providers.google_drive.output import (
     lock_found,
     mass_deletion,
     needs_resync,
+    unexportable_document_type,
 )
 from cloudsync_gui.infrastructure.providers.google_drive.storage import (
     StorageResult,
@@ -310,6 +311,7 @@ class _Run:
     state_lost: bool = False
     locked: bool = False
     carries_check_file: bool = False
+    unexportable_type: str | None = None
     conflicts: list[str] = field(default_factory=list)
 
 
@@ -761,6 +763,9 @@ class GoogleDriveProvider(
         deletion = mass_deletion(line.text)
         if deletion is not None:
             run.mass_deletion = deletion
+        skipped = unexportable_document_type(line.text)
+        if skipped is not None:
+            run.unexportable_type = skipped
         conflict = conflict_name(line.text)
         if conflict is not None:
             run.conflicts.append(conflict)
@@ -830,7 +835,18 @@ class GoogleDriveProvider(
                     mark_access_check_ready(run.workdir)
                 except OSError as error:
                     _log.error("Could not record the check file: %s", error)
-            self._book.set(SyncStatus(account_id=account_id, last_sync_at=now))
+            warning = (
+                "At least one Google document could not be exported "
+                f"({run.unexportable_type}); other items may also have been skipped. "
+                "Check the account in Google Drive."
+                if run is not None and run.unexportable_type
+                else None
+            )
+            self._book.set(
+                SyncStatus(
+                    account_id=account_id, last_sync_at=now, warning_message=warning
+                )
+            )
             return
 
         restore_error = self._restore(run)

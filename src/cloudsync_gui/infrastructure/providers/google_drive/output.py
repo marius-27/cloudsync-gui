@@ -21,6 +21,22 @@ def is_authentication_failure(text: str) -> bool:
     return any(marker in text for marker in _AUTHENTICATION_MARKERS)
 
 
+_UNEXPORTABLE_DOCUMENT = re.compile(
+    r'Skipping unexportable google document "'
+    r'(?P<mime>application/vnd\.google-apps\.[a-zA-Z0-9._-]+)"\.'
+)
+
+
+def unexportable_document_type(text: str) -> str | None:
+    """The native document type rclone v1.76.0 says it skipped, if any.
+
+    rclone logs this notice at most once per process; its absence is not
+    proof that every remote object was exported.
+    """
+    match = _UNEXPORTABLE_DOCUMENT.search(text)
+    return match["mime"] if match else None
+
+
 _TOO_MANY_DELETES = re.compile(
     r"Safety abort: too many deletes \(>(?P<percent>\d+)%, "
     r"(?P<count>\d+) of (?P<total>\d+)\) on (?P<side>Path[12])"
