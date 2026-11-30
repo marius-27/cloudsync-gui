@@ -5,6 +5,10 @@ from enum import StrEnum
 from pathlib import Path, PurePosixPath
 
 from cloudsync_gui.domain.errors import DomainValidationError
+from cloudsync_gui.domain.models.google_export import (
+    DEFAULT_GOOGLE_EXPORT_FORMAT,
+    GoogleExportFormat,
+)
 from cloudsync_gui.domain.models.provider import (
     DEFAULT_SYNC_INTERVAL,
     MAXIMUM_SYNC_INTERVAL,
@@ -47,7 +51,12 @@ class SyncTarget:
     """Which folders inside the two folders are synchronized (D26);
     everything by default."""
 
+    google_export_format: GoogleExportFormat = DEFAULT_GOOGLE_EXPORT_FORMAT
+    """Preferred format for Google native documents; Office by default."""
+
     def __post_init__(self) -> None:
+        if not isinstance(self.google_export_format, GoogleExportFormat):
+            raise DomainValidationError("Invalid Google document export format")
         if not self.local_path.is_absolute():
             raise DomainValidationError(
                 f"Local path must be absolute: {self.local_path}"

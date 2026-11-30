@@ -10,6 +10,10 @@ from cloudsync_gui.domain.models.browsing import (
     FolderListingFailure,
     merge_listings,
 )
+from cloudsync_gui.domain.models.capabilities import (
+    ProviderCapabilities,
+    provider_capabilities,
+)
 from cloudsync_gui.domain.models.credentials import (
     CredentialKey,
     CredentialKind,
@@ -30,6 +34,10 @@ from cloudsync_gui.domain.models.folders import (
     FolderIssue,
     FolderProblem,
     FolderRules,
+)
+from cloudsync_gui.domain.models.google_export import (
+    DEFAULT_GOOGLE_EXPORT_FORMAT,
+    GoogleExportFormat,
 )
 from cloudsync_gui.domain.models.oauth_client import (
     GOOGLE_CLIENT_ID_SUFFIX,
@@ -78,6 +86,7 @@ from cloudsync_gui.domain.models.sync_target import (
 
 __all__ = [
     "DEFAULT_CHANGE_DELAY",
+    "DEFAULT_GOOGLE_EXPORT_FORMAT",
     "DEFAULT_RUN_ECHO",
     "DEFAULT_SYNC_INTERVAL",
     "GOOGLE_CLIENT_ID_SUFFIX",
@@ -100,10 +109,12 @@ __all__ = [
     "FolderProblem",
     "FolderRules",
     "FolderState",
+    "GoogleExportFormat",
     "OAuthClient",
     "PreviewAction",
     "PreviewFailure",
     "PreviewTally",
+    "ProviderCapabilities",
     "ProviderType",
     "RetryPolicy",
     "RiskLevel",
@@ -130,6 +141,7 @@ __all__ = [
     "needs_the_user",
     "new_account_id",
     "paths_overlap",
+    "provider_capabilities",
     "selection_problem",
     "supports_selection",
 ]

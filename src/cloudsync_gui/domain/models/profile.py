@@ -7,6 +7,7 @@ from typing import Self
 
 from cloudsync_gui.domain.errors import DomainValidationError
 from cloudsync_gui.domain.models.account import AccountId, CloudAccount
+from cloudsync_gui.domain.models.google_export import GoogleExportFormat
 from cloudsync_gui.domain.models.provider import ProviderType
 from cloudsync_gui.domain.models.selection import SelectiveSync
 from cloudsync_gui.domain.models.sync_target import SyncDirection
@@ -106,6 +107,11 @@ class AccountProfile:
         confirmed full comparison of both sides before regular runs.
         """
         target = replace(self.account.sync_target, selection=selection)
+        return replace(self, account=replace(self.account, sync_target=target))
+
+    def with_google_export_format(self, export_format: GoogleExportFormat) -> Self:
+        """The same profile with a different Google document export format."""
+        target = replace(self.account.sync_target, google_export_format=export_format)
         return replace(self, account=replace(self.account, sync_target=target))
 
     def signed_in_as(self, identity: str) -> Self:

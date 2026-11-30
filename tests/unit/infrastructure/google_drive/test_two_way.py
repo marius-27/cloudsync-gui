@@ -222,3 +222,61 @@ class TestRegularRuns:
             second.provider.get_status(account).error_message or ""
         )
         assert second.runner.runs == []
+
+
+def test_changing_export_format_requires_a_full_comparison(harness: Harness) -> None:
+    from dataclasses import replace
+
+    from cloudsync_gui.domain.models import GoogleExportFormat
+
+    account = reconciled(harness)
+    changed = replace(
+        account,
+        sync_target=replace(
+            account.sync_target, google_export_format=GoogleExportFormat.OPEN_DOCUMENT
+        ),
+    )
+    harness.provider.sync_now(changed)
+    status = harness.provider.get_status(changed)
+    assert status.reconciliation_required
+    assert status.error_message is not None
+    assert "formats changed" in status.error_message
+    harness.provider.reconcile(changed)
+    args = harness.runner.last.spec.arguments
+    assert args[args.index("--drive-export-formats") + 1] == "odt,ods,odp,svg"
+    assert "--resync" in args
+    harness.runner.last.finish(OK)
+    harness.provider.sync_now(changed)
+    next_args = harness.runner.last.spec.arguments
+    assert "--resync" not in next_args
+    assert next_args[next_args.index("--drive-export-formats") + 1] == "odt,ods,odp,svg"
+
+
+@pytest.mark.parametrize(
+    "direction", [SyncDirection.DOWNLOAD_ONLY, SyncDirection.UPLOAD_ONLY]
+)
+def test_one_way_uses_selected_export_format(
+    harness: Harness, direction: SyncDirection
+) -> None:
+    from dataclasses import replace
+
+    from cloudsync_gui.domain.models import GoogleExportFormat
+    from cloudsync_gui.infrastructure.providers.google_drive.config import DriveScope
+
+    account = harness.account(direction)
+    account = replace(
+        account,
+        sync_target=replace(
+            account.sync_target, google_export_format=GoogleExportFormat.LINKS
+        ),
+    )
+    harness.sign_in(
+        account,
+        DriveScope.READ_ONLY
+        if direction is SyncDirection.DOWNLOAD_ONLY
+        else DriveScope.FULL,
+    )
+    (harness.root / "GoogleDrive").mkdir()
+    harness.provider.sync_now(account)
+    args = harness.runner.last.spec.arguments
+    assert args[args.index("--drive-export-formats") + 1] == "desktop"

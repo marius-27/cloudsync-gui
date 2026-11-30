@@ -63,6 +63,7 @@ from cloudsync_gui.infrastructure.providers.google_drive.bisync import (
     is_reconciled,
     mark_access_check_ready,
     mark_reconciled,
+    reconciled_with_other_export_format,
     reconciled_with_other_folders,
     remove_stale_locks,
     sign_in_fingerprint,
@@ -94,10 +95,12 @@ from cloudsync_gui.infrastructure.providers.google_drive.output import (
     MassDeletion,
     access_failure,
     conflict_name,
+    duplicate_notice,
     is_authentication_failure,
     lock_found,
     mass_deletion,
     needs_resync,
+    unexportable_document_type,
 )
 from cloudsync_gui.infrastructure.providers.google_drive.storage import (
     StorageResult,
@@ -309,6 +312,8 @@ class _Run:
     state_lost: bool = False
     locked: bool = False
     carries_check_file: bool = False
+    unexportable_type: str | None = None
+    duplicate_path: str | None = None
     conflicts: list[str] = field(default_factory=list)
 
 
@@ -603,7 +608,12 @@ class GoogleDriveProvider(
             sign_in = sign_in_fingerprint(refresh_token)
             remote = remote_spec(remote_folder)
             reconciled = is_reconciled(
-                workdir, local_folder, remote, sign_in, signature
+                workdir,
+                local_folder,
+                remote,
+                sign_in,
+                signature,
+                account.sync_target.google_export_format.value,
             )
             if reconcile is None:
                 reconcile = not reconciled
@@ -611,8 +621,23 @@ class GoogleDriveProvider(
                 other_folders = reconciled_with_other_folders(
                     workdir, local_folder, remote, sign_in, signature
                 )
+                other_format = reconciled_with_other_export_format(
+                    workdir,
+                    local_folder,
+                    remote,
+                    sign_in,
+                    account.sync_target.google_export_format.value,
+                )
+                reason = (
+                    "Google document formats changed. A full comparison is required; "
+                    "old exported files may be uploaded as separate files."
+                    if other_format
+                    else SELECTION_CHANGED
+                    if other_folders
+                    else RECONCILIATION_REQUIRED
+                )
                 return _Refusal(
-                    SELECTION_CHANGED if other_folders else RECONCILIATION_REQUIRED,
+                    reason,
                     reconciliation_required=True,
                 )
 
@@ -670,6 +695,15 @@ class GoogleDriveProvider(
         except (OSError, ValueError) as error:
             return _Refusal(f"Could not prepare the {operation.name}: {error}")
 
+        # All transfer directions and previews use the same Drive view.
+        spec = replace(
+            spec,
+            arguments=(
+                "--drive-export-formats",
+                account.sync_target.google_export_format.rclone_formats,
+                *spec.arguments,
+            ),
+        )
         return _Plan(
             spec=spec,
             files=files,
@@ -731,6 +765,12 @@ class GoogleDriveProvider(
         deletion = mass_deletion(line.text)
         if deletion is not None:
             run.mass_deletion = deletion
+        skipped = unexportable_document_type(line.text)
+        if skipped is not None:
+            run.unexportable_type = skipped
+        duplicate = duplicate_notice(line.text)
+        if duplicate is not None and run.duplicate_path is None:
+            run.duplicate_path = duplicate
         conflict = conflict_name(line.text)
         if conflict is not None:
             run.conflicts.append(conflict)
@@ -774,6 +814,7 @@ class GoogleDriveProvider(
                         run.sign_in,
                         now,
                         run.filters,
+                        target.google_export_format.value,
                     )
                 except OSError as error:
                     _log.error("Could not record the reconciliation: %s", error)
@@ -799,13 +840,46 @@ class GoogleDriveProvider(
                     mark_access_check_ready(run.workdir)
                 except OSError as error:
                     _log.error("Could not record the check file: %s", error)
-            self._book.set(SyncStatus(account_id=account_id, last_sync_at=now))
+            warnings: list[str] = []
+            if run is not None and run.unexportable_type:
+                warnings.append(
+                    "At least one Google document could not be exported "
+                    f"({run.unexportable_type}); other items may also have "
+                    "been skipped. "
+                    "Check the account in Google Drive."
+                )
+            if run is not None and run.duplicate_path is not None:
+                warnings.append(
+                    (
+                        f"Duplicate name ignored: {run.duplicate_path}. "
+                        if run.duplicate_path
+                        else "Duplicate entries found in a sync listing. "
+                    )
+                    + "Some files or folders may not have synchronized. "
+                    "Check duplicates in Google Drive before continuing."
+                )
+            warning = " ".join(warnings) or None
+            self._book.set(
+                SyncStatus(
+                    account_id=account_id, last_sync_at=now, warning_message=warning
+                )
+            )
             return
 
         restore_error = self._restore(run)
         if result.exit_status is ExitStatus.STOPPED and restore_error is None:
+            warning = (
+                "A duplicate was reported before the run stopped. "
+                "Check duplicates in Google Drive before continuing."
+                if run is not None and run.duplicate_path is not None
+                else None
+            )
             self._book.set(
-                SyncStatus(account_id=account_id, last_sync_at=status.last_sync_at)
+                SyncStatus(
+                    account_id=account_id,
+                    last_sync_at=status.last_sync_at,
+                    warning_message=warning,
+                )
             )
             return
 
@@ -856,6 +930,12 @@ class GoogleDriveProvider(
             message = "The synchronization was stopped."
         else:
             message = self._failure_message(run, result)
+        if run is not None and run.duplicate_path is not None:
+            message += (
+                f" Duplicate name ignored: {run.duplicate_path}. "
+                if run.duplicate_path
+                else " Duplicate entries found in a sync listing. "
+            ) + "Check duplicates in Google Drive before continuing."
         if restore_error is not None:
             message = f"{message} {restore_error}"
         if status.is_active:

@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QDialog,
     QHBoxLayout,
+    QInputDialog,
     QListWidget,
     QListWidgetItem,
     QMainWindow,
@@ -24,6 +25,7 @@ from cloudsync_gui.application.accounts import (
 from cloudsync_gui.domain.models import (
     AccountProfile,
     FolderChecker,
+    GoogleExportFormat,
     ProviderType,
     supports_selection,
 )
@@ -39,6 +41,9 @@ from cloudsync_gui.presentation.dialogs import (
     SignInDialog,
 )
 from cloudsync_gui.presentation.dialogs.folder_selection_dialog import ListFolders
+from cloudsync_gui.presentation.dialogs.provider_limitations_dialog import (
+    ProviderLimitationsDialog,
+)
 from cloudsync_gui.presentation.labels import provider_label
 from cloudsync_gui.presentation.themes import Theme, apply_theme
 from cloudsync_gui.presentation.views.pages import Page, PlaceholderPage
@@ -74,6 +79,8 @@ class MainWindow(QMainWindow):
     """Emitted with the AccountProfile and its new deletion limit."""
     selection_change_requested = Signal(object, object)
     """Emitted with the AccountProfile and the SelectiveSync chosen for it."""
+    google_export_change_requested = Signal(object, object)
+    """Emitted with the account and its chosen document export format."""
     reauthentication_requested = Signal(object)
     """Emitted with the AccountProfile the user wants to sign in again."""
     account_removal_requested = Signal(object, bool)
@@ -117,10 +124,14 @@ class MainWindow(QMainWindow):
         self.interval_action = self._create_interval_action()
         self.deletion_limit_action = self._create_deletion_limit_action()
         self.folders_action = self._create_folders_action()
+        self.google_export_action = QAction(self.tr("Google Document Formats…"), self)
+        self.google_export_action.triggered.connect(self.change_google_export)
         self.sign_in_again_action = self._create_sign_in_again_action()
         self.remove_account_action = self._create_remove_account_action()
         self.quit_action = self._create_quit_action()
         self.about_action = self._create_about_action()
+        self.limitations_action = QAction(self.tr("Cloud Service Limitations…"), self)
+        self.limitations_action.triggered.connect(self.show_provider_limitations)
         self.theme_actions = self._create_theme_actions()
         self._build_menus()
 
@@ -375,6 +386,58 @@ class MainWindow(QMainWindow):
         ):
             self.selection_change_requested.emit(profile, selection)
 
+    def change_google_export(self) -> None:
+        """Choose how native Google documents appear on this computer."""
+        title = self.tr("Google Document Formats")
+        profile = self._pick_one(
+            title=title, prompt=self.tr("Choose a Google Drive account.")
+        )
+        if profile is None:
+            return
+        if profile.provider is not ProviderType.GOOGLE_DRIVE:
+            QMessageBox.information(
+                self, title, self.tr("Choose a Google Drive account.")
+            )
+            return
+        choices = (
+            (self.tr("Office documents (DOCX, XLSX, PPTX)"), GoogleExportFormat.OFFICE),
+            (self.tr("OpenDocument (ODT, ODS, ODP)"), GoogleExportFormat.OPEN_DOCUMENT),
+            (self.tr("Links to online documents"), GoogleExportFormat.LINKS),
+        )
+        current = next(
+            i
+            for i, (_, value) in enumerate(choices)
+            if value is profile.account.sync_target.google_export_format
+        )
+        chosen, accepted = QInputDialog.getItem(
+            self,
+            title,
+            self.tr("Export Google documents as:"),
+            [label for label, _ in choices],
+            current,
+            False,
+        )
+        if not accepted:
+            return
+        export_format = next(value for label, value in choices if label == chosen)
+        if export_format is profile.account.sync_target.google_export_format:
+            return
+        answer = QMessageBox.warning(
+            self,
+            title,
+            self.tr(
+                "Changing formats changes local filenames. Existing exported files "
+                "remain on this computer and may be uploaded as separate files. "
+                "Two-way synchronization will require a new full comparison. "
+                "Links cannot be edited locally; deleting one in two-way sync "
+                "can delete the online document. Continue?"
+            ),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self.google_export_change_requested.emit(profile, export_format)
+
     def _pick_one(self, *, title: str, prompt: str) -> AccountProfile | None:
         """The only account, or the one the user picks; None if cancelled."""
         profiles = self._list_accounts()
@@ -546,6 +609,12 @@ class MainWindow(QMainWindow):
         action.triggered.connect(self.request_quit)
         return action
 
+    def show_provider_limitations(self) -> None:
+        """Show the known limitations of each supported cloud service."""
+        dialog = ProviderLimitationsDialog(self)
+        dialog.exec()
+        _discard(dialog)
+
     def _create_about_action(self) -> QAction:
         action = QAction(self.tr("&About CloudSync GUI"), self)
         action.triggered.connect(self._show_about)
@@ -562,6 +631,7 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.interval_action)
         file_menu.addAction(self.deletion_limit_action)
         file_menu.addAction(self.folders_action)
+        file_menu.addAction(self.google_export_action)
         file_menu.addAction(self.sign_in_again_action)
         file_menu.addAction(self.remove_account_action)
         file_menu.addSeparator()
@@ -573,6 +643,7 @@ class MainWindow(QMainWindow):
             theme_menu.addAction(action)
 
         help_menu = self.menuBar().addMenu(self.tr("&Help"))
+        help_menu.addAction(self.limitations_action)
         help_menu.addAction(self.about_action)
 
     def _build_navigation(self) -> None:

@@ -71,6 +71,10 @@ def status_message(account_name: str, status: SyncStatus) -> str:
         return tr("'{name}': {error}").format(
             name=account_name, error=status.error_message
         )
+    if status.warning_message:
+        return tr("'{name}': {warning}").format(
+            name=account_name, warning=status.warning_message
+        )
     if status.state is SyncState.STOPPED and last is not None:
         return tr("'{name}' was synchronized at {time}.").format(
             name=account_name, time=last

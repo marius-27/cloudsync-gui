@@ -127,6 +127,7 @@ class TestStart:
             "--confdir",
             str(confdir),
             "--monitor",
+            "--verbose",
             "--disable-notifications",
         ]
         assert (confdir / "config").exists()

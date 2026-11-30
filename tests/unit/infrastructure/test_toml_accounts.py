@@ -300,3 +300,14 @@ def test_the_selection_is_readable_by_hand(path: Path) -> None:
         "included": ["Work"],
         "excluded": ["Work/Old"],
     }
+
+
+def test_google_export_format_survives_restart(path: Path) -> None:
+    from cloudsync_gui.domain.models import GoogleExportFormat
+
+    profile = make_profile(
+        provider=ProviderType.GOOGLE_DRIVE
+    ).with_google_export_format(GoogleExportFormat.OPEN_DOCUMENT)
+    TomlAccountRepository(path).save(profile)
+    assert reopen(path).get(profile.id) == profile
+    assert 'google_export_format = "open_document"' in path.read_text()

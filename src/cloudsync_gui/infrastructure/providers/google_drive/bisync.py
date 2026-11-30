@@ -181,12 +181,27 @@ def reconciled_with_other_folders(
     )
 
 
+def reconciled_with_other_export_format(
+    workdir: Path, local_path: Path, remote: str, sign_in: str, export_format: str
+) -> bool:
+    """Whether saved listings use another Google document export format."""
+    data = _marker(workdir)
+    return (
+        data is not None
+        and data.get("local") == str(local_path)
+        and data.get("remote") == remote
+        and data.get("sign_in") == sign_in
+        and data.get("export_format", "office") != export_format
+    )
+
+
 def is_reconciled(
     workdir: Path,
     local_path: Path,
     remote: str,
     sign_in: str,
     filters: str | None = None,
+    export_format: str = "office",
 ) -> bool:
     """Whether this exact pair, under this sign-in, has been reconciled.
 
@@ -205,6 +220,7 @@ def is_reconciled(
         and data.get("remote") == remote
         and data.get("sign_in") == sign_in
         and data.get("filters") == filters
+        and data.get("export_format", "office") == export_format
     )
 
 
@@ -215,6 +231,7 @@ def mark_reconciled(
     sign_in: str,
     at: datetime,
     filters: str | None = None,
+    export_format: str = "office",
 ) -> None:
     """Record that the pair's initial reconciliation succeeded (0600 file).
 
@@ -230,6 +247,7 @@ def mark_reconciled(
             # The first run copied the check file to the other side.
             "access_check": True,
             "filters": filters,
+            "export_format": export_format,
         },
         indent=2,
     )

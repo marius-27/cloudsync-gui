@@ -53,6 +53,8 @@ class SyncStatus:
     state: SyncState = SyncState.STOPPED
     last_sync_at: datetime | None = None
     error_message: str | None = None
+    warning_message: str | None = None
+    """A non-fatal limitation reported during the most recent run, if any."""
     sign_in_required: bool = False
     """The error is an expired, revoked or missing sign-in (FR-01).
 

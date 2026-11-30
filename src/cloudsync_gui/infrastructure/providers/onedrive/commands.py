@@ -75,7 +75,9 @@ class OneDriveCommandBuilder:
         The client's own desktop notifications are disabled: the application
         shows its own, so the user does not get every message twice.
         """
-        return self._spec(config_dir, ["--monitor", "--disable-notifications"])
+        return self._spec(
+            config_dir, ["--monitor", "--verbose", "--disable-notifications"]
+        )
 
     def sync_status(self, config_dir: Path) -> ProcessSpec:
         """Read-only check of whether local and online data are in sync."""
