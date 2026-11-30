@@ -16,10 +16,12 @@ import tomli_w
 from cloudsync_gui.domain.contracts import AccountRepository
 from cloudsync_gui.domain.errors import DomainError
 from cloudsync_gui.domain.models import (
+    DEFAULT_GOOGLE_EXPORT_FORMAT,
     DEFAULT_SYNC_INTERVAL,
     AccountId,
     AccountProfile,
     CloudAccount,
+    GoogleExportFormat,
     ProviderType,
     SelectionMode,
     SelectiveSync,
@@ -60,6 +62,11 @@ def profile_to_record(profile: AccountProfile) -> dict[str, Any]:
         "created_at": profile.created_at,
         "start_automatically": profile.start_automatically,
     }
+    if (
+        profile.provider is ProviderType.GOOGLE_DRIVE
+        and target.google_export_format is not DEFAULT_GOOGLE_EXPORT_FORMAT
+    ):
+        record["google_export_format"] = target.google_export_format.value
     if target.deletion_limit is not None:
         record["deletion_limit"] = target.deletion_limit
     if target.mount_point is not None:
@@ -99,6 +106,9 @@ def record_to_profile(record: dict[str, Any]) -> AccountProfile:
                 deletion_limit=_optional_count(record, "deletion_limit"),
                 mount_point=_optional_path(record, "mount_point"),
                 selection=_selection(record),
+                google_export_format=GoogleExportFormat(
+                    _optional_export_format(record)
+                ),
             ),
         )
         # Always written; a hand-edited file without it gets the safe default.
@@ -117,6 +127,13 @@ def record_to_profile(record: dict[str, Any]) -> AccountProfile:
     except (KeyError, TypeError, ValueError, DomainError) as error:
         name = record.get("display_name", record.get("id", "?"))
         raise AccountStorageError(f"Invalid account '{name}': {error}") from error
+
+
+def _optional_export_format(record: dict[str, Any]) -> str:
+    value = record.get("google_export_format", DEFAULT_GOOGLE_EXPORT_FORMAT.value)
+    if not isinstance(value, str):
+        raise TypeError("google_export_format must be text")
+    return value
 
 
 def _interval(record: dict[str, Any]) -> int:

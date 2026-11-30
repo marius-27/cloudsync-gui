@@ -63,6 +63,7 @@ from cloudsync_gui.infrastructure.providers.google_drive.bisync import (
     is_reconciled,
     mark_access_check_ready,
     mark_reconciled,
+    reconciled_with_other_export_format,
     reconciled_with_other_folders,
     remove_stale_locks,
     sign_in_fingerprint,
@@ -603,7 +604,12 @@ class GoogleDriveProvider(
             sign_in = sign_in_fingerprint(refresh_token)
             remote = remote_spec(remote_folder)
             reconciled = is_reconciled(
-                workdir, local_folder, remote, sign_in, signature
+                workdir,
+                local_folder,
+                remote,
+                sign_in,
+                signature,
+                account.sync_target.google_export_format.value,
             )
             if reconcile is None:
                 reconcile = not reconciled
@@ -611,8 +617,23 @@ class GoogleDriveProvider(
                 other_folders = reconciled_with_other_folders(
                     workdir, local_folder, remote, sign_in, signature
                 )
+                other_format = reconciled_with_other_export_format(
+                    workdir,
+                    local_folder,
+                    remote,
+                    sign_in,
+                    account.sync_target.google_export_format.value,
+                )
+                reason = (
+                    "Google document formats changed. A full comparison is required; "
+                    "old exported files may be uploaded as separate files."
+                    if other_format
+                    else SELECTION_CHANGED
+                    if other_folders
+                    else RECONCILIATION_REQUIRED
+                )
                 return _Refusal(
-                    SELECTION_CHANGED if other_folders else RECONCILIATION_REQUIRED,
+                    reason,
                     reconciliation_required=True,
                 )
 
@@ -670,6 +691,15 @@ class GoogleDriveProvider(
         except (OSError, ValueError) as error:
             return _Refusal(f"Could not prepare the {operation.name}: {error}")
 
+        # All transfer directions and previews use the same Drive view.
+        spec = replace(
+            spec,
+            arguments=(
+                "--drive-export-formats",
+                account.sync_target.google_export_format.rclone_formats,
+                *spec.arguments,
+            ),
+        )
         return _Plan(
             spec=spec,
             files=files,
@@ -774,6 +804,7 @@ class GoogleDriveProvider(
                         run.sign_in,
                         now,
                         run.filters,
+                        target.google_export_format.value,
                     )
                 except OSError as error:
                     _log.error("Could not record the reconciliation: %s", error)

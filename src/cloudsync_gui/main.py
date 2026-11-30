@@ -21,6 +21,7 @@ from cloudsync_gui.application.accounts import (
     IntervalChange,
     RevocationResult,
 )
+from cloudsync_gui.application.accounts.google_export_change import GoogleExportChange
 from cloudsync_gui.application.errors import (
     ApplicationError,
     ConfigurationBackupError,
@@ -35,6 +36,7 @@ from cloudsync_gui.domain.models import (
     AccountId,
     AccountProfile,
     CloudAccount,
+    GoogleExportFormat,
     OAuthClient,
     PreviewFailure,
     ProviderType,
@@ -529,6 +531,24 @@ def main() -> int:
             ).format(name=updated.display_name)
         )
 
+    google_export_change = GoogleExportChange(
+        repository=accounts, status_of=sync.status, back_up=config_backups.back_up
+    )
+
+    def change_google_export(
+        profile: AccountProfile, value: GoogleExportFormat
+    ) -> None:
+        try:
+            updated = google_export_change.change(profile, value)
+        except (ApplicationError, AccountStorageError, ValueError) as error:
+            QMessageBox.warning(window, window.tr("Format not changed"), str(error))
+            return
+        window.statusBar().showMessage(
+            window.tr("Document format changed for '{name}'.").format(
+                name=updated.display_name
+            )
+        )
+
     deletion_limit_change = DeletionLimitChange(
         repository=accounts, back_up=config_backups.back_up
     )
@@ -728,6 +748,7 @@ def main() -> int:
     window.interval_change_requested.connect(change_interval)
     window.deletion_limit_change_requested.connect(change_deletion_limit)
     window.selection_change_requested.connect(change_selection)
+    window.google_export_change_requested.connect(change_google_export)
     window.reauthentication_requested.connect(
         lambda profile: sign_in(profile, renew=True)
     )
