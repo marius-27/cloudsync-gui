@@ -9,6 +9,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
+from pathlib import Path
 
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
@@ -78,6 +79,7 @@ from cloudsync_gui.infrastructure.locations import (
     private_data_roots,
 )
 from cloudsync_gui.infrastructure.logs import LOGGER_NAME, configure_logging
+from cloudsync_gui.infrastructure.logs.export import export_logs
 from cloudsync_gui.infrastructure.mounts import mount_point_of
 from cloudsync_gui.infrastructure.permissions import (
     InsecureLocationError,
@@ -941,6 +943,24 @@ def main() -> int:
     )
 
     window.account_created.connect(save_account)
+
+    def export_log_file(destination: Path) -> None:
+        def write() -> object:
+            try:
+                export_logs(destination)
+            except (OSError, ValueError) as error:
+                return str(error)
+            return None
+
+        def finished(result: object) -> None:
+            if result is None:
+                window.statusBar().showMessage(window.tr("Logs exported."), 5000)
+            else:
+                QMessageBox.warning(window, window.tr("Logs not exported"), str(result))
+
+        in_thread(write, finished)
+
+    window.export_logs_requested.connect(export_log_file)
     window.account_removal_requested.connect(remove_account)
     window.sync_now_requested.connect(sync_now)
     window.start_sync_requested.connect(start_sync)
