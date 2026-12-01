@@ -4,6 +4,10 @@ from cloudsync_gui.presentation.dialogs.account_wizard import AccountWizard
 from cloudsync_gui.presentation.dialogs.compatibility_dialog import (
     CompatibilityDialog,
 )
+from cloudsync_gui.presentation.dialogs.conflicts_dialog import (
+    ConflictsDialog,
+    OpenConflict,
+)
 from cloudsync_gui.presentation.dialogs.deletion_limit_dialog import (
     DeletionLimitDialog,
 )
@@ -32,11 +36,13 @@ from cloudsync_gui.presentation.dialogs.sign_in_dialog import SignInDialog
 __all__ = [
     "AccountWizard",
     "CompatibilityDialog",
+    "ConflictsDialog",
     "DeletionLimitDialog",
     "DeletionPastLimitDialog",
     "DirectionDialog",
     "FolderSelectionDialog",
     "IntervalDialog",
+    "OpenConflict",
     "ProviderSelectionDialog",
     "ReconciliationDialog",
     "RemoveAccountDialog",

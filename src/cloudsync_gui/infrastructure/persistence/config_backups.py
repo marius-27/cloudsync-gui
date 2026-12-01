@@ -195,6 +195,10 @@ class ConfigBackupStore:
             sources[f"{CONFIG_PART}/rclone/{account.name}/{RCLONE_CONFIG_FILE}"] = (
                 account / RCLONE_CONFIG_FILE
             )
+        conflicts = state / "conflicts"
+        if conflicts.is_dir() and not conflicts.is_symlink():
+            for file in sorted(conflicts.glob("*.json")):
+                sources[f"{STATE_PART}/conflicts/{file.name}"] = file
         for account in _real_directories(state / "rclone"):
             workdir = account / BISYNC_DIRECTORY
             if workdir.is_symlink() or not workdir.is_dir():

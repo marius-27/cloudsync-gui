@@ -80,6 +80,8 @@ class MainWindow(QMainWindow):
     selection_change_requested = Signal(object, object)
     """Emitted with the AccountProfile and the SelectiveSync chosen for it."""
     google_export_change_requested = Signal(object, object)
+    conflicts_requested = Signal()
+    """The user wants to see the conflicts (FR-08)."""
     compatibility_check_requested = Signal(object)
     """The account (an AccountProfile) whose items to check (D31)."""
     """Emitted with the account and its chosen document export format."""
@@ -128,6 +130,8 @@ class MainWindow(QMainWindow):
         self.folders_action = self._create_folders_action()
         self.google_export_action = QAction(self.tr("Google Document Formats…"), self)
         self.google_export_action.triggered.connect(self.change_google_export)
+        self.conflicts_action = QAction(self.tr("Con&flicts…"), self)
+        self.conflicts_action.triggered.connect(self.conflicts_requested)
         self.compatibility_action = QAction(self.tr("Check &Compatibility…"), self)
         self.compatibility_action.triggered.connect(self.check_compatibility)
         self.sign_in_again_action = self._create_sign_in_again_action()
@@ -212,6 +216,21 @@ class MainWindow(QMainWindow):
         _discard(dialog)
         if accepted:
             signal.emit(profile)
+
+    def show_open_conflicts(self, count: int) -> None:
+        """Show how many conflicts await a decision, in the menu and status bar."""
+        if count:
+            self.conflicts_action.setText(
+                self.tr("Con&flicts ({count})…").format(count=count)
+            )
+            self.statusBar().showMessage(
+                self.tr(
+                    "{count} file(s) were changed on both sides and need a "
+                    "decision: File > Conflicts."
+                ).format(count=count)
+            )
+        else:
+            self.conflicts_action.setText(self.tr("Con&flicts…"))
 
     def check_compatibility(self) -> None:
         """Ask which account's items to check for what cannot be synchronized."""
@@ -651,6 +670,7 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.folders_action)
         file_menu.addAction(self.google_export_action)
         file_menu.addAction(self.compatibility_action)
+        file_menu.addAction(self.conflicts_action)
         file_menu.addAction(self.sign_in_again_action)
         file_menu.addAction(self.remove_account_action)
         file_menu.addSeparator()

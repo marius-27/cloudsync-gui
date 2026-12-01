@@ -22,6 +22,7 @@ from cloudsync_gui.application.accounts import (
     RevocationResult,
 )
 from cloudsync_gui.application.accounts.google_export_change import GoogleExportChange
+from cloudsync_gui.application.conflicts import ConflictCenter
 from cloudsync_gui.application.errors import (
     ApplicationError,
     ConfigurationBackupError,
@@ -37,16 +38,19 @@ from cloudsync_gui.domain.models import (
     AccountProfile,
     CloudAccount,
     CompatibilityFailure,
+    ConflictChoice,
     GoogleExportFormat,
     OAuthClient,
     PreviewFailure,
     ProviderType,
     SelectiveSync,
+    SyncConflict,
     SyncDirection,
     SyncState,
     SyncStatus,
     has_continuous_mode,
 )
+from cloudsync_gui.infrastructure.conflict_files import LocalConflictResolver
 from cloudsync_gui.infrastructure.credentials import KeyringCredentialStore
 from cloudsync_gui.infrastructure.folders import (
     account_folder_problem,
@@ -74,6 +78,7 @@ from cloudsync_gui.infrastructure.persistence import (
 from cloudsync_gui.infrastructure.persistence.config_backups import (
     ConfigBackupStore,
 )
+from cloudsync_gui.infrastructure.persistence.conflicts import JsonConflictStore
 from cloudsync_gui.infrastructure.persistence.folder_history import (
     JsonFolderHistory,
 )
@@ -110,7 +115,9 @@ from cloudsync_gui.infrastructure.watching import WatchdogChangeMonitor
 from cloudsync_gui.presentation.application import configure_application
 from cloudsync_gui.presentation.dialogs import (
     CompatibilityDialog,
+    ConflictsDialog,
     DeletionPastLimitDialog,
+    OpenConflict,
     ReconciliationDialog,
 )
 from cloudsync_gui.presentation.dialogs.account_wizard import direction_labels
@@ -168,17 +175,31 @@ def main() -> int:
         for listener in status_listeners:
             listener(status)
 
+    # Files changed on both sides (FR-08): reported by the engines, kept per
+    # account (D32), decided on in File > Conflicts.
+    conflict_listeners: list[Callable[[tuple[SyncConflict, ...]], None]] = []
+
+    def conflicts_reported(conflicts: tuple[SyncConflict, ...]) -> None:
+        for listener in conflict_listeners:
+            listener(conflicts)
+
     providers = ProviderFactory()
     providers.register(
         ProviderType.ONEDRIVE,
         lambda: OneDriveProvider(
-            runner, onedrive_configs, on_status_changed=status_changed
+            runner,
+            onedrive_configs,
+            on_status_changed=status_changed,
+            on_conflicts=conflicts_reported,
         ),
     )
     providers.register(
         ProviderType.GOOGLE_DRIVE,
         lambda: GoogleDriveProvider(
-            runner, rclone_configs, on_status_changed=status_changed
+            runner,
+            rclone_configs,
+            on_status_changed=status_changed,
+            on_conflicts=conflicts_reported,
         ),
     )
     # Places no synchronized folder may be in (settings, keys, the system's
@@ -209,6 +230,20 @@ def main() -> int:
         back_up=config_backups.back_up,
     )
     browsing = FolderBrowsing(providers.get, list_local_folders)
+    conflicts = ConflictCenter(
+        JsonConflictStore(),
+        LocalConflictResolver(),
+        state_of=lambda account: sync.status(account).state,
+        clock=lambda: datetime.now(UTC),
+        on_changed=lambda _account_id: show_open_conflicts(),
+    )
+    conflict_listeners.append(conflicts.record)
+
+    def show_open_conflicts() -> None:
+        # Engines report only once the window exists.
+        window.show_open_conflicts(
+            sum(len(conflicts.open_conflicts(p.id)) for p in list_accounts())
+        )
 
     def saved_account(account_id: AccountId) -> CloudAccount | None:
         try:
@@ -682,6 +717,37 @@ def main() -> int:
             return
         first_runs.add(profile.id)
 
+    def open_conflicts() -> list[OpenConflict]:
+        return [
+            OpenConflict(profile, conflict, conflicts.choices(conflict))
+            for profile in list_accounts()
+            for conflict in conflicts.open_conflicts(profile.id)
+        ]
+
+    def conflict_history() -> list[tuple[AccountProfile, SyncConflict]]:
+        return [
+            (profile, conflict)
+            for profile in list_accounts()
+            for conflict in conflicts.history(profile.id)
+        ]
+
+    def show_conflicts() -> None:
+        """List the conflicts and carry out the user's decisions (FR-08)."""
+        dialog = ConflictsDialog(open_conflicts(), conflict_history(), parent=window)
+
+        def resolve(
+            profile: AccountProfile, conflict: SyncConflict, choice: ConflictChoice
+        ) -> None:
+            try:
+                conflicts.resolve(profile.account, conflict, choice)
+            except ApplicationError as error:
+                QMessageBox.warning(dialog, window.tr("Cannot resolve"), str(error))
+            dialog.show_conflicts(open_conflicts(), conflict_history())
+
+        dialog.resolve_requested.connect(resolve)
+        dialog.exec()
+        dialog.deleteLater()
+
     def check_compatibility(profile: AccountProfile) -> None:
         """Show which of the account's items cannot be synchronized (D31)."""
         dialog = CompatibilityDialog(profile, parent=window)
@@ -771,6 +837,8 @@ def main() -> int:
     window.selection_change_requested.connect(change_selection)
     window.google_export_change_requested.connect(change_google_export)
     window.compatibility_check_requested.connect(check_compatibility)
+    window.conflicts_requested.connect(show_conflicts)
+    show_open_conflicts()
     window.reauthentication_requested.connect(
         lambda profile: sign_in(profile, renew=True)
     )

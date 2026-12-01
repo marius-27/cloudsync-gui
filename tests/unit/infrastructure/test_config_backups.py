@@ -104,6 +104,8 @@ def full_settings(config: Path, state: Path) -> None:
     write(workdir / "home_u_Drive..gdrive_.lck", '{"PID": 1}')
     write(workdir / ".cloudsync-reconciled.json.tmp", "half written")
     write(state / "folders-with-files.json", '["od1"]\n')
+    write(state / "conflicts" / "gd1.json", '{"version": 1, "conflicts": []}\n')
+    write(state / "conflicts" / "gd1.json.unreadable-20261201-090000", "x")
     write(state / "logs" / "cloudsync-gui.log", "log")
 
 
@@ -131,6 +133,7 @@ def test_settings_and_state_are_saved_but_never_tokens(
         "state/rclone/gd1/bisync/home_u_Drive..gdrive_.path2.lst",
         "state/rclone/gd1/bisync/cloudsync-reconciled.json",
         "state/folders-with-files.json",
+        "state/conflicts/gd1.json",
     }
     every_byte = b"".join(p.read_bytes() for p in backup.rglob("*") if p.is_file())
     assert b"SECRET" not in every_byte
