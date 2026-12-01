@@ -373,9 +373,19 @@ def main() -> int:
         status_of=lambda profile: sync.status(profile.account),
         load_history=load_activity,
     )
-    tray = ApplicationTray(window)
+    tray = ApplicationTray(
+        window,
+        lambda: [
+            (sync.status(profile.account), scheduler.is_scheduled(profile.id))
+            for profile in list_accounts()
+        ],
+    )
     app.aboutToQuit.connect(tray.tray.hide)
     accounts_changed.append(window.refresh_dashboard)
+    accounts_changed.append(tray.refresh_status)
+    status_listeners.append(lambda _status: tray.refresh_status())
+    for signal in (window.start_sync_requested, window.stop_sync_requested):
+        signal.connect(lambda _: QTimer.singleShot(0, tray.refresh_status))
 
     # Space each account takes here and in the cloud (FR-05), measured at
     # start, after each run, and for an account just added.
@@ -747,6 +757,7 @@ def main() -> int:
             if profile.start_automatically and profile.provider not in continuous:
                 # In turn, not all at once; problems are logged by the scheduler.
                 scheduler.enable(profile.account, wait_turn=True)
+        tray.refresh_status()
 
     status_listeners.append(show_status)
     status_listeners.append(window.show_status)

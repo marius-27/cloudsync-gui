@@ -2,10 +2,12 @@
 
 from unittest.mock import patch
 
+import pytest
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 from pytestqt.qtbot import QtBot
 
-from cloudsync_gui.presentation.tray import ApplicationTray
+from cloudsync_gui.domain.models import AccountId, SyncState, SyncStatus
+from cloudsync_gui.presentation.tray import ApplicationTray, status_category
 from cloudsync_gui.presentation.views import MainWindow
 
 
@@ -34,3 +36,63 @@ def test_tray_quit_uses_existing_window_quit_path(qtbot: QtBot) -> None:
         tray = ApplicationTray(window)
         tray.quit_action.trigger()
     quit_app.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("status", "scheduled", "expected"),
+    [
+        (SyncStatus(account_id=AccountId("a")), False, "stopped"),
+        (SyncStatus(account_id=AccountId("a")), True, "waiting"),
+        (SyncStatus(account_id=AccountId("a"), state=SyncState.IDLE), False, "waiting"),
+        (
+            SyncStatus(account_id=AccountId("a"), state=SyncState.SYNCING),
+            False,
+            "working",
+        ),
+        (
+            SyncStatus(account_id=AccountId("a"), warning_message="Skipped"),
+            False,
+            "warning",
+        ),
+        (
+            SyncStatus(
+                account_id=AccountId("a"),
+                state=SyncState.ERROR,
+                error_message="Failed",
+                warning_message="Skipped",
+            ),
+            False,
+            "error",
+        ),
+    ],
+)
+def test_tray_account_category(
+    status: SyncStatus, scheduled: bool, expected: str
+) -> None:
+    assert status_category(status, scheduled) == expected
+
+
+def test_tray_updates_counts_and_icon(qtbot: QtBot) -> None:
+    window = MainWindow()
+    qtbot.addWidget(window)
+    accounts: list[tuple[SyncStatus, bool]] = []
+    with patch.object(QSystemTrayIcon, "show"):
+        tray = ApplicationTray(window, lambda: accounts)
+    assert tray.tray.toolTip() == "CloudSync GUI: no accounts"
+    accounts.extend(
+        [
+            (SyncStatus(account_id=AccountId("a")), True),
+            (
+                SyncStatus(
+                    account_id=AccountId("b"),
+                    state=SyncState.ERROR,
+                    error_message="Failed",
+                ),
+                False,
+            ),
+        ]
+    )
+    tray.refresh_status()
+    assert "1 error" in tray.tray.toolTip()
+    assert "1 waiting" in tray.tray.toolTip()
+    assert not tray.tray.icon().isNull()
