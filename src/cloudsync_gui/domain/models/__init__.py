@@ -21,6 +21,11 @@ from cloudsync_gui.domain.models.compatibility import (
     CompatibilityReport,
 )
 from cloudsync_gui.domain.models.conflict import ConflictChoice, SyncConflict
+from cloudsync_gui.domain.models.conflict_policy import (
+    DEFAULT_CONFLICT_POLICY,
+    ConflictPolicy,
+    supports_conflict_policy,
+)
 from cloudsync_gui.domain.models.credentials import (
     CredentialKey,
     CredentialKind,
@@ -93,6 +98,7 @@ from cloudsync_gui.domain.models.sync_target import (
 
 __all__ = [
     "DEFAULT_CHANGE_DELAY",
+    "DEFAULT_CONFLICT_POLICY",
     "DEFAULT_GOOGLE_EXPORT_FORMAT",
     "DEFAULT_RUN_ECHO",
     "DEFAULT_SYNC_INTERVAL",
@@ -110,6 +116,7 @@ __all__ = [
     "CompatibilityProblem",
     "CompatibilityReport",
     "ConflictChoice",
+    "ConflictPolicy",
     "CredentialKey",
     "CredentialKind",
     "DirectionChangeRisk",
@@ -156,5 +163,6 @@ __all__ = [
     "paths_overlap",
     "provider_capabilities",
     "selection_problem",
+    "supports_conflict_policy",
     "supports_selection",
 ]

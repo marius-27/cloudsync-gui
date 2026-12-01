@@ -21,6 +21,9 @@ from cloudsync_gui.application.accounts import (
     IntervalChange,
     RevocationResult,
 )
+from cloudsync_gui.application.accounts.conflict_policy_change import (
+    ConflictPolicyChange,
+)
 from cloudsync_gui.application.accounts.google_export_change import GoogleExportChange
 from cloudsync_gui.application.conflicts import ConflictCenter
 from cloudsync_gui.application.errors import (
@@ -39,6 +42,7 @@ from cloudsync_gui.domain.models import (
     CloudAccount,
     CompatibilityFailure,
     ConflictChoice,
+    ConflictPolicy,
     GoogleExportFormat,
     OAuthClient,
     PreviewFailure,
@@ -587,6 +591,22 @@ def main() -> int:
             )
         )
 
+    conflict_policy_change = ConflictPolicyChange(
+        repository=accounts, back_up=config_backups.back_up
+    )
+
+    def change_conflict_policy(profile: AccountProfile, value: ConflictPolicy) -> None:
+        try:
+            updated = conflict_policy_change.change(profile, value)
+        except (ApplicationError, AccountStorageError, ValueError) as error:
+            QMessageBox.warning(window, window.tr("Policy not changed"), str(error))
+            return
+        window.statusBar().showMessage(
+            window.tr(
+                "Conflict policy changed for '{name}'; the next run uses it."
+            ).format(name=updated.display_name)
+        )
+
     deletion_limit_change = DeletionLimitChange(
         repository=accounts, back_up=config_backups.back_up
     )
@@ -844,6 +864,7 @@ def main() -> int:
     window.google_export_change_requested.connect(change_google_export)
     window.compatibility_check_requested.connect(check_compatibility)
     window.conflicts_requested.connect(show_conflicts)
+    window.conflict_policy_change_requested.connect(change_conflict_policy)
     show_open_conflicts()
     window.reauthentication_requested.connect(
         lambda profile: sign_in(profile, renew=True)

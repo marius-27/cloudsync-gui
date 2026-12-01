@@ -12,6 +12,7 @@ from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
 
+from cloudsync_gui.domain.models import ConflictPolicy
 from cloudsync_gui.infrastructure.permissions import write_private_file
 
 _log = logging.getLogger(__name__)
@@ -127,6 +128,16 @@ class BisyncPolicy:
             "--max-lock",
             f"{self.max_lock_minutes}m",
         )
+
+
+RESOLUTION_FOR_POLICY: dict[ConflictPolicy, ConflictResolution] = {
+    ConflictPolicy.ASK: ConflictResolution.KEEP_BOTH,
+    ConflictPolicy.NEWER: ConflictResolution.NEWER,
+    ConflictPolicy.LOCAL: ConflictResolution.LOCAL,
+    ConflictPolicy.ONLINE: ConflictResolution.ONLINE,
+}
+"""The account's policy (D33) as bisync's ``--conflict-resolve``. Path1 is
+the local folder; the loser is always kept (``--conflict-loser num``)."""
 
 
 def state_name_length(path1: str, path2: str) -> int:

@@ -5,6 +5,10 @@ from enum import StrEnum
 from pathlib import Path, PurePosixPath
 
 from cloudsync_gui.domain.errors import DomainValidationError
+from cloudsync_gui.domain.models.conflict_policy import (
+    DEFAULT_CONFLICT_POLICY,
+    ConflictPolicy,
+)
 from cloudsync_gui.domain.models.google_export import (
     DEFAULT_GOOGLE_EXPORT_FORMAT,
     GoogleExportFormat,
@@ -53,10 +57,14 @@ class SyncTarget:
 
     google_export_format: GoogleExportFormat = DEFAULT_GOOGLE_EXPORT_FORMAT
     """Preferred format for Google native documents; Office by default."""
+    conflict_policy: ConflictPolicy = DEFAULT_CONFLICT_POLICY
+    """How the engine settles a conflict by itself, where it can (D33)."""
 
     def __post_init__(self) -> None:
         if not isinstance(self.google_export_format, GoogleExportFormat):
             raise DomainValidationError("Invalid Google document export format")
+        if not isinstance(self.conflict_policy, ConflictPolicy):
+            raise DomainValidationError("Invalid conflict policy")
         if not self.local_path.is_absolute():
             raise DomainValidationError(
                 f"Local path must be absolute: {self.local_path}"

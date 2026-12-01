@@ -62,6 +62,7 @@ from cloudsync_gui.infrastructure.providers.google_drive.bisync import (
     ACCESS_CHECK_FILE,
     CONFLICT_SUFFIX,
     DEFAULT_MAX_LOCK_MINUTES,
+    RESOLUTION_FOR_POLICY,
     BisyncPolicy,
     access_check_ready,
     ensure_access_check_file,
@@ -691,7 +692,12 @@ class GoogleDriveProvider(
                         filters_file=filters_file,
                     )
                 else:
-                    policy = BisyncPolicy(max_delete_percent=account.deletion_limit)
+                    policy = BisyncPolicy(
+                        max_delete_percent=account.deletion_limit,
+                        conflict_resolution=RESOLUTION_FOR_POLICY[
+                            account.sync_target.conflict_policy
+                        ],
+                    )
                     if reconcile:
                         carries_check_file = True
                         spec = builder.reconcile(
