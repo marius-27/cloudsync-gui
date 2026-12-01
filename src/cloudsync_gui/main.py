@@ -9,6 +9,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
+from pathlib import Path
 
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
@@ -26,6 +27,7 @@ from cloudsync_gui.application.accounts.conflict_policy_change import (
 )
 from cloudsync_gui.application.accounts.google_export_change import GoogleExportChange
 from cloudsync_gui.application.accounts.observed import ObservedAccountRepository
+from cloudsync_gui.application.activity import ActivityRecorder
 from cloudsync_gui.application.conflicts import ConflictCenter
 from cloudsync_gui.application.errors import (
     ApplicationError,
@@ -58,6 +60,7 @@ from cloudsync_gui.domain.models import (
     TransferProgress,
     has_continuous_mode,
 )
+from cloudsync_gui.domain.models.activity import ActivityEvent
 from cloudsync_gui.infrastructure.background import in_thread
 from cloudsync_gui.infrastructure.conflict_files import LocalConflictResolver
 from cloudsync_gui.infrastructure.credentials import KeyringCredentialStore
@@ -76,6 +79,7 @@ from cloudsync_gui.infrastructure.locations import (
     private_data_roots,
 )
 from cloudsync_gui.infrastructure.logs import LOGGER_NAME, configure_logging
+from cloudsync_gui.infrastructure.logs.export import export_logs
 from cloudsync_gui.infrastructure.mounts import mount_point_of
 from cloudsync_gui.infrastructure.permissions import (
     InsecureLocationError,
@@ -85,6 +89,8 @@ from cloudsync_gui.infrastructure.persistence import (
     AccountStorageError,
     TomlAccountRepository,
 )
+from cloudsync_gui.infrastructure.persistence.activity import SqliteActivityRepository
+from cloudsync_gui.infrastructure.persistence.activity_writer import ActivityWriter
 from cloudsync_gui.infrastructure.persistence.config_backups import (
     ConfigBackupStore,
 )
@@ -281,6 +287,32 @@ def main() -> int:
             return None
         return profile.account if profile is not None else None
 
+    activity_writer = ActivityWriter(SqliteActivityRepository)
+    activity = ActivityRecorder(
+        saved_account, activity_writer.record, lambda: datetime.now(UTC)
+    )
+    status_listeners.append(activity.on_status)
+    app.aboutToQuit.connect(activity_writer.close)
+
+    def load_activity(
+        provider: ProviderType | None,
+        done: Callable[[list[ActivityEvent] | str], None],
+    ) -> None:
+        def read() -> object:
+            try:
+                return SqliteActivityRepository().recent(provider=provider)
+            except Exception:
+                log.exception("Could not load synchronization activity")
+                return "The activity database could not be read."
+
+        def loaded(result: object) -> None:
+            if isinstance(result, list):
+                done(result)
+            else:
+                done(str(result))
+
+        in_thread(read, loaded)
+
     # Keeps accounts in sync whose engine has no continuous mode (rclone),
     # watching their folders for local changes.
     local_changes = WatchdogChangeMonitor(
@@ -338,6 +370,7 @@ def main() -> int:
             lambda folder, on_done: browsing.list_both(profile.account, folder, on_done)
         ),
         status_of=lambda profile: sync.status(profile.account),
+        load_history=load_activity,
     )
     accounts_changed.append(window.refresh_dashboard)
 
@@ -910,6 +943,24 @@ def main() -> int:
     )
 
     window.account_created.connect(save_account)
+
+    def export_log_file(destination: Path) -> None:
+        def write() -> object:
+            try:
+                export_logs(destination)
+            except (OSError, ValueError) as error:
+                return str(error)
+            return None
+
+        def finished(result: object) -> None:
+            if result is None:
+                window.statusBar().showMessage(window.tr("Logs exported."), 5000)
+            else:
+                QMessageBox.warning(window, window.tr("Logs not exported"), str(result))
+
+        in_thread(write, finished)
+
+    window.export_logs_requested.connect(export_log_file)
     window.account_removal_requested.connect(remove_account)
     window.sync_now_requested.connect(sync_now)
     window.start_sync_requested.connect(start_sync)
