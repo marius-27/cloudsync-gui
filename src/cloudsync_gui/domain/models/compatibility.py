@@ -18,6 +18,13 @@ class CompatibilityProblem(StrEnum):
     """A native Google document with no export in the account's formats."""
     DUPLICATE_NAME = "duplicate_name"
     """Several online items that would get the same local name."""
+    INVALID_NAME = "invalid_name"
+    """A local name the cloud service refuses; the item stays local only."""
+    PATH_TOO_LONG = "path_too_long"
+    """A local path longer than the cloud service accepts."""
+    CASE_CONFLICT = "case_conflict"
+    """Local names differing only in letter case, which the cloud service
+    treats as the same; only one of them can be uploaded."""
 
 
 @dataclass(frozen=True, slots=True)
