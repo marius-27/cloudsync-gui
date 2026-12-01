@@ -138,6 +138,7 @@ from cloudsync_gui.presentation.dialogs import (
 )
 from cloudsync_gui.presentation.dialogs.account_wizard import direction_labels
 from cloudsync_gui.presentation.labels import folder_issue_message, status_message
+from cloudsync_gui.presentation.notifications import DesktopNotifications
 from cloudsync_gui.presentation.tray import ApplicationTray
 from cloudsync_gui.presentation.views import MainWindow
 
@@ -384,6 +385,9 @@ def main() -> int:
     accounts_changed.append(window.refresh_dashboard)
     accounts_changed.append(tray.refresh_status)
     status_listeners.append(lambda _status: tray.refresh_status())
+    notifications = DesktopNotifications(tray.tray, saved_account, window)
+    status_listeners.append(notifications.on_status)
+    tray.tray.messageClicked.connect(tray.show_window)
     for signal in (window.start_sync_requested, window.stop_sync_requested):
         signal.connect(lambda _: QTimer.singleShot(0, tray.refresh_status))
 
