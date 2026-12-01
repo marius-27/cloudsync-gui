@@ -14,6 +14,7 @@ from enum import StrEnum
 from cloudsync_gui.domain.models import (
     PreviewAction,
     PreviewTally,
+    StorageUsage,
     SyncPreview,
     TransferSummary,
 )
@@ -253,3 +254,45 @@ class TransferCounter:
         summary = TransferSummary(**self._counts)
         self._counts = dict.fromkeys(self._counts, 0)
         return summary
+
+
+_QUOTA_LINE = re.compile(
+    r"^(?P<name>Deleted|Remaining|Total|Used):\s+.*\((?P<bytes>\d+) bytes\)\s*$"
+)
+_QUOTA_FIELDS = {
+    "Total": "total",
+    "Used": "used",
+    "Remaining": "free",
+    "Deleted": "trashed",
+}
+
+
+def parse_quota(text: str) -> StorageUsage:
+    """``onedrive --display-quota`` output (client v2.5.12, src/sync.d)::
+
+        Deleted:   0.12 GB (123456 bytes)
+        Remaining: 1012.3 GB (1086999999999 bytes)
+        Total:     1024 GB (1099511627776 bytes)
+        Used:      11.6 GB (12345678901 bytes)
+
+    Raises:
+        ValueError: No figure was found (e.g. "quota information is being
+            restricted for this Drive ID").
+    """
+    values: dict[str, int] = {}
+    for line in text.splitlines():
+        found = _QUOTA_LINE.match(line.strip())
+        if found is not None:
+            values[_QUOTA_FIELDS[found["name"]]] = int(found["bytes"])
+    if not values:
+        raise ValueError("OneDrive did not report any storage figure.")
+    return StorageUsage(**values)
+
+
+_FREE_SPACE = re.compile(r"Remaining Free Space:\s+.*\((?P<bytes>\d+) bytes\)")
+
+
+def free_space(text: str) -> int | None:
+    """The free space a run reports when it starts (``--verbose``), if any."""
+    found = _FREE_SPACE.search(text)
+    return int(found["bytes"]) if found else None

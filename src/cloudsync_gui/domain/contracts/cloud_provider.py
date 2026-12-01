@@ -13,6 +13,7 @@ from cloudsync_gui.domain.models import (
     FolderListingFailure,
     PreviewFailure,
     ProviderType,
+    StorageResult,
     SyncPreview,
     SyncStatus,
 )
@@ -163,4 +164,18 @@ class CompatibilityCheckingProvider(CloudProvider):
         ``on_done`` is called once, possibly before this returns, unless the
         returned function cancels it first. It may run while the account
         synchronizes; the status is not changed.
+        """
+
+
+type StorageCallback = Callable[[StorageResult], None]
+
+
+class StorageReportingProvider(CloudProvider):
+    """A provider that can say how much space an account has (FR-05)."""
+
+    @abstractmethod
+    def fetch_storage(self, account: CloudAccount, on_result: StorageCallback) -> None:
+        """Ask the service, without blocking; ``on_result`` is called once.
+
+        Services report what they can: any figure may be missing.
         """

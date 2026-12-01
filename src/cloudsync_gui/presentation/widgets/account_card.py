@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from cloudsync_gui.domain.models import (
+    AccountStorage,
     CloudAccount,
     SyncState,
     SyncStatus,
@@ -19,6 +20,8 @@ from cloudsync_gui.domain.models import (
 )
 from cloudsync_gui.presentation.labels import (
     attention_label,
+    cloud_storage_label,
+    local_storage_label,
     mode_label,
     progress_label,
     provider_label,
@@ -112,6 +115,12 @@ class AccountCard(QFrame):
         self.progress_bar.setMaximumHeight(8)
         self.progress_label = QLabel()
         self.progress_label.setObjectName("accountProgressText")
+        self.local_storage_label = QLabel()
+        self.local_storage_label.setObjectName("accountLocalStorage")
+        self.local_storage_label.setWordWrap(True)
+        self.cloud_storage_label = QLabel()
+        self.cloud_storage_label.setObjectName("accountCloudStorage")
+        self.cloud_storage_label.setWordWrap(True)
         self.error_label = QLabel()
         self.error_label.setObjectName("accountError")
         self.error_label.setWordWrap(True)
@@ -134,6 +143,7 @@ class AccountCard(QFrame):
         self._build_layout()
         self.set_status(status)
         self.set_progress(None)
+        self.set_storage(AccountStorage())
 
     @property
     def status(self) -> SyncStatus:
@@ -194,6 +204,15 @@ class AccountCard(QFrame):
             self.progress_bar.setValue(percent)
         self.progress_label.setText(progress_label(progress))
 
+    def set_storage(self, storage: AccountStorage) -> None:
+        """Show the space the account takes here and in the cloud (FR-05)."""
+        for label, text in (
+            (self.local_storage_label, local_storage_label(storage)),
+            (self.cloud_storage_label, cloud_storage_label(storage)),
+        ):
+            label.setText(text or "")
+            label.setVisible(text is not None)
+
     def _on_toggle_clicked(self) -> None:
         if self._status.is_active:
             self.stop_requested.emit(self._account.id)
@@ -226,5 +245,7 @@ class AccountCard(QFrame):
         layout.addWidget(self.progress_bar, 4, 0, 1, 2)
         layout.addWidget(self.progress_label, 5, 0, 1, 2)
         layout.addWidget(self.transfers_label, 6, 0, 1, 2)
-        layout.addWidget(self.error_label, 7, 0, 1, 2)
-        layout.addLayout(buttons, 8, 0, 1, 2)
+        layout.addWidget(self.local_storage_label, 7, 0, 1, 2)
+        layout.addWidget(self.cloud_storage_label, 8, 0, 1, 2)
+        layout.addWidget(self.error_label, 9, 0, 1, 2)
+        layout.addLayout(buttons, 10, 0, 1, 2)

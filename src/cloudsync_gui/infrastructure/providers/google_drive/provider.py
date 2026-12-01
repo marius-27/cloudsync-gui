@@ -18,6 +18,8 @@ from cloudsync_gui.domain.contracts import (
     PreviewCallback,
     PreviewingProvider,
     ReconcilingProvider,
+    StorageCallback,
+    StorageReportingProvider,
 )
 from cloudsync_gui.domain.models import (
     AccountId,
@@ -29,6 +31,7 @@ from cloudsync_gui.domain.models import (
     OAuthClient,
     PreviewFailure,
     ProviderType,
+    StorageResult,
     SyncConflict,
     SyncDirection,
     SyncState,
@@ -119,7 +122,6 @@ from cloudsync_gui.infrastructure.providers.google_drive.output import (
     unexportable_document_type,
 )
 from cloudsync_gui.infrastructure.providers.google_drive.storage import (
-    StorageResult,
     parse_about_json,
     parse_folder_list_json,
 )
@@ -131,7 +133,6 @@ from cloudsync_gui.infrastructure.providers.statuses import (
 )
 
 type Detector = Callable[[], RcloneDetection]
-type StorageCallback = Callable[[StorageResult], None]
 type Clock = Callable[[], datetime]
 
 _log = logging.getLogger(__name__)
@@ -349,6 +350,7 @@ class GoogleDriveProvider(
     ForcingProvider,
     BrowsingProvider,
     CompatibilityCheckingProvider,
+    StorageReportingProvider,
 ):
     """Runs rclone for Google Drive accounts.
 

@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 from cloudsync_gui.domain.models import (
     AccountId,
     AccountProfile,
+    AccountStorage,
     SyncStatus,
     TransferProgress,
 )
@@ -44,6 +45,8 @@ class DashboardPage(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._profiles: tuple[AccountProfile, ...] = ()
+        self._storage: dict[AccountId, AccountStorage] = {}
+        """Kept to show again on cards rebuilt after a settings change."""
         self.cards: list[AccountCard] = []
 
         self.empty_label = QLabel(
@@ -101,6 +104,13 @@ class DashboardPage(QWidget):
             if card.account.id == account_id:
                 card.set_progress(progress)
 
+    def show_storage(self, account_id: AccountId, storage: AccountStorage) -> None:
+        """Show what the account's space figures are now."""
+        self._storage[account_id] = storage
+        for card in self.cards:
+            if card.account.id == account_id:
+                card.set_storage(storage)
+
     def _rebuild(self, status_of: StatusOf) -> None:
         for card in self.cards:
             self._cards_layout.removeWidget(card)
@@ -108,6 +118,8 @@ class DashboardPage(QWidget):
         self.cards = []
         for profile in self._profiles:
             card = AccountCard(profile.account, status_of(profile))
+            if profile.id in self._storage:
+                card.set_storage(self._storage[profile.id])
             card.start_requested.connect(
                 lambda _id, p=profile: self.start_requested.emit(p)
             )

@@ -35,11 +35,13 @@ from cloudsync_gui.application.errors import (
 from cloudsync_gui.application.safety import EmptyFolderGuard
 from cloudsync_gui.application.scheduling import PeriodicScheduler
 from cloudsync_gui.application.selection import FolderBrowsing, SelectionChange
+from cloudsync_gui.application.storage import StorageOverview
 from cloudsync_gui.application.synchronization import SyncService
 from cloudsync_gui.domain.models import (
     MAX_PARALLEL_RUNS,
     AccountId,
     AccountProfile,
+    AccountStorage,
     CloudAccount,
     CompatibilityFailure,
     ConflictChoice,
@@ -56,6 +58,7 @@ from cloudsync_gui.domain.models import (
     TransferProgress,
     has_continuous_mode,
 )
+from cloudsync_gui.infrastructure.background import in_thread
 from cloudsync_gui.infrastructure.conflict_files import LocalConflictResolver
 from cloudsync_gui.infrastructure.credentials import KeyringCredentialStore
 from cloudsync_gui.infrastructure.folders import (
@@ -66,6 +69,7 @@ from cloudsync_gui.infrastructure.folders import (
     standard_folder_rules,
 )
 from cloudsync_gui.infrastructure.local_folders import list_local_folders
+from cloudsync_gui.infrastructure.local_usage import measure_local
 from cloudsync_gui.infrastructure.locations import (
     application_directories,
     folders_overlap,
@@ -336,6 +340,25 @@ def main() -> int:
         status_of=lambda profile: sync.status(profile.account),
     )
     accounts_changed.append(window.refresh_dashboard)
+
+    # Space each account takes here and in the cloud (FR-05), measured at
+    # start, after each run, and for an account just added.
+    storage = StorageOverview(
+        providers.get,
+        measure_local=measure_local,
+        background=in_thread,
+        clock=lambda: datetime.now(UTC),
+        account_of=saved_account,
+        on_changed=window.show_storage,
+    )
+    status_listeners.append(storage.on_status)
+
+    def measure_new_accounts() -> None:
+        for profile in list_accounts():
+            if storage.known(profile.id) == AccountStorage():
+                storage.refresh(profile.account, force_cloud=True)
+
+    accounts_changed.append(measure_new_accounts)
 
     def save_account(profile: AccountProfile, client: OAuthClient | None) -> None:
         folder = profile.account.sync_target.local_path
@@ -905,6 +928,8 @@ def main() -> int:
         lambda profile: sign_in(profile, renew=True)
     )
     window.show()
+    for profile in list_accounts():
+        storage.refresh(profile.account, force_cloud=True)
 
     if insecure_location is not None:
         QMessageBox.warning(

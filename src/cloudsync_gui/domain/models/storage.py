@@ -32,3 +32,41 @@ class StorageUsage:
         if self.total is None or self.used is None or self.total == 0:
             return None
         return min(1.0, self.used / self.total)
+
+
+@dataclass(frozen=True, slots=True)
+class StorageResult:
+    """The outcome of asking a service for an account's storage usage."""
+
+    usage: StorageUsage | None
+    error: str | None = None
+    sign_in_required: bool = False
+    """The account's sign-in is missing, expired or revoked."""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class LocalUsage:
+    """What an account's local folder takes, and what its disk has left."""
+
+    used: int
+    """Bytes in the folder's files (links are not followed)."""
+    files: int
+    free: int
+    """Bytes the user can still write on the folder's file system."""
+    total: int
+
+    def __post_init__(self) -> None:
+        for name in ("used", "files", "free", "total"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise DomainValidationError(f"{name} must be a size")
+
+
+@dataclass(frozen=True, slots=True)
+class AccountStorage:
+    """What is known about an account's space, here and in the cloud."""
+
+    local: LocalUsage | None = None
+    local_error: str | None = None
+    cloud: StorageResult | None = None
+    """None: not asked yet, or the service cannot say."""

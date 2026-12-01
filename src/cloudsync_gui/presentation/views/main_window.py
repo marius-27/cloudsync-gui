@@ -31,6 +31,7 @@ from cloudsync_gui.application.accounts import (
 from cloudsync_gui.domain.models import (
     AccountId,
     AccountProfile,
+    AccountStorage,
     ConflictPolicy,
     FolderChecker,
     GoogleExportFormat,
@@ -807,6 +808,10 @@ class MainWindow(QMainWindow):
     def show_status(self, status: SyncStatus) -> None:
         """An engine reported a new status for one account."""
         self.dashboard.show_status(status)
+
+    def show_storage(self, account_id: AccountId, storage: AccountStorage) -> None:
+        """New space figures for one account."""
+        self.dashboard.show_storage(account_id, storage)
 
     def show_progress(
         self, account_id: AccountId, progress: TransferProgress | None

@@ -18,6 +18,8 @@ from cloudsync_gui.domain.contracts import (
     PreviewCallback,
     PreviewingProvider,
     ReconcilingProvider,
+    StorageCallback,
+    StorageReportingProvider,
 )
 from cloudsync_gui.domain.models import (
     AccountId,
@@ -27,6 +29,8 @@ from cloudsync_gui.domain.models import (
     EngineInfo,
     PreviewFailure,
     ProviderType,
+    StorageResult,
+    StorageUsage,
     SyncConflict,
     SyncDirection,
     SyncState,
@@ -73,9 +77,11 @@ from cloudsync_gui.infrastructure.providers.onedrive.output import (
     OneDriveEvent,
     TransferCounter,
     classify_line,
+    free_space,
     is_authentication_failure,
     is_big_delete,
     is_resync_request,
+    parse_quota,
     safe_backup,
     unsupported_item_notice,
 )
@@ -176,6 +182,7 @@ class OneDriveProvider(
     ForcingProvider,
     BrowsingProvider,
     CompatibilityCheckingProvider,
+    StorageReportingProvider,
 ):
     """Runs one ``onedrive --monitor`` process per account.
 
@@ -220,6 +227,8 @@ class OneDriveProvider(
         self._book = StatusBook(on_status_changed)
         self._on_conflicts = on_conflicts
         self._on_progress = on_progress
+        self._free_space: dict[AccountId, int] = {}
+        """Free space each account's latest run reported when it started."""
         self._transfers: dict[AccountId, TransferCounter] = {}
         """What each running client reported doing in its current cycle."""
         self._detection: ClientDetection | None = None
@@ -302,6 +311,55 @@ class OneDriveProvider(
             account,
             lambda builder, confdir: builder.sync_once(confdir, force=True),
         )
+
+    def fetch_storage(self, account: CloudAccount, on_result: StorageCallback) -> None:
+        """The account's storage figures (``--display-quota``), without blocking.
+
+        The client refuses a second process on an account while one runs (its
+        database is locked), so meanwhile only the free space the run reported
+        when it started is given.
+        """
+        if account.id in self._processes:
+            free = self._free_space.get(account.id)
+            on_result(
+                StorageResult(StorageUsage(free=free))
+                if free is not None
+                else StorageResult(
+                    None, "OneDrive reports its storage when a run starts."
+                )
+            )
+            return
+        detection = self._detection_result()
+        if detection.executable is None or not detection.info.usable:
+            on_result(
+                StorageResult(None, "The OneDrive client is missing or unsupported.")
+            )
+            return
+        config_dir = self._config_store.config_dir(account.id)
+        if not (config_dir / TOKEN_FILE_NAME).exists():
+            on_result(
+                StorageResult(
+                    None, "This account is not signed in yet.", sign_in_required=True
+                )
+            )
+            return
+        stdout: list[str] = []
+
+        def collect(line: OutputLine) -> None:
+            stdout.append(line.text)
+
+        def finished(result: ProcessResult) -> None:
+            if any(map(is_authentication_failure, stdout)):
+                on_result(StorageResult(None, SIGN_IN_EXPIRED, sign_in_required=True))
+                return
+            try:
+                on_result(StorageResult(parse_quota("\n".join(stdout))))
+            except ValueError as error:
+                details = result.error_output[-1] if result.error_output else ""
+                on_result(StorageResult(None, f"{error} {details}".strip()))
+
+        spec = OneDriveCommandBuilder(detection.executable).display_quota(config_dir)
+        self._runner.start(spec, on_output=collect, on_finished=finished)
 
     def list_folders(
         self,
@@ -539,6 +597,9 @@ class OneDriveProvider(
         if is_big_delete(line.text):
             self._stopped_at_limit.add(account_id)
         self._report_conflict(account_id, line.text)
+        free = free_space(line.text)
+        if free is not None:
+            self._free_space[account_id] = free
         counter = self._transfers.setdefault(account_id, TransferCounter())
         if counter.feed(line.text) and self._on_progress is not None:
             # The client reports no sizes: only how many items are done.

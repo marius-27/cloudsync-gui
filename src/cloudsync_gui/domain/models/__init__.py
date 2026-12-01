@@ -88,7 +88,12 @@ from cloudsync_gui.domain.models.selection import (
     selection_problem,
     supports_selection,
 )
-from cloudsync_gui.domain.models.storage import StorageUsage
+from cloudsync_gui.domain.models.storage import (
+    AccountStorage,
+    LocalUsage,
+    StorageResult,
+    StorageUsage,
+)
 from cloudsync_gui.domain.models.sync_status import SyncState, SyncStatus
 from cloudsync_gui.domain.models.sync_target import (
     SyncDirection,
@@ -111,6 +116,7 @@ __all__ = [
     "TEMPORARY_FOLDERS",
     "AccountId",
     "AccountProfile",
+    "AccountStorage",
     "CloudAccount",
     "CompatibilityFailure",
     "CompatibilityIssue",
@@ -130,6 +136,7 @@ __all__ = [
     "FolderRules",
     "FolderState",
     "GoogleExportFormat",
+    "LocalUsage",
     "OAuthClient",
     "PreviewAction",
     "PreviewFailure",
@@ -142,6 +149,7 @@ __all__ = [
     "Secret",
     "SelectionMode",
     "SelectiveSync",
+    "StorageResult",
     "StorageUsage",
     "SyncConflict",
     "SyncDirection",

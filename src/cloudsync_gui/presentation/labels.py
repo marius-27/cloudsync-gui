@@ -6,6 +6,7 @@ from pathlib import Path
 from PySide6.QtCore import QCoreApplication, QLocale
 
 from cloudsync_gui.domain.models import (
+    AccountStorage,
     CloudAccount,
     CompatibilityProblem,
     CompatibilityReport,
@@ -382,3 +383,50 @@ def progress_label(progress: TransferProgress) -> str:
     elif progress.files_done:
         parts.append(tr("{n} item(s) done so far").format(n=progress.files_done))
     return " · ".join(parts) or tr("Working…")
+
+
+def local_storage_label(storage: AccountStorage) -> str | None:
+    """The local folder's size and the disk's free space, for the card."""
+
+    def tr(text: str) -> str:
+        return QCoreApplication.translate(_CONTEXT, text)
+
+    if storage.local is not None:
+        local = storage.local
+        text = tr("On this computer: {used} in {files} file(s) · {free} free on disk")
+        return text.format(
+            used=data_size(local.used), files=local.files, free=data_size(local.free)
+        )
+    if storage.local_error is not None:
+        return tr("On this computer: cannot be measured ({error})").format(
+            error=storage.local_error
+        )
+    return None
+
+
+def cloud_storage_label(storage: AccountStorage) -> str | None:
+    """What the service says about the account's space, for the card."""
+
+    def tr(text: str) -> str:
+        return QCoreApplication.translate(_CONTEXT, text)
+
+    result = storage.cloud
+    if result is None:
+        return None
+    if result.usage is None:
+        return tr("Online: {reason}").format(reason=result.error or tr("not reported"))
+    usage = result.usage
+    parts: list[str] = []
+    if usage.used is not None and usage.total is not None:
+        parts.append(
+            tr("{used} of {total} used").format(
+                used=data_size(usage.used), total=data_size(usage.total)
+            )
+        )
+    elif usage.used is not None:
+        parts.append(tr("{used} used").format(used=data_size(usage.used)))
+    if usage.free is not None:
+        parts.append(tr("{free} free").format(free=data_size(usage.free)))
+    if not parts:
+        return tr("Online: not reported")
+    return tr("Online: {parts}").format(parts=" · ".join(parts))
