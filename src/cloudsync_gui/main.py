@@ -138,6 +138,7 @@ from cloudsync_gui.presentation.dialogs import (
 )
 from cloudsync_gui.presentation.dialogs.account_wizard import direction_labels
 from cloudsync_gui.presentation.labels import folder_issue_message, status_message
+from cloudsync_gui.presentation.tray import ApplicationTray
 from cloudsync_gui.presentation.views import MainWindow
 
 
@@ -372,6 +373,8 @@ def main() -> int:
         status_of=lambda profile: sync.status(profile.account),
         load_history=load_activity,
     )
+    tray = ApplicationTray(window)
+    app.aboutToQuit.connect(tray.tray.hide)
     accounts_changed.append(window.refresh_dashboard)
 
     # Space each account takes here and in the cloud (FR-05), measured at
