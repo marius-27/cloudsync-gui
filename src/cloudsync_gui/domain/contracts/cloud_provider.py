@@ -6,6 +6,8 @@ from pathlib import PurePosixPath
 
 from cloudsync_gui.domain.models import (
     CloudAccount,
+    CompatibilityFailure,
+    CompatibilityReport,
     EngineInfo,
     FolderListing,
     FolderListingFailure,
@@ -136,4 +138,29 @@ class PreviewingProvider(CloudProvider):
         that first run is previewed. ``on_done`` is called once, from the
         event loop, unless the returned function cancels it first. The
         account's status is not changed.
+        """
+
+
+type CompatibilityCallback = Callable[
+    [CompatibilityReport | CompatibilityFailure], None
+]
+type CancelCheck = Callable[[], None]
+
+
+class CompatibilityCheckingProvider(CloudProvider):
+    """A provider that can look for items its engine would mishandle (D31).
+
+    The check reads only. It is complete for the problems it looks for,
+    within the account's chosen folders, at the time it runs.
+    """
+
+    @abstractmethod
+    def check_compatibility(
+        self, account: CloudAccount, on_done: CompatibilityCallback
+    ) -> CancelCheck:
+        """Check the account's items, without blocking.
+
+        ``on_done`` is called once, possibly before this returns, unless the
+        returned function cancels it first. It may run while the account
+        synchronizes; the status is not changed.
         """

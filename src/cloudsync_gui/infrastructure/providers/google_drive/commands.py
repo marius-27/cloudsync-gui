@@ -139,6 +139,42 @@ class GoogleDriveCommandBuilder:
             ],
         )
 
+    def export_formats(self, files: RcloneAccountFiles) -> ProcessSpec:
+        """The export formats Google offers per native type, as JSON (D31).
+
+        Read-only: the same table rclone fetches before exporting anything.
+        """
+        return self._spec(files, ["backend", "exportformats", f"{REMOTE_NAME}:"])
+
+    def list_everything(
+        self,
+        files: RcloneAccountFiles,
+        remote_path: PurePosixPath,
+        filter_rules: tuple[str, ...] = (),
+    ) -> ProcessSpec:
+        """Every item under ``remote_path``, recursively, as JSON (D31).
+
+        Native Google documents are listed whether or not they can be
+        exported, with their own type. The rules are given one by one, so a
+        check never rewrites the filter file a running bisync reads; they
+        only select folders, which match the same with or without a
+        document's export extension.
+        """
+        filters: list[str] = []
+        for rule in filter_rules:
+            filters += ["--filter", rule]
+        return self._spec(
+            files,
+            [
+                "lsjson",
+                remote_spec(remote_path),
+                "--recursive",
+                "--no-modtime",
+                "--drive-show-all-gdocs",
+                *filters,
+            ],
+        )
+
     def download(
         self,
         files: RcloneAccountFiles,
