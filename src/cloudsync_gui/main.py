@@ -11,7 +11,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QSignalBlocker, QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox, QSystemTrayIcon
 
 from cloudsync_gui.application.accounts import (
@@ -44,6 +44,7 @@ from cloudsync_gui.domain.models import (
     AccountId,
     AccountProfile,
     AccountStorage,
+    ApplicationSettings,
     CloudAccount,
     CompatibilityFailure,
     ConflictChoice,
@@ -57,6 +58,7 @@ from cloudsync_gui.domain.models import (
     SyncDirection,
     SyncState,
     SyncStatus,
+    Theme,
     TransferProgress,
     has_continuous_mode,
 )
@@ -99,6 +101,10 @@ from cloudsync_gui.infrastructure.persistence.config_backups import (
 from cloudsync_gui.infrastructure.persistence.conflicts import JsonConflictStore
 from cloudsync_gui.infrastructure.persistence.folder_history import (
     JsonFolderHistory,
+)
+from cloudsync_gui.infrastructure.persistence.settings import (
+    SettingsStorageError,
+    TomlSettingsRepository,
 )
 from cloudsync_gui.infrastructure.processes import QtProcessRunner
 from cloudsync_gui.infrastructure.providers import ProviderFactory
@@ -168,6 +174,14 @@ def main() -> int:
         log.info("Made %d settings file(s) private again", len(tightened))
     if insecure_location is not None:
         log.warning("Settings are not private: %s", insecure_location)
+
+    settings_repository = TomlSettingsRepository()
+    try:
+        settings = settings_repository.load()
+        settings_error = None
+    except SettingsStorageError as error:
+        log.warning("Could not load application settings: %s", error)
+        settings, settings_error = ApplicationSettings(), error
 
     # Every saved change reaches the dashboard (FR-05), from wherever made.
     accounts_changed: list[Callable[[], None]] = []
@@ -385,6 +399,21 @@ def main() -> int:
         tray_available=QSystemTrayIcon.isSystemTrayAvailable,
         autostart_enabled=autostart_enabled,
     )
+    window.set_theme(settings.theme)
+
+    def save_theme(value: str) -> None:
+        nonlocal settings
+        updated = replace(settings, theme=Theme(value))
+        try:
+            settings_repository.save(updated)
+        except SettingsStorageError as error:
+            with QSignalBlocker(window):
+                window.set_theme(settings.theme)
+            QMessageBox.warning(window, window.tr("Theme not saved"), str(error))
+        else:
+            settings = updated
+
+    window.theme_changed.connect(save_theme)
     tray = ApplicationTray(
         window,
         lambda: [
@@ -1031,6 +1060,10 @@ def main() -> int:
         lambda profile: sign_in(profile, renew=True)
     )
     window.show()
+    if settings_error is not None:
+        QMessageBox.warning(
+            window, window.tr("Settings could not be loaded"), str(settings_error)
+        )
     for profile in list_accounts():
         storage.refresh(profile.account, force_cloud=True)
 
