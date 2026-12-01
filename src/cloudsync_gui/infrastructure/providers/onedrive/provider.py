@@ -27,6 +27,7 @@ from cloudsync_gui.domain.models import (
     EngineInfo,
     PreviewFailure,
     ProviderType,
+    SyncConflict,
     SyncDirection,
     SyncState,
     SyncStatus,
@@ -73,12 +74,17 @@ from cloudsync_gui.infrastructure.providers.onedrive.output import (
     is_authentication_failure,
     is_big_delete,
     is_resync_request,
+    safe_backup,
     unsupported_item_notice,
 )
 from cloudsync_gui.infrastructure.providers.onedrive.remote_folders import (
     list_known_folders,
 )
-from cloudsync_gui.infrastructure.providers.statuses import StatusBook, StatusListener
+from cloudsync_gui.infrastructure.providers.statuses import (
+    ConflictListener,
+    StatusBook,
+    StatusListener,
+)
 from cloudsync_gui.infrastructure.timers import Cancel, Scheduler, qt_schedule
 
 LOCK_FILE_NAME = ".cloudsync.lock"
@@ -186,6 +192,7 @@ class OneDriveProvider(
         detect: Detector = detect_onedrive_client,
         clock: Clock = utc_now,
         on_status_changed: StatusListener | None = None,
+        on_conflicts: ConflictListener | None = None,
         protected_folders: Sequence[Path] | None = None,
         schedule: Scheduler = qt_schedule,
         stop_grace_period: float = STOP_GRACE_PERIOD,
@@ -207,6 +214,7 @@ class OneDriveProvider(
         self._detect = detect
         self._clock = clock
         self._book = StatusBook(on_status_changed)
+        self._on_conflicts = on_conflicts
         self._detection: ClientDetection | None = None
         self._processes: dict[AccountId, ProcessHandle] = {}
         self._sign_in_lost: set[AccountId] = set()
@@ -521,6 +529,7 @@ class OneDriveProvider(
             self._resync_requested.add(account_id)
         if is_big_delete(line.text):
             self._stopped_at_limit.add(account_id)
+        self._report_conflict(account_id, line.text)
         event = classify_line(line.text)
         status = self._book.find(account_id)
         notice = unsupported_item_notice(line.text)
@@ -585,6 +594,35 @@ class OneDriveProvider(
                     "delete or overwrite each other's changes."
                 )
         return None
+
+    def _report_conflict(self, account_id: AccountId, text: str) -> None:
+        """Pass on a version the client set aside, as soon as it says so."""
+        backup = safe_backup(text)
+        if backup is None:
+            return
+        path, copy = _relative(backup.path), _relative(backup.backup)
+        if path is None or copy is None:
+            _log.warning("Unexpected path in a OneDrive backup message: %s", text)
+            return
+        _log.warning(
+            "OneDrive kept this computer's version of %s as %s for %s",
+            path,
+            copy,
+            account_id,
+        )
+        if self._on_conflicts is None:
+            return
+        self._on_conflicts(
+            (
+                SyncConflict(
+                    account_id=account_id,
+                    path=path,
+                    detected_at=self._clock(),
+                    local_copy=copy,
+                    online_copy=path if backup.online_at_path else None,
+                ),
+            )
+        )
 
     def _restart_quiet_timer(self, account_id: AccountId) -> None:
         """Count the account as up to date once it has been quiet a while."""
@@ -706,3 +744,11 @@ class OneDriveProvider(
         if self._detection is None:
             self._detection = self._detect()
         return self._detection
+
+
+def _relative(text: str) -> PurePosixPath | None:
+    """A path the client printed (``./a/b`` or ``a/b``), inside its folder."""
+    path = PurePosixPath(text)
+    if path.is_absolute() or ".." in path.parts or not path.parts:
+        return None
+    return path

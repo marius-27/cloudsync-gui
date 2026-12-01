@@ -16,11 +16,13 @@ import tomli_w
 from cloudsync_gui.domain.contracts import AccountRepository
 from cloudsync_gui.domain.errors import DomainError
 from cloudsync_gui.domain.models import (
+    DEFAULT_CONFLICT_POLICY,
     DEFAULT_GOOGLE_EXPORT_FORMAT,
     DEFAULT_SYNC_INTERVAL,
     AccountId,
     AccountProfile,
     CloudAccount,
+    ConflictPolicy,
     GoogleExportFormat,
     ProviderType,
     SelectionMode,
@@ -67,6 +69,8 @@ def profile_to_record(profile: AccountProfile) -> dict[str, Any]:
         and target.google_export_format is not DEFAULT_GOOGLE_EXPORT_FORMAT
     ):
         record["google_export_format"] = target.google_export_format.value
+    if target.conflict_policy is not DEFAULT_CONFLICT_POLICY:
+        record["conflict_policy"] = target.conflict_policy.value
     if target.deletion_limit is not None:
         record["deletion_limit"] = target.deletion_limit
     if target.mount_point is not None:
@@ -109,6 +113,7 @@ def record_to_profile(record: dict[str, Any]) -> AccountProfile:
                 google_export_format=GoogleExportFormat(
                     _optional_export_format(record)
                 ),
+                conflict_policy=ConflictPolicy(_optional_conflict_policy(record)),
             ),
         )
         # Always written; a hand-edited file without it gets the safe default.
@@ -133,6 +138,13 @@ def _optional_export_format(record: dict[str, Any]) -> str:
     value = record.get("google_export_format", DEFAULT_GOOGLE_EXPORT_FORMAT.value)
     if not isinstance(value, str):
         raise TypeError("google_export_format must be text")
+    return value
+
+
+def _optional_conflict_policy(record: dict[str, Any]) -> str:
+    value = record.get("conflict_policy", DEFAULT_CONFLICT_POLICY.value)
+    if not isinstance(value, str):
+        raise TypeError("conflict_policy must be text")
     return value
 
 

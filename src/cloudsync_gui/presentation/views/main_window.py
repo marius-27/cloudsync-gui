@@ -24,9 +24,11 @@ from cloudsync_gui.application.accounts import (
 )
 from cloudsync_gui.domain.models import (
     AccountProfile,
+    ConflictPolicy,
     FolderChecker,
     GoogleExportFormat,
     ProviderType,
+    supports_conflict_policy,
     supports_selection,
 )
 from cloudsync_gui.presentation.dialogs import (
@@ -80,6 +82,10 @@ class MainWindow(QMainWindow):
     selection_change_requested = Signal(object, object)
     """Emitted with the AccountProfile and the SelectiveSync chosen for it."""
     google_export_change_requested = Signal(object, object)
+    conflict_policy_change_requested = Signal(object, object)
+    """(AccountProfile, ConflictPolicy) chosen in the menu (D33)."""
+    conflicts_requested = Signal()
+    """The user wants to see the conflicts (FR-08)."""
     compatibility_check_requested = Signal(object)
     """The account (an AccountProfile) whose items to check (D31)."""
     """Emitted with the account and its chosen document export format."""
@@ -128,6 +134,10 @@ class MainWindow(QMainWindow):
         self.folders_action = self._create_folders_action()
         self.google_export_action = QAction(self.tr("Google Document Formats…"), self)
         self.google_export_action.triggered.connect(self.change_google_export)
+        self.conflict_policy_action = QAction(self.tr("Conflict &Policy…"), self)
+        self.conflict_policy_action.triggered.connect(self.change_conflict_policy)
+        self.conflicts_action = QAction(self.tr("Con&flicts…"), self)
+        self.conflicts_action.triggered.connect(self.conflicts_requested)
         self.compatibility_action = QAction(self.tr("Check &Compatibility…"), self)
         self.compatibility_action.triggered.connect(self.check_compatibility)
         self.sign_in_again_action = self._create_sign_in_again_action()
@@ -212,6 +222,21 @@ class MainWindow(QMainWindow):
         _discard(dialog)
         if accepted:
             signal.emit(profile)
+
+    def show_open_conflicts(self, count: int) -> None:
+        """Show how many conflicts await a decision, in the menu and status bar."""
+        if count:
+            self.conflicts_action.setText(
+                self.tr("Con&flicts ({count})…").format(count=count)
+            )
+            self.statusBar().showMessage(
+                self.tr(
+                    "{count} file(s) were changed on both sides and need a "
+                    "decision: File > Conflicts."
+                ).format(count=count)
+            )
+        else:
+            self.conflicts_action.setText(self.tr("Con&flicts…"))
 
     def check_compatibility(self) -> None:
         """Ask which account's items to check for what cannot be synchronized."""
@@ -456,6 +481,57 @@ class MainWindow(QMainWindow):
         if answer == QMessageBox.StandardButton.Yes:
             self.google_export_change_requested.emit(profile, export_format)
 
+    def change_conflict_policy(self) -> None:
+        """Choose what the engine does by itself with a conflict (D33)."""
+        title = self.tr("Conflict Policy")
+        profile = self._pick_one(title=title, prompt=self.tr("Choose an account."))
+        if profile is None:
+            return
+        if not supports_conflict_policy(profile.provider):
+            QMessageBox.information(
+                self,
+                title,
+                self.tr(
+                    "The OneDrive client decides conflicts itself, and this "
+                    "cannot be changed safely: the online version keeps the "
+                    "file's name, and this computer's version is kept beside "
+                    "it as a copy named “…-safeBackup-0001”. Both are listed "
+                    "in File > Conflicts, where you choose what to keep."
+                ),
+            )
+            return
+        choices = (
+            (
+                self.tr("Ask me (keep both versions until I decide)"),
+                ConflictPolicy.ASK,
+            ),
+            (self.tr("The more recently changed version wins"), ConflictPolicy.NEWER),
+            (self.tr("This computer's version wins"), ConflictPolicy.LOCAL),
+            (self.tr("The online version wins"), ConflictPolicy.ONLINE),
+        )
+        current = next(
+            i
+            for i, (_, value) in enumerate(choices)
+            if value is profile.account.sync_target.conflict_policy
+        )
+        chosen, accepted = QInputDialog.getItem(
+            self,
+            title,
+            self.tr(
+                "When a file was changed on both sides:\n"
+                "(The other version is always kept, renamed, and listed in "
+                "File > Conflicts.)"
+            ),
+            [label for label, _ in choices],
+            current,
+            False,
+        )
+        if not accepted:
+            return
+        policy = next(value for label, value in choices if label == chosen)
+        if policy is not profile.account.sync_target.conflict_policy:
+            self.conflict_policy_change_requested.emit(profile, policy)
+
     def _pick_one(self, *, title: str, prompt: str) -> AccountProfile | None:
         """The only account, or the one the user picks; None if cancelled."""
         profiles = self._list_accounts()
@@ -651,6 +727,8 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.folders_action)
         file_menu.addAction(self.google_export_action)
         file_menu.addAction(self.compatibility_action)
+        file_menu.addAction(self.conflicts_action)
+        file_menu.addAction(self.conflict_policy_action)
         file_menu.addAction(self.sign_in_again_action)
         file_menu.addAction(self.remove_account_action)
         file_menu.addSeparator()

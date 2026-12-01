@@ -29,6 +29,7 @@ from cloudsync_gui.domain.models import (
     OAuthClient,
     PreviewFailure,
     ProviderType,
+    SyncConflict,
     SyncDirection,
     SyncState,
     SyncStatus,
@@ -59,7 +60,9 @@ from cloudsync_gui.infrastructure.providers.google_drive.backups import (
 )
 from cloudsync_gui.infrastructure.providers.google_drive.bisync import (
     ACCESS_CHECK_FILE,
+    CONFLICT_SUFFIX,
     DEFAULT_MAX_LOCK_MINUTES,
+    RESOLUTION_FOR_POLICY,
     BisyncPolicy,
     access_check_ready,
     ensure_access_check_file,
@@ -101,10 +104,10 @@ from cloudsync_gui.infrastructure.providers.google_drive.instances import (
 )
 from cloudsync_gui.infrastructure.providers.google_drive.output import (
     AccessFailure,
+    BisyncConflictReader,
     DryRunReader,
     MassDeletion,
     access_failure,
-    conflict_name,
     duplicate_notice,
     is_authentication_failure,
     lock_found,
@@ -117,7 +120,11 @@ from cloudsync_gui.infrastructure.providers.google_drive.storage import (
     parse_about_json,
     parse_folder_list_json,
 )
-from cloudsync_gui.infrastructure.providers.statuses import StatusBook, StatusListener
+from cloudsync_gui.infrastructure.providers.statuses import (
+    ConflictListener,
+    StatusBook,
+    StatusListener,
+)
 
 type Detector = Callable[[], RcloneDetection]
 type StorageCallback = Callable[[StorageResult], None]
@@ -324,7 +331,9 @@ class _Run:
     carries_check_file: bool = False
     unexportable_type: str | None = None
     duplicate_path: str | None = None
-    conflicts: list[str] = field(default_factory=list)
+    conflicts: BisyncConflictReader = field(
+        default_factory=lambda: BisyncConflictReader(CONFLICT_SUFFIX)
+    )
 
 
 class GoogleDriveProvider(
@@ -354,6 +363,7 @@ class GoogleDriveProvider(
         *,
         detect: Detector = detect_rclone,
         on_status_changed: StatusListener | None = None,
+        on_conflicts: ConflictListener | None = None,
         clock: Clock = utc_now,
         backup_root: Path | None = None,
         protected_folders: Sequence[Path] | None = None,
@@ -366,6 +376,7 @@ class GoogleDriveProvider(
         self._detect = detect
         self._detection: RcloneDetection | None = None
         self._book = StatusBook(on_status_changed)
+        self._on_conflicts = on_conflicts
         self._clock = clock
         self._backup_root = backup_root or default_backup_root()
         self._protected_folders = (
@@ -681,7 +692,12 @@ class GoogleDriveProvider(
                         filters_file=filters_file,
                     )
                 else:
-                    policy = BisyncPolicy(max_delete_percent=account.deletion_limit)
+                    policy = BisyncPolicy(
+                        max_delete_percent=account.deletion_limit,
+                        conflict_resolution=RESOLUTION_FOR_POLICY[
+                            account.sync_target.conflict_policy
+                        ],
+                    )
                     if reconcile:
                         carries_check_file = True
                         spec = builder.reconcile(
@@ -785,9 +801,7 @@ class GoogleDriveProvider(
         duplicate = duplicate_notice(line.text)
         if duplicate is not None and run.duplicate_path is None:
             run.duplicate_path = duplicate
-        conflict = conflict_name(line.text)
-        if conflict is not None:
-            run.conflicts.append(conflict)
+        run.conflicts.feed(line.text)
         if needs_resync(line.text):
             run.state_lost = True
         if lock_found(line.text):
@@ -800,19 +814,12 @@ class GoogleDriveProvider(
         run = self._runs.pop(account_id, None)
         if run is not None:
             run.lock.release()
+            # Whatever the outcome: the versions may already be renamed.
+            self._report_conflicts(account_id, run)
         status = self._book.get(account_id)
 
         if result.succeeded:
             now = self._clock()
-            if run is not None and run.conflicts:
-                # Both versions are kept (….conflict1 / ….conflict2); the
-                # user decides which to keep (stage 15).
-                _log.warning(
-                    "%d file(s) changed on both sides were kept twice for %s: %s",
-                    len(run.conflicts),
-                    account_id,
-                    ", ".join(run.conflicts),
-                )
             if (
                 run is not None
                 and run.operation is RECONCILE
@@ -972,6 +979,32 @@ class GoogleDriveProvider(
                     deletion_limit_exceeded=deletion_limit_exceeded,
                 )
             )
+
+    def _report_conflicts(self, account_id: AccountId, run: _Run) -> None:
+        found = run.conflicts.result()
+        if not found:
+            return
+        _log.warning(
+            "%d file(s) changed on both sides for %s: %s",
+            len(found),
+            account_id,
+            ", ".join(str(conflict.path) for conflict in found),
+        )
+        if self._on_conflicts is None:
+            return
+        now = self._clock()
+        self._on_conflicts(
+            tuple(
+                SyncConflict(
+                    account_id=account_id,
+                    path=conflict.path,
+                    detected_at=now,
+                    local_copy=conflict.local_version,
+                    online_copy=conflict.online_version,
+                )
+                for conflict in found
+            )
+        )
 
     @staticmethod
     def _restore(run: _Run | None) -> str | None:

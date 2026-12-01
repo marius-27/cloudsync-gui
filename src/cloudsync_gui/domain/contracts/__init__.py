@@ -15,6 +15,7 @@ from cloudsync_gui.domain.contracts.cloud_provider import (
     PreviewingProvider,
     ReconcilingProvider,
 )
+from cloudsync_gui.domain.contracts.conflicts import ConflictResolver, ConflictStore
 from cloudsync_gui.domain.contracts.credential_store import (
     CredentialAccessDeniedError,
     CredentialStore,
@@ -31,6 +32,8 @@ __all__ = [
     "CloudProvider",
     "CompatibilityCallback",
     "CompatibilityCheckingProvider",
+    "ConflictResolver",
+    "ConflictStore",
     "CredentialAccessDeniedError",
     "CredentialStore",
     "CredentialStoreError",

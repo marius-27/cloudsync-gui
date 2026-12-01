@@ -39,6 +39,10 @@ class PreviewNotSupportedError(ApplicationError):
     """The account's engine cannot show what a run would do."""
 
 
+class ConflictResolutionError(ApplicationError):
+    """A conflict could not be resolved as asked; nothing was lost."""
+
+
 class CompatibilityCheckNotSupportedError(ApplicationError):
     """The account's items cannot be checked before synchronizing (D31)."""
 
