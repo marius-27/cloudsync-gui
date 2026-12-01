@@ -2,10 +2,17 @@
 
 from collections.abc import Callable
 
-from cloudsync_gui.domain.models import AccountId, SyncConflict, SyncStatus
+from cloudsync_gui.domain.models import (
+    AccountId,
+    SyncConflict,
+    SyncStatus,
+    TransferProgress,
+)
 
 type StatusListener = Callable[[SyncStatus], None]
 type ConflictListener = Callable[[tuple[SyncConflict, ...]], None]
+type ProgressListener = Callable[[AccountId, TransferProgress | None], None]
+"""Told how far an account's transfer is while it runs; None once it ends."""
 """Told about files an engine found changed on both sides, as it reports
 them; each conflict is reported once."""
 

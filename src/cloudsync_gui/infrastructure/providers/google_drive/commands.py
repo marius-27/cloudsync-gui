@@ -51,6 +51,18 @@ Colours are off: v1.76.0 writes ANSI codes into bisync's messages even when
 its output is not a terminal, which would end up in errors and logs.
 """
 
+TRANSFER_LOG_OPTIONS: tuple[str, ...] = (
+    "-v",
+    "--stats-log-level",
+    "NOTICE",
+    "--stats",
+    "2s",
+)
+"""Added to transfers only (stage 16): rclone v1.76.0 then names each file
+it copied or deleted (INFO) and prints a statistics block (NOTICE) every
+two seconds and at the end: the progress and the final statistics are read
+from them. Listings stay quiet."""
+
 CLIENT_ID_VARIABLE = "RCLONE_DRIVE_CLIENT_ID"
 CLIENT_SECRET_VARIABLE = "RCLONE_DRIVE_CLIENT_SECRET"
 """The user's own OAuth client reaches ``rclone authorize`` through the
@@ -213,6 +225,7 @@ class GoogleDriveCommandBuilder:
                 str(backup_dir),
                 *_filter_from(filters_file),
             ],
+            transfer=True,
         )
 
     def upload(
@@ -244,6 +257,7 @@ class GoogleDriveCommandBuilder:
                 remote_spec(remote_path),
                 *_filter_from(filters_file),
             ],
+            transfer=True,
         )
 
     def bisync(
@@ -288,7 +302,7 @@ class GoogleDriveCommandBuilder:
             arguments += ["--check-access", "--check-filename", ACCESS_CHECK_FILE]
         if force:
             arguments.append("--force")
-        return self._spec(files, arguments, allow_force=force)
+        return self._spec(files, arguments, allow_force=force, transfer=True)
 
     def reconcile(
         self,
@@ -318,6 +332,7 @@ class GoogleDriveCommandBuilder:
             files,
             [*arguments, "--resync", "--resync-mode", RESYNC_MODE],
             allow_resync=True,
+            transfer=True,
         )
 
     @staticmethod
@@ -391,6 +406,7 @@ class GoogleDriveCommandBuilder:
         secret_environment: dict[str, Secret] | None = None,
         allow_resync: bool = False,
         allow_force: bool = False,
+        transfer: bool = False,
     ) -> ProcessSpec:
         for path in (files.config_file, files.cache_dir):
             if not path.is_absolute():
@@ -401,6 +417,9 @@ class GoogleDriveCommandBuilder:
             "--cache-dir",
             str(files.cache_dir),
             *GLOBAL_OPTIONS,
+            # Global flags may come before the command; files to copy and
+            # options after it keep their places.
+            *(TRANSFER_LOG_OPTIONS if transfer else ()),
             *arguments,
         )
         # A last line of defence: no code path here may ever emit these.

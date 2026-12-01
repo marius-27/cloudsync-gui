@@ -4,7 +4,13 @@ import re
 from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 
-from cloudsync_gui.domain.models import PreviewAction, PreviewTally, SyncPreview
+from cloudsync_gui.domain.models import (
+    PreviewAction,
+    PreviewTally,
+    SyncPreview,
+    TransferProgress,
+    TransferSummary,
+)
 
 _AUTHENTICATION_MARKERS = (
     "config reconnect",
@@ -305,3 +311,153 @@ def access_failure(text: str) -> AccessFailure | None:
             side_empty=True,
         )
     return None
+
+
+_COPIED = re.compile(r": Copied \((?:new|replaced existing)\)\s*$")
+_DELETED = re.compile(r": Deleted\s*$")
+_BACKED_UP = re.compile(r": Moved into backup dir\s*$")
+"""bisync with ``--backup-dir1``: a local file deleted because it was
+deleted online is moved aside instead (seen with v1.76.0)."""
+_BYTES = re.compile(
+    r"^Transferred:\s+(?P<done>[\d.]+) (?P<unit>[KMGTP]?i?B) / [\d.]+ [KMGTP]?i?B,"
+)
+_UNITS = {"B": 1, "KiB": 1024, "MiB": 1024**2, "GiB": 1024**3, "TiB": 1024**4}
+
+
+class TransferReader:
+    """Counts what a real run of rclone v1.76.0 did, from its ``-v`` lines.
+
+    ``towards`` is where copies go for a one-way run (``"local"`` for a
+    download, ``"online"`` for an upload). For bisync (None), each phase
+    starts with "Do queued copies to - Path<n>" (or "copying files to -
+    Path<n>" for --resync); the copies and deletions after it happen on
+    that side. Path1 is the local folder. The statistics block gives one
+    total for all bytes copied.
+    """
+
+    def __init__(self, towards: str | None) -> None:
+        if towards not in (None, "local", "online"):
+            raise ValueError(f"Unknown direction: {towards}")
+        self._towards = towards
+        self._two_way = towards is None
+        """In one-way copies a move into the backups is a replaced file (D13),
+        not a deletion."""
+        self._counts = {"uploaded": 0, "downloaded": 0, "local": 0, "online": 0}
+        self._bytes: int | None = None
+
+    def feed(self, text: str) -> None:
+        side = _DRY_RUN_SIDE.search(text)
+        if side is not None:
+            self._towards = "local" if side["side"] == "1" else "online"
+            return
+        size = _BYTES.search(text.strip())
+        if size is not None:
+            self._bytes = round(float(size["done"]) * _UNITS.get(size["unit"], 1))
+            return
+        if self._towards is None:
+            return
+        if _COPIED.search(text):
+            key = "downloaded" if self._towards == "local" else "uploaded"
+            self._counts[key] += 1
+        elif _DELETED.search(text) or (self._two_way and _BACKED_UP.search(text)):
+            self._counts[self._towards] += 1
+
+    def result(self) -> TransferSummary:
+        return TransferSummary(
+            uploaded=self._counts["uploaded"],
+            downloaded=self._counts["downloaded"],
+            deleted_locally=self._counts["local"],
+            deleted_online=self._counts["online"],
+            bytes_transferred=self._bytes,
+        )
+
+
+_STATISTICS = (
+    "Transferred:",
+    "Checks:",
+    "Deleted:",
+    "Renamed:",
+    "Elapsed time:",
+    "Errors:",
+    "Transferring:",
+    "*",
+)
+
+
+def failure_detail(lines: tuple[str, ...]) -> str:
+    """The line of rclone's last output that best explains a failure.
+
+    With ``-v`` and statistics the last line is no longer the error: the
+    newest ERROR/CRITICAL or "Failed" line is taken, else the newest line
+    that is neither INFO nor statistics.
+    """
+    for line in reversed(lines):
+        if "ERROR" in line or "CRITICAL" in line or "Failed" in line:
+            return line.strip()
+    for line in reversed(lines):
+        text = line.strip()
+        if text and "INFO" not in text and not text.startswith(_STATISTICS):
+            if text.rstrip(":").endswith("NOTICE"):
+                continue
+            return text
+    return ""
+
+
+_PROGRESS_BYTES = re.compile(
+    r"^Transferred:\s+(?P<done>[\d.]+) (?P<done_unit>[KMGTP]?i?B) / "
+    r"(?P<total>[\d.]+) (?P<total_unit>[KMGTP]?i?B), [^,]*, "
+    r"(?P<rate>[\d.]+) (?P<rate_unit>[KMGTP]?i?B)/s, ETA (?P<eta>\S+)"
+)
+_PROGRESS_FILES = re.compile(r"^Transferred:\s+(?P<done>\d+) / (?P<total>\d+),")
+_ETA_PART = re.compile(r"(\d+(?:\.\d+)?)([dhms])")
+_ETA_SECONDS = {"d": 86400, "h": 3600, "m": 60, "s": 1}
+
+
+def _size(number: str, unit: str) -> int:
+    return round(float(number) * _UNITS.get(unit, 1))
+
+
+def _eta(text: str) -> int | None:
+    """rclone's ``1h2m3s``-style time left; None for ``-`` (unknown)."""
+    parts = _ETA_PART.findall(text)
+    if not parts or "".join(n + u for n, u in parts) != text:
+        return None
+    return round(sum(float(n) * _ETA_SECONDS[u] for n, u in parts))
+
+
+class ProgressReader:
+    """Follows rclone's statistics blocks (``--stats``) during a transfer.
+
+    Seen with v1.76.0, every interval::
+
+        Transferred:   	      672 KiB / 1.144 MiB, 57%, 383.995 KiB/s, ETA 1s
+        Checks:                 0 / 0, -, Listed 3
+        Transferred:            0 / 3, 0%
+
+    :meth:`feed` returns the progress whenever a line changed it.
+    """
+
+    def __init__(self) -> None:
+        self._progress = TransferProgress()
+
+    def feed(self, text: str) -> TransferProgress | None:
+        line = text.strip()
+        found = _PROGRESS_BYTES.search(line)
+        if found is not None:
+            self._progress = replace(
+                self._progress,
+                bytes_done=_size(found["done"], found["done_unit"]),
+                bytes_total=_size(found["total"], found["total_unit"]),
+                bytes_per_second=_size(found["rate"], found["rate_unit"]),
+                seconds_left=_eta(found["eta"]),
+            )
+            return self._progress
+        files = _PROGRESS_FILES.search(line)
+        if files is not None:
+            self._progress = replace(
+                self._progress,
+                files_done=int(files["done"]),
+                files_total=int(files["total"]),
+            )
+            return self._progress
+        return None

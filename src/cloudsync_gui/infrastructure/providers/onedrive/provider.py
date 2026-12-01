@@ -18,6 +18,8 @@ from cloudsync_gui.domain.contracts import (
     PreviewCallback,
     PreviewingProvider,
     ReconcilingProvider,
+    StorageCallback,
+    StorageReportingProvider,
 )
 from cloudsync_gui.domain.models import (
     AccountId,
@@ -27,10 +29,13 @@ from cloudsync_gui.domain.models import (
     EngineInfo,
     PreviewFailure,
     ProviderType,
+    StorageResult,
+    StorageUsage,
     SyncConflict,
     SyncDirection,
     SyncState,
     SyncStatus,
+    TransferProgress,
     paths_overlap,
 )
 from cloudsync_gui.infrastructure.background import Background, in_thread
@@ -70,10 +75,13 @@ from cloudsync_gui.infrastructure.providers.onedrive.names import (
 from cloudsync_gui.infrastructure.providers.onedrive.output import (
     DryRunReader,
     OneDriveEvent,
+    TransferCounter,
     classify_line,
+    free_space,
     is_authentication_failure,
     is_big_delete,
     is_resync_request,
+    parse_quota,
     safe_backup,
     unsupported_item_notice,
 )
@@ -82,6 +90,7 @@ from cloudsync_gui.infrastructure.providers.onedrive.remote_folders import (
 )
 from cloudsync_gui.infrastructure.providers.statuses import (
     ConflictListener,
+    ProgressListener,
     StatusBook,
     StatusListener,
 )
@@ -173,6 +182,7 @@ class OneDriveProvider(
     ForcingProvider,
     BrowsingProvider,
     CompatibilityCheckingProvider,
+    StorageReportingProvider,
 ):
     """Runs one ``onedrive --monitor`` process per account.
 
@@ -193,6 +203,7 @@ class OneDriveProvider(
         clock: Clock = utc_now,
         on_status_changed: StatusListener | None = None,
         on_conflicts: ConflictListener | None = None,
+        on_progress: ProgressListener | None = None,
         protected_folders: Sequence[Path] | None = None,
         schedule: Scheduler = qt_schedule,
         stop_grace_period: float = STOP_GRACE_PERIOD,
@@ -215,6 +226,11 @@ class OneDriveProvider(
         self._clock = clock
         self._book = StatusBook(on_status_changed)
         self._on_conflicts = on_conflicts
+        self._on_progress = on_progress
+        self._free_space: dict[AccountId, int] = {}
+        """Free space each account's latest run reported when it started."""
+        self._transfers: dict[AccountId, TransferCounter] = {}
+        """What each running client reported doing in its current cycle."""
         self._detection: ClientDetection | None = None
         self._processes: dict[AccountId, ProcessHandle] = {}
         self._sign_in_lost: set[AccountId] = set()
@@ -295,6 +311,55 @@ class OneDriveProvider(
             account,
             lambda builder, confdir: builder.sync_once(confdir, force=True),
         )
+
+    def fetch_storage(self, account: CloudAccount, on_result: StorageCallback) -> None:
+        """The account's storage figures (``--display-quota``), without blocking.
+
+        The client refuses a second process on an account while one runs (its
+        database is locked), so meanwhile only the free space the run reported
+        when it started is given.
+        """
+        if account.id in self._processes:
+            free = self._free_space.get(account.id)
+            on_result(
+                StorageResult(StorageUsage(free=free))
+                if free is not None
+                else StorageResult(
+                    None, "OneDrive reports its storage when a run starts."
+                )
+            )
+            return
+        detection = self._detection_result()
+        if detection.executable is None or not detection.info.usable:
+            on_result(
+                StorageResult(None, "The OneDrive client is missing or unsupported.")
+            )
+            return
+        config_dir = self._config_store.config_dir(account.id)
+        if not (config_dir / TOKEN_FILE_NAME).exists():
+            on_result(
+                StorageResult(
+                    None, "This account is not signed in yet.", sign_in_required=True
+                )
+            )
+            return
+        stdout: list[str] = []
+
+        def collect(line: OutputLine) -> None:
+            stdout.append(line.text)
+
+        def finished(result: ProcessResult) -> None:
+            if any(map(is_authentication_failure, stdout)):
+                on_result(StorageResult(None, SIGN_IN_EXPIRED, sign_in_required=True))
+                return
+            try:
+                on_result(StorageResult(parse_quota("\n".join(stdout))))
+            except ValueError as error:
+                details = result.error_output[-1] if result.error_output else ""
+                on_result(StorageResult(None, f"{error} {details}".strip()))
+
+        spec = OneDriveCommandBuilder(detection.executable).display_quota(config_dir)
+        self._runner.start(spec, on_output=collect, on_finished=finished)
 
     def list_folders(
         self,
@@ -401,6 +466,8 @@ class OneDriveProvider(
         self._book.set(
             replace(status.transition_to(SyncState.STARTING), warning_message=None)
         )
+        # A run that failed may have left counts behind: they are not this run's.
+        self._transfers.pop(account.id, None)
 
         prepared = self._prepare(account, reconcile=reconcile)
         if isinstance(prepared, _Refusal):
@@ -530,6 +597,13 @@ class OneDriveProvider(
         if is_big_delete(line.text):
             self._stopped_at_limit.add(account_id)
         self._report_conflict(account_id, line.text)
+        free = free_space(line.text)
+        if free is not None:
+            self._free_space[account_id] = free
+        counter = self._transfers.setdefault(account_id, TransferCounter())
+        if counter.feed(line.text) and self._on_progress is not None:
+            # The client reports no sizes: only how many items are done.
+            self._on_progress(account_id, TransferProgress(files_done=counter.done))
         event = classify_line(line.text)
         status = self._book.find(account_id)
         notice = unsupported_item_notice(line.text)
@@ -554,11 +628,11 @@ class OneDriveProvider(
             self._in_cycle.discard(account_id)
             self._cancel_quiet_timer(account_id)
             if status.state is SyncState.SYNCING:
-                self._book.set(status.finish_sync(self._clock()))
+                self._book.set(self._finished_cycle(account_id, status))
             elif status.state is SyncState.STARTING:
                 # The start message can be missed; the completion still counts.
                 syncing = status.transition_to(SyncState.SYNCING)
-                self._book.set(syncing.finish_sync(self._clock()))
+                self._book.set(self._finished_cycle(account_id, syncing))
         elif event is OneDriveEvent.ACTIVITY:
             if status.state in (SyncState.IDLE, SyncState.STARTING):
                 self._book.set(status.transition_to(SyncState.SYNCING))
@@ -636,9 +710,19 @@ class OneDriveProvider(
                 and status.state is SyncState.SYNCING
                 and account_id not in self._in_cycle
             ):
-                self._book.set(status.finish_sync(self._clock()))
+                self._book.set(self._finished_cycle(account_id, status))
 
         self._quiet_timers[account_id] = self._schedule(QUIET_PERIOD, quiet)
+
+    def _finished_cycle(self, account_id: AccountId, status: SyncStatus) -> SyncStatus:
+        """``status`` after a completed cycle, with what the cycle did."""
+        counter = self._transfers.get(account_id)
+        finished = status.finish_sync(self._clock())
+        if self._on_progress is not None:
+            self._on_progress(account_id, None)
+        if counter is None:
+            return finished
+        return replace(finished, last_transfers=counter.take())
 
     def _cancel_quiet_timer(self, account_id: AccountId) -> None:
         cancel = self._quiet_timers.pop(account_id, None)
@@ -647,6 +731,8 @@ class OneDriveProvider(
 
     def _on_finished(self, account_id: AccountId, result: ProcessResult) -> None:
         self._processes.pop(account_id, None)
+        if self._on_progress is not None:
+            self._on_progress(account_id, None)
         self._cancel_quiet_timer(account_id)
         self._in_cycle.discard(account_id)
         lock = self._locks.pop(account_id, None)
@@ -668,12 +754,19 @@ class OneDriveProvider(
             # The refusal counts even if the client exited with 0.
             result.succeeded and not stopped_at_limit
         ):
-            # The process is gone either way; keep only the last sync time.
+            # The process is gone either way; keep only the last sync time
+            # and what the last cycle did (or the unfinished one, if stopped).
+            counter = self._transfers.pop(account_id, None)
             self._book.set(
                 SyncStatus(
                     account_id=account_id,
                     last_sync_at=status.last_sync_at,
                     warning_message=status.warning_message,
+                    last_transfers=(
+                        counter.take()
+                        if counter is not None and counter.counted
+                        else status.last_transfers
+                    ),
                 )
             )
             return

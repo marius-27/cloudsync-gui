@@ -117,5 +117,5 @@ def test_shows_nonfatal_warning(
     card.set_status(
         SyncStatus(account_id=onedrive_account.id, warning_message="Document skipped")
     )
-    assert not card.error_label.isHidden()
-    assert card.error_label.text() == "Document skipped"
+    assert not card.warning_label.isHidden()
+    assert card.warning_label.text() == "Document skipped"

@@ -3,17 +3,23 @@
 from html import escape
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication
+from PySide6.QtCore import QCoreApplication, QLocale
 
 from cloudsync_gui.domain.models import (
+    AccountStorage,
+    CloudAccount,
     CompatibilityProblem,
     CompatibilityReport,
     FolderIssue,
     PreviewAction,
     ProviderType,
+    SyncDirection,
     SyncPreview,
     SyncState,
     SyncStatus,
+    TransferProgress,
+    TransferSummary,
+    has_continuous_mode,
 )
 
 _CONTEXT = "labels"
@@ -262,3 +268,165 @@ def compatibility_scope(provider: ProviderType) -> str:
         ),
     }
     return texts[provider]
+
+
+def mode_label(account: CloudAccount) -> str:
+    """How the account synchronizes, in a few words, for its card."""
+
+    def tr(text: str) -> str:
+        return QCoreApplication.translate(_CONTEXT, text)
+
+    target = account.sync_target
+    direction = {
+        SyncDirection.BIDIRECTIONAL: tr("Two-way"),
+        SyncDirection.DOWNLOAD_ONLY: tr("Download only"),
+        SyncDirection.UPLOAD_ONLY: tr("Upload only"),
+    }[target.direction]
+    minutes = max(1, round(target.interval_seconds / 60))
+    if has_continuous_mode(account.provider):
+        schedule = tr("continuous; checks online every {minutes} min").format(
+            minutes=minutes
+        )
+    else:
+        schedule = tr("every {minutes} min and after local changes").format(
+            minutes=minutes
+        )
+    return f"{direction} · {schedule}"
+
+
+def attention_label(status: SyncStatus) -> str | None:
+    """The button that fixes what stopped the account, if anything can."""
+
+    def tr(text: str) -> str:
+        return QCoreApplication.translate(_CONTEXT, text)
+
+    if status.sign_in_required:
+        return tr("Sign In…")
+    if status.reconciliation_required:
+        return tr("Review First Synchronization…")
+    if status.deletion_limit_exceeded:
+        return tr("Review Deletions…")
+    return None
+
+
+def data_size(size: int) -> str:
+    """``size`` bytes as people read it (e.g. 5.38 KiB), in the user's locale."""
+    return QLocale().formattedDataSize(size)
+
+
+def transfers_label(summary: TransferSummary) -> str:
+    """What the last run did, in one line, for an account's card."""
+
+    def tr(text: str) -> str:
+        return QCoreApplication.translate(_CONTEXT, text)
+
+    if summary.is_empty:
+        return tr("Last run: nothing to change")
+    parts = [
+        text.format(count=count)
+        for count, text in (
+            (summary.uploaded, tr("{count} uploaded")),
+            (summary.downloaded, tr("{count} downloaded")),
+            (summary.deleted_locally, tr("{count} deleted here")),
+            (summary.deleted_online, tr("{count} deleted online")),
+        )
+        if count
+    ]
+    if summary.bytes_transferred:
+        parts.append(data_size(summary.bytes_transferred))
+    return tr("Last run: {parts}").format(parts=" · ".join(parts))
+
+
+def duration(seconds: int) -> str:
+    """A rough time left: ``45 s``, ``3 min``, ``2 h 5 min``."""
+
+    def tr(text: str) -> str:
+        return QCoreApplication.translate(_CONTEXT, text)
+
+    if seconds < 60:
+        return tr("{n} s").format(n=seconds)
+    minutes = round(seconds / 60)
+    if minutes < 60:
+        return tr("{n} min").format(n=minutes)
+    hours, minutes = divmod(minutes, 60)
+    return tr("{h} h {m} min").format(h=hours, m=minutes)
+
+
+def progress_label(progress: TransferProgress) -> str:
+    """How far a running transfer is, with whatever the engine reported."""
+
+    def tr(text: str) -> str:
+        return QCoreApplication.translate(_CONTEXT, text)
+
+    parts: list[str] = []
+    if progress.bytes_total and progress.bytes_done is not None:
+        parts.append(
+            tr("{done} of {total}").format(
+                done=data_size(progress.bytes_done),
+                total=data_size(progress.bytes_total),
+            )
+        )
+        if progress.bytes_per_second:
+            parts.append(
+                tr("{rate}/s").format(rate=data_size(progress.bytes_per_second))
+            )
+        if progress.seconds_left is not None:
+            parts.append(
+                tr("about {time} left").format(time=duration(progress.seconds_left))
+            )
+    elif progress.files_total and progress.files_done is not None:
+        parts.append(
+            tr("{done} of {total} file(s)").format(
+                done=progress.files_done, total=progress.files_total
+            )
+        )
+    elif progress.files_done:
+        parts.append(tr("{n} item(s) done so far").format(n=progress.files_done))
+    return " · ".join(parts) or tr("Working…")
+
+
+def local_storage_label(storage: AccountStorage) -> str | None:
+    """The local folder's size and the disk's free space, for the card."""
+
+    def tr(text: str) -> str:
+        return QCoreApplication.translate(_CONTEXT, text)
+
+    if storage.local is not None:
+        local = storage.local
+        text = tr("On this computer: {used} in {files} file(s) · {free} free on disk")
+        return text.format(
+            used=data_size(local.used), files=local.files, free=data_size(local.free)
+        )
+    if storage.local_error is not None:
+        return tr("On this computer: cannot be measured ({error})").format(
+            error=storage.local_error
+        )
+    return None
+
+
+def cloud_storage_label(storage: AccountStorage) -> str | None:
+    """What the service says about the account's space, for the card."""
+
+    def tr(text: str) -> str:
+        return QCoreApplication.translate(_CONTEXT, text)
+
+    result = storage.cloud
+    if result is None:
+        return None
+    if result.usage is None:
+        return tr("Online: {reason}").format(reason=result.error or tr("not reported"))
+    usage = result.usage
+    parts: list[str] = []
+    if usage.used is not None and usage.total is not None:
+        parts.append(
+            tr("{used} of {total} used").format(
+                used=data_size(usage.used), total=data_size(usage.total)
+            )
+        )
+    elif usage.used is not None:
+        parts.append(tr("{used} used").format(used=data_size(usage.used)))
+    if usage.free is not None:
+        parts.append(tr("{free} free").format(free=data_size(usage.free)))
+    if not parts:
+        return tr("Online: not reported")
+    return tr("Online: {parts}").format(parts=" · ".join(parts))

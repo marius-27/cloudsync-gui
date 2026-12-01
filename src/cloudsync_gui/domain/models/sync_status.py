@@ -10,6 +10,7 @@ from cloudsync_gui.domain.errors import (
     InvalidStateTransitionError,
 )
 from cloudsync_gui.domain.models.account import AccountId
+from cloudsync_gui.domain.models.transfers import TransferSummary
 
 
 class SyncState(StrEnum):
@@ -65,6 +66,9 @@ class SyncStatus:
     """Two-way synchronization needs a first, full comparison of both sides
     (an initial reconciliation, ``rclone bisync --resync``) that only runs
     once the user has confirmed it. Only an error state can require it."""
+    last_transfers: TransferSummary | None = None
+    """What the most recent run carried and deleted, once one has ended;
+    None before any (or for an engine that does not report it)."""
     deletion_limit_exceeded: bool = False
     """The run stopped without deleting anything because it would have
     deleted more than the account's deletion limit (FR-07). Only a single

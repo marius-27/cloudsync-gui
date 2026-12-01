@@ -1,7 +1,6 @@
 """Reads ``rclone about --json`` output."""
 
 import json
-from dataclasses import dataclass
 
 from cloudsync_gui.domain.models import StorageUsage
 
@@ -34,16 +33,6 @@ def parse_about_json(text: str) -> StorageUsage:
             raise ValueError(f"rclone about returned a non-integer {field}: {value!r}")
         values[field] = value
     return StorageUsage(**values)
-
-
-@dataclass(frozen=True, slots=True)
-class StorageResult:
-    """The outcome of asking for an account's storage usage."""
-
-    usage: StorageUsage | None
-    error: str | None = None
-    sign_in_required: bool = False
-    """The account's Google sign-in is missing, expired or revoked."""
 
 
 def parse_folder_list_json(text: str) -> tuple[str, ...]:

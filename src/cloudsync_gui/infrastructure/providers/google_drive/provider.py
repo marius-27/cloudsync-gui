@@ -18,6 +18,8 @@ from cloudsync_gui.domain.contracts import (
     PreviewCallback,
     PreviewingProvider,
     ReconcilingProvider,
+    StorageCallback,
+    StorageReportingProvider,
 )
 from cloudsync_gui.domain.models import (
     AccountId,
@@ -29,6 +31,7 @@ from cloudsync_gui.domain.models import (
     OAuthClient,
     PreviewFailure,
     ProviderType,
+    StorageResult,
     SyncConflict,
     SyncDirection,
     SyncState,
@@ -107,8 +110,11 @@ from cloudsync_gui.infrastructure.providers.google_drive.output import (
     BisyncConflictReader,
     DryRunReader,
     MassDeletion,
+    ProgressReader,
+    TransferReader,
     access_failure,
     duplicate_notice,
+    failure_detail,
     is_authentication_failure,
     lock_found,
     mass_deletion,
@@ -116,18 +122,17 @@ from cloudsync_gui.infrastructure.providers.google_drive.output import (
     unexportable_document_type,
 )
 from cloudsync_gui.infrastructure.providers.google_drive.storage import (
-    StorageResult,
     parse_about_json,
     parse_folder_list_json,
 )
 from cloudsync_gui.infrastructure.providers.statuses import (
     ConflictListener,
+    ProgressListener,
     StatusBook,
     StatusListener,
 )
 
 type Detector = Callable[[], RcloneDetection]
-type StorageCallback = Callable[[StorageResult], None]
 type Clock = Callable[[], datetime]
 
 _log = logging.getLogger(__name__)
@@ -331,6 +336,9 @@ class _Run:
     carries_check_file: bool = False
     unexportable_type: str | None = None
     duplicate_path: str | None = None
+    transfers: TransferReader = field(default_factory=lambda: TransferReader(None))
+    progress: ProgressReader = field(default_factory=ProgressReader)
+    """What the run carried and deleted (stage 16)."""
     conflicts: BisyncConflictReader = field(
         default_factory=lambda: BisyncConflictReader(CONFLICT_SUFFIX)
     )
@@ -342,6 +350,7 @@ class GoogleDriveProvider(
     ForcingProvider,
     BrowsingProvider,
     CompatibilityCheckingProvider,
+    StorageReportingProvider,
 ):
     """Runs rclone for Google Drive accounts.
 
@@ -364,6 +373,7 @@ class GoogleDriveProvider(
         detect: Detector = detect_rclone,
         on_status_changed: StatusListener | None = None,
         on_conflicts: ConflictListener | None = None,
+        on_progress: ProgressListener | None = None,
         clock: Clock = utc_now,
         backup_root: Path | None = None,
         protected_folders: Sequence[Path] | None = None,
@@ -377,6 +387,7 @@ class GoogleDriveProvider(
         self._detection: RcloneDetection | None = None
         self._book = StatusBook(on_status_changed)
         self._on_conflicts = on_conflicts
+        self._on_progress = on_progress
         self._clock = clock
         self._backup_root = backup_root or default_backup_root()
         self._protected_folders = (
@@ -464,7 +475,7 @@ class GoogleDriveProvider(
             if result.succeeded:
                 on_done(reader.result())
                 return
-            details = result.error_output[-1] if result.error_output else ""
+            details = failure_detail(result.error_output)
             on_done(PreviewFailure(f"The dry run did not complete. {details}".strip()))
 
         _log.info(
@@ -542,6 +553,9 @@ class GoogleDriveProvider(
             prepared.sign_in,
             filters=prepared.filters,
             carries_check_file=prepared.carries_check_file,
+            transfers=TransferReader(
+                {DOWNLOAD: "local", UPLOAD: "online"}.get(operation)
+            ),
         )
 
     def _refuse(self, account: CloudAccount, refusal: _Refusal) -> None:
@@ -802,6 +816,10 @@ class GoogleDriveProvider(
         if duplicate is not None and run.duplicate_path is None:
             run.duplicate_path = duplicate
         run.conflicts.feed(line.text)
+        run.transfers.feed(line.text)
+        progress = run.progress.feed(line.text)
+        if progress is not None and self._on_progress is not None:
+            self._on_progress(account_id, progress)
         if needs_resync(line.text):
             run.state_lost = True
         if lock_found(line.text):
@@ -816,6 +834,8 @@ class GoogleDriveProvider(
             run.lock.release()
             # Whatever the outcome: the versions may already be renamed.
             self._report_conflicts(account_id, run)
+            if self._on_progress is not None:
+                self._on_progress(account_id, None)
         status = self._book.get(account_id)
 
         if result.succeeded:
@@ -882,7 +902,10 @@ class GoogleDriveProvider(
             warning = " ".join(warnings) or None
             self._book.set(
                 SyncStatus(
-                    account_id=account_id, last_sync_at=now, warning_message=warning
+                    account_id=account_id,
+                    last_sync_at=now,
+                    warning_message=warning,
+                    last_transfers=None if run is None else run.transfers.result(),
                 )
             )
             return
@@ -900,6 +923,9 @@ class GoogleDriveProvider(
                     account_id=account_id,
                     last_sync_at=status.last_sync_at,
                     warning_message=warning,
+                    last_transfers=(
+                        status.last_transfers if run is None else run.transfers.result()
+                    ),
                 )
             )
             return
@@ -1039,7 +1065,7 @@ class GoogleDriveProvider(
                 result.exit_code or 0,
                 f"The {{operation}} failed (rclone exit code {result.exit_code}).",
             ).format(operation=operation.name, done=operation.done, missing=missing)
-        details = result.error_output[-1] if result.error_output else None
+        details = failure_detail(result.error_output) or None
         return f"{reason} {details}" if details else reason
 
     def list_folders(

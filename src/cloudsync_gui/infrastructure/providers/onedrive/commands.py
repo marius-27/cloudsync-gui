@@ -83,6 +83,11 @@ class OneDriveCommandBuilder:
         """Read-only check of whether local and online data are in sync."""
         return self._spec(config_dir, ["--display-sync-status"])
 
+    def display_quota(self, config_dir: Path) -> ProcessSpec:
+        """The account's storage figures. Changes nothing; refused by the
+        client (its database is locked) while another of its runs is going."""
+        return self._spec(config_dir, ["--display-quota"])
+
     def display_config(self, config_dir: Path) -> ProcessSpec:
         """Show the configuration the client will use. Changes nothing."""
         return self._spec(config_dir, ["--display-config"])

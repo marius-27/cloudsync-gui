@@ -14,6 +14,8 @@ from cloudsync_gui.domain.contracts.cloud_provider import (
     PreviewCallback,
     PreviewingProvider,
     ReconcilingProvider,
+    StorageCallback,
+    StorageReportingProvider,
 )
 from cloudsync_gui.domain.contracts.conflicts import ConflictResolver, ConflictStore
 from cloudsync_gui.domain.contracts.credential_store import (
@@ -43,4 +45,6 @@ __all__ = [
     "PreviewCallback",
     "PreviewingProvider",
     "ReconcilingProvider",
+    "StorageCallback",
+    "StorageReportingProvider",
 ]

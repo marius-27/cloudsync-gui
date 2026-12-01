@@ -11,7 +11,13 @@ import re
 from dataclasses import dataclass
 from enum import StrEnum
 
-from cloudsync_gui.domain.models import PreviewAction, PreviewTally, SyncPreview
+from cloudsync_gui.domain.models import (
+    PreviewAction,
+    PreviewTally,
+    StorageUsage,
+    SyncPreview,
+    TransferSummary,
+)
 
 
 class OneDriveEvent(StrEnum):
@@ -196,3 +202,97 @@ class DryRunReader:
 
     def result(self) -> SyncPreview:
         return self._tally.result()
+
+
+_TRANSFERS: tuple[tuple[str, str, str], ...] = (
+    ("Uploading new file: ", " ... done", "uploaded"),
+    ("Uploading modified file: ", " ... done", "uploaded"),
+    ("Downloading file: ", " ... done", "downloaded"),
+    ("Deleting local file: ", "", "deleted_locally"),
+    ("Deleting local directory: ", "", "deleted_locally"),
+    ("Deleting item from Microsoft OneDrive: ", "", "deleted_online"),
+    ("Deleting online file from Microsoft OneDrive: ", "", "deleted_online"),
+    ("Deleting online folder from Microsoft OneDrive: ", "", "deleted_online"),
+)
+"""Client v2.5.12 (src/sync.d), printed without ``--verbose``: a transfer as
+one line ending "... done" (or "... failed!", not counted), a deletion as
+it is made."""
+
+
+class TransferCounter:
+    """Counts what the client reports doing, until :meth:`take` is called.
+
+    The client does not report sizes, so no byte total is kept.
+    """
+
+    def __init__(self) -> None:
+        self._counts = dict.fromkeys(
+            ("uploaded", "downloaded", "deleted_locally", "deleted_online"), 0
+        )
+
+    def feed(self, text: str) -> bool:
+        """Count the line if it reports a finished transfer or deletion."""
+        if text.startswith("DRY-RUN"):
+            return False
+        for prefix, ending, key in _TRANSFERS:
+            if prefix in text and text.rstrip().endswith(ending):
+                self._counts[key] += 1
+                return True
+        return False
+
+    @property
+    def done(self) -> int:
+        """Files and folders handled so far in this cycle."""
+        return sum(self._counts.values())
+
+    @property
+    def counted(self) -> bool:
+        return any(self._counts.values())
+
+    def take(self) -> TransferSummary:
+        """What was counted since the last call; counting starts again."""
+        summary = TransferSummary(**self._counts)
+        self._counts = dict.fromkeys(self._counts, 0)
+        return summary
+
+
+_QUOTA_LINE = re.compile(
+    r"^(?P<name>Deleted|Remaining|Total|Used):\s+.*\((?P<bytes>\d+) bytes\)\s*$"
+)
+_QUOTA_FIELDS = {
+    "Total": "total",
+    "Used": "used",
+    "Remaining": "free",
+    "Deleted": "trashed",
+}
+
+
+def parse_quota(text: str) -> StorageUsage:
+    """``onedrive --display-quota`` output (client v2.5.12, src/sync.d)::
+
+        Deleted:   0.12 GB (123456 bytes)
+        Remaining: 1012.3 GB (1086999999999 bytes)
+        Total:     1024 GB (1099511627776 bytes)
+        Used:      11.6 GB (12345678901 bytes)
+
+    Raises:
+        ValueError: No figure was found (e.g. "quota information is being
+            restricted for this Drive ID").
+    """
+    values: dict[str, int] = {}
+    for line in text.splitlines():
+        found = _QUOTA_LINE.match(line.strip())
+        if found is not None:
+            values[_QUOTA_FIELDS[found["name"]]] = int(found["bytes"])
+    if not values:
+        raise ValueError("OneDrive did not report any storage figure.")
+    return StorageUsage(**values)
+
+
+_FREE_SPACE = re.compile(r"Remaining Free Space:\s+.*\((?P<bytes>\d+) bytes\)")
+
+
+def free_space(text: str) -> int | None:
+    """The free space a run reports when it starts (``--verbose``), if any."""
+    found = _FREE_SPACE.search(text)
+    return int(found["bytes"]) if found else None

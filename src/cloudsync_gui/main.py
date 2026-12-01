@@ -25,6 +25,7 @@ from cloudsync_gui.application.accounts.conflict_policy_change import (
     ConflictPolicyChange,
 )
 from cloudsync_gui.application.accounts.google_export_change import GoogleExportChange
+from cloudsync_gui.application.accounts.observed import ObservedAccountRepository
 from cloudsync_gui.application.conflicts import ConflictCenter
 from cloudsync_gui.application.errors import (
     ApplicationError,
@@ -34,11 +35,13 @@ from cloudsync_gui.application.errors import (
 from cloudsync_gui.application.safety import EmptyFolderGuard
 from cloudsync_gui.application.scheduling import PeriodicScheduler
 from cloudsync_gui.application.selection import FolderBrowsing, SelectionChange
+from cloudsync_gui.application.storage import StorageOverview
 from cloudsync_gui.application.synchronization import SyncService
 from cloudsync_gui.domain.models import (
     MAX_PARALLEL_RUNS,
     AccountId,
     AccountProfile,
+    AccountStorage,
     CloudAccount,
     CompatibilityFailure,
     ConflictChoice,
@@ -52,8 +55,10 @@ from cloudsync_gui.domain.models import (
     SyncDirection,
     SyncState,
     SyncStatus,
+    TransferProgress,
     has_continuous_mode,
 )
+from cloudsync_gui.infrastructure.background import in_thread
 from cloudsync_gui.infrastructure.conflict_files import LocalConflictResolver
 from cloudsync_gui.infrastructure.credentials import KeyringCredentialStore
 from cloudsync_gui.infrastructure.folders import (
@@ -64,6 +69,7 @@ from cloudsync_gui.infrastructure.folders import (
     standard_folder_rules,
 )
 from cloudsync_gui.infrastructure.local_folders import list_local_folders
+from cloudsync_gui.infrastructure.local_usage import measure_local
 from cloudsync_gui.infrastructure.locations import (
     application_directories,
     folders_overlap,
@@ -153,7 +159,14 @@ def main() -> int:
     if insecure_location is not None:
         log.warning("Settings are not private: %s", insecure_location)
 
-    accounts = TomlAccountRepository()
+    # Every saved change reaches the dashboard (FR-05), from wherever made.
+    accounts_changed: list[Callable[[], None]] = []
+
+    def account_saved() -> None:
+        for listener in accounts_changed:
+            listener()
+
+    accounts = ObservedAccountRepository(TomlAccountRepository(), account_saved)
     # Copies of the settings, taken before every risky change (D22).
     config_backups = ConfigBackupStore()
     runner = QtProcessRunner()
@@ -187,6 +200,15 @@ def main() -> int:
         for listener in conflict_listeners:
             listener(conflicts)
 
+    # How far running transfers are, for the dashboard's cards.
+    progress_listeners: list[Callable[[AccountId, TransferProgress | None], None]] = []
+
+    def progress_reported(
+        account_id: AccountId, progress: TransferProgress | None
+    ) -> None:
+        for listener in progress_listeners:
+            listener(account_id, progress)
+
     providers = ProviderFactory()
     providers.register(
         ProviderType.ONEDRIVE,
@@ -195,6 +217,7 @@ def main() -> int:
             onedrive_configs,
             on_status_changed=status_changed,
             on_conflicts=conflicts_reported,
+            on_progress=progress_reported,
         ),
     )
     providers.register(
@@ -204,6 +227,7 @@ def main() -> int:
             rclone_configs,
             on_status_changed=status_changed,
             on_conflicts=conflicts_reported,
+            on_progress=progress_reported,
         ),
     )
     # Places no synchronized folder may be in (settings, keys, the system's
@@ -313,7 +337,28 @@ def main() -> int:
         browse_folders=lambda profile: (
             lambda folder, on_done: browsing.list_both(profile.account, folder, on_done)
         ),
+        status_of=lambda profile: sync.status(profile.account),
     )
+    accounts_changed.append(window.refresh_dashboard)
+
+    # Space each account takes here and in the cloud (FR-05), measured at
+    # start, after each run, and for an account just added.
+    storage = StorageOverview(
+        providers.get,
+        measure_local=measure_local,
+        background=in_thread,
+        clock=lambda: datetime.now(UTC),
+        account_of=saved_account,
+        on_changed=window.show_storage,
+    )
+    status_listeners.append(storage.on_status)
+
+    def measure_new_accounts() -> None:
+        for profile in list_accounts():
+            if storage.known(profile.id) == AccountStorage():
+                storage.refresh(profile.account, force_cloud=True)
+
+    accounts_changed.append(measure_new_accounts)
 
     def save_account(profile: AccountProfile, client: OAuthClient | None) -> None:
         folder = profile.account.sync_target.local_path
@@ -668,6 +713,8 @@ def main() -> int:
                 scheduler.enable(profile.account, wait_turn=True)
 
     status_listeners.append(show_status)
+    status_listeners.append(window.show_status)
+    progress_listeners.append(window.show_progress)
 
     asked_to_sign_in: set[AccountId] = set()
 
@@ -834,6 +881,17 @@ def main() -> int:
         if profile is not None:
             start_sync(profile)
 
+    def attend(profile: AccountProfile) -> None:
+        """Ask again what a stopped account needs (its card's button)."""
+        status = sync.status(profile.account)
+        for asked in (asked_to_sign_in, asked_to_reconcile, asked_past_limit):
+            asked.discard(profile.id)
+        offer_sign_in(status)
+        offer_reconciliation(status)
+        offer_deletion_past_limit(status)
+
+    window.attention_requested.connect(attend)
+
     # Engines report from inside process callbacks: ask from the event loop
     # instead, never from the middle of one.
     status_listeners.append(
@@ -870,6 +928,8 @@ def main() -> int:
         lambda profile: sign_in(profile, renew=True)
     )
     window.show()
+    for profile in list_accounts():
+        storage.refresh(profile.account, force_cloud=True)
 
     if insecure_location is not None:
         QMessageBox.warning(

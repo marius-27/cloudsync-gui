@@ -1,5 +1,6 @@
 """Google Drive support through rclone."""
 
+from cloudsync_gui.domain.models import StorageResult
 from cloudsync_gui.infrastructure.providers.google_drive.authorization import (
     GoogleDriveAuthorization,
     parse_token,
@@ -70,7 +71,6 @@ from cloudsync_gui.infrastructure.providers.google_drive.provider import (
     settings_for,
 )
 from cloudsync_gui.infrastructure.providers.google_drive.storage import (
-    StorageResult,
     parse_about_json,
 )
 

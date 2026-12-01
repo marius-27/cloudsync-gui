@@ -3,8 +3,14 @@
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Signal, SignalInstance
-from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QKeySequence
+from PySide6.QtCore import QSize, QTimer, QUrl, Signal, SignalInstance
+from PySide6.QtGui import (
+    QAction,
+    QActionGroup,
+    QCloseEvent,
+    QDesktopServices,
+    QKeySequence,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -23,11 +29,16 @@ from cloudsync_gui.application.accounts import (
     AuthorizationSession,
 )
 from cloudsync_gui.domain.models import (
+    AccountId,
     AccountProfile,
+    AccountStorage,
     ConflictPolicy,
     FolderChecker,
     GoogleExportFormat,
     ProviderType,
+    SyncStatus,
+    TransferProgress,
+    needs_the_user,
     supports_conflict_policy,
     supports_selection,
 )
@@ -48,6 +59,7 @@ from cloudsync_gui.presentation.dialogs.provider_limitations_dialog import (
 )
 from cloudsync_gui.presentation.labels import provider_label
 from cloudsync_gui.presentation.themes import Theme, apply_theme
+from cloudsync_gui.presentation.views.dashboard import DashboardPage
 from cloudsync_gui.presentation.views.pages import Page, PlaceholderPage
 
 DEFAULT_SIZE = QSize(960, 640)
@@ -84,6 +96,8 @@ class MainWindow(QMainWindow):
     google_export_change_requested = Signal(object, object)
     conflict_policy_change_requested = Signal(object, object)
     """(AccountProfile, ConflictPolicy) chosen in the menu (D33)."""
+    attention_requested = Signal(object)
+    """The AccountProfile whose stopped state the user wants to fix."""
     conflicts_requested = Signal()
     """The user wants to see the conflicts (FR-08)."""
     compatibility_check_requested = Signal(object)
@@ -109,8 +123,12 @@ class MainWindow(QMainWindow):
         stoppable_accounts: Callable[[], list[AccountProfile]] | None = None,
         manage_access_urls: Mapping[ProviderType, str] | None = None,
         browse_folders: Callable[[AccountProfile], ListFolders] | None = None,
+        status_of: Callable[[AccountProfile], SyncStatus] | None = None,
     ) -> None:
         super().__init__(parent)
+        self._status_of = status_of or (
+            lambda profile: SyncStatus(account_id=profile.id)
+        )
         self._browse_folders = browse_folders
         self._list_accounts = list_accounts
         self._protected_folders = tuple(protected_folders)
@@ -758,11 +776,30 @@ class MainWindow(QMainWindow):
                 self.tr("Application settings will appear here."),
             ),
         }
+        self.dashboard = DashboardPage()
+        self.dashboard.start_requested.connect(self.start_sync_requested)
+        self.dashboard.stop_requested.connect(self.stop_sync_requested)
+        self.dashboard.open_folder_requested.connect(self.open_local_folder)
+        self.dashboard.attention_requested.connect(self.attention_requested)
+        self.dashboard.start_all_requested.connect(self.start_all)
+        self.dashboard.sync_all_requested.connect(self.sync_all_now)
+        self.dashboard.stop_all_requested.connect(self.stop_all)
+        for signal in (
+            self.start_sync_requested,
+            self.sync_now_requested,
+            self.stop_sync_requested,
+        ):
+            signal.connect(
+                lambda _: QTimer.singleShot(0, self._refresh_global_controls)
+            )
         for page in Page:
             title, message = entries[page]
             item = QListWidgetItem(title, self.sidebar)
             item.setSizeHint(QSize(0, SIDEBAR_ITEM_HEIGHT))
-            self.pages.addWidget(PlaceholderPage(message))
+            self.pages.addWidget(
+                self.dashboard if page is Page.DASHBOARD else PlaceholderPage(message)
+            )
+        self.refresh_dashboard()
 
         self.sidebar.setObjectName("navigationSidebar")
         self.sidebar.setFixedWidth(SIDEBAR_WIDTH)
@@ -775,6 +812,71 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.sidebar)
         layout.addWidget(self.pages, stretch=1)
         self.setCentralWidget(container)
+
+    def refresh_dashboard(self) -> None:
+        """Show the accounts as they are saved now (FR-05)."""
+        self.dashboard.show_accounts(self._list_accounts(), self._status_of)
+        self._refresh_global_controls()
+
+    def show_status(self, status: SyncStatus) -> None:
+        """An engine reported a new status for one account."""
+        self.dashboard.show_status(status)
+        QTimer.singleShot(0, self._refresh_global_controls)
+
+    def _refresh_global_controls(self) -> None:
+        profiles = self._list_accounts()
+        stoppable = {p.id for p in self._stoppable_accounts()}
+        eligible = [p for p in profiles if not needs_the_user(self._status_of(p))]
+        self.dashboard.set_global_controls(
+            can_start=any(
+                p.id not in stoppable and not self._status_of(p).is_active
+                for p in eligible
+            ),
+            can_sync=any(not self._status_of(p).is_active for p in eligible),
+            can_stop=bool(stoppable),
+        )
+
+    def start_all(self) -> None:
+        for profile in self._list_accounts():
+            if profile.id not in {p.id for p in self._stoppable_accounts()}:
+                status = self._status_of(profile)
+                if not status.is_active and not needs_the_user(status):
+                    self.start_sync_requested.emit(profile)
+        self._refresh_global_controls()
+
+    def sync_all_now(self) -> None:
+        for profile in self._list_accounts():
+            status = self._status_of(profile)
+            if not status.is_active and not needs_the_user(status):
+                self.sync_now_requested.emit(profile)
+        self._refresh_global_controls()
+
+    def stop_all(self) -> None:
+        for profile in self._stoppable_accounts():
+            self.stop_sync_requested.emit(profile)
+        self._refresh_global_controls()
+
+    def show_storage(self, account_id: AccountId, storage: AccountStorage) -> None:
+        """New space figures for one account."""
+        self.dashboard.show_storage(account_id, storage)
+
+    def show_progress(
+        self, account_id: AccountId, progress: TransferProgress | None
+    ) -> None:
+        """An engine reported how far an account's transfer is."""
+        self.dashboard.show_progress(account_id, progress)
+
+    def open_local_folder(self, profile: AccountProfile) -> None:
+        """Show the account's local folder in the desktop's file manager."""
+        folder = profile.account.sync_target.local_path
+        if not folder.is_dir():
+            QMessageBox.warning(
+                self,
+                self.tr("Open Folder"),
+                self.tr("The folder {folder} does not exist.").format(folder=folder),
+            )
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
     def _show_about(self) -> None:
         QMessageBox.about(
