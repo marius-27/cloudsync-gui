@@ -6,14 +6,21 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QProgressBar,
     QPushButton,
     QWidget,
 )
 
-from cloudsync_gui.domain.models import CloudAccount, SyncState, SyncStatus
+from cloudsync_gui.domain.models import (
+    CloudAccount,
+    SyncState,
+    SyncStatus,
+    TransferProgress,
+)
 from cloudsync_gui.presentation.labels import (
     attention_label,
     mode_label,
+    progress_label,
     provider_label,
     state_label,
     transfers_label,
@@ -99,6 +106,12 @@ class AccountCard(QFrame):
         self.last_sync_label.setObjectName("accountLastSync")
         self.transfers_label = QLabel()
         self.transfers_label.setObjectName("accountTransfers")
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setObjectName("accountProgress")
+        self.progress_bar.setTextVisible(False)
+        self.progress_bar.setMaximumHeight(8)
+        self.progress_label = QLabel()
+        self.progress_label.setObjectName("accountProgressText")
         self.error_label = QLabel()
         self.error_label.setObjectName("accountError")
         self.error_label.setWordWrap(True)
@@ -120,6 +133,7 @@ class AccountCard(QFrame):
 
         self._build_layout()
         self.set_status(status)
+        self.set_progress(None)
 
     @property
     def status(self) -> SyncStatus:
@@ -166,6 +180,20 @@ class AccountCard(QFrame):
         )
         self.toggle_button.setEnabled(status.state not in TRANSITIONAL_STATES)
 
+    def set_progress(self, progress: TransferProgress | None) -> None:
+        """Show how far the running transfer is; None hides the bar."""
+        self.progress_bar.setVisible(progress is not None)
+        self.progress_label.setVisible(progress is not None)
+        if progress is None:
+            return
+        percent = progress.percent
+        if percent is None:
+            self.progress_bar.setRange(0, 0)  # busy, no known end
+        else:
+            self.progress_bar.setRange(0, 100)
+            self.progress_bar.setValue(percent)
+        self.progress_label.setText(progress_label(progress))
+
     def _on_toggle_clicked(self) -> None:
         if self._status.is_active:
             self.stop_requested.emit(self._account.id)
@@ -195,6 +223,8 @@ class AccountCard(QFrame):
         layout.addWidget(
             self.last_sync_label, 3, 1, alignment=Qt.AlignmentFlag.AlignRight
         )
-        layout.addWidget(self.transfers_label, 4, 0, 1, 2)
-        layout.addWidget(self.error_label, 5, 0, 1, 2)
-        layout.addLayout(buttons, 6, 0, 1, 2)
+        layout.addWidget(self.progress_bar, 4, 0, 1, 2)
+        layout.addWidget(self.progress_label, 5, 0, 1, 2)
+        layout.addWidget(self.transfers_label, 6, 0, 1, 2)
+        layout.addWidget(self.error_label, 7, 0, 1, 2)
+        layout.addLayout(buttons, 8, 0, 1, 2)

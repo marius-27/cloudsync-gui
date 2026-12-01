@@ -51,10 +51,17 @@ Colours are off: v1.76.0 writes ANSI codes into bisync's messages even when
 its output is not a terminal, which would end up in errors and logs.
 """
 
-TRANSFER_LOG_OPTIONS: tuple[str, ...] = ("-v", "--stats-log-level", "NOTICE")
+TRANSFER_LOG_OPTIONS: tuple[str, ...] = (
+    "-v",
+    "--stats-log-level",
+    "NOTICE",
+    "--stats",
+    "2s",
+)
 """Added to transfers only (stage 16): rclone v1.76.0 then names each file
-it copied or deleted (INFO) and ends with a statistics block (NOTICE), which
-the transfer statistics are read from. Listings stay quiet."""
+it copied or deleted (INFO) and prints a statistics block (NOTICE) every
+two seconds and at the end: the progress and the final statistics are read
+from them. Listings stay quiet."""
 
 CLIENT_ID_VARIABLE = "RCLONE_DRIVE_CLIENT_ID"
 CLIENT_SECRET_VARIABLE = "RCLONE_DRIVE_CLIENT_SECRET"

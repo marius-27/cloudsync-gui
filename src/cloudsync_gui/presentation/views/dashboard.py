@@ -13,7 +13,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from cloudsync_gui.domain.models import AccountProfile, SyncStatus
+from cloudsync_gui.domain.models import (
+    AccountId,
+    AccountProfile,
+    SyncStatus,
+    TransferProgress,
+)
 from cloudsync_gui.presentation.labels import provider_label
 from cloudsync_gui.presentation.widgets import AccountCard
 
@@ -87,6 +92,14 @@ class DashboardPage(QWidget):
         for card in self.cards:
             if card.account.id == status.account_id:
                 card.set_status(status)
+
+    def show_progress(
+        self, account_id: AccountId, progress: TransferProgress | None
+    ) -> None:
+        """Show how far the account's transfer is (None: it has ended)."""
+        for card in self.cards:
+            if card.account.id == account_id:
+                card.set_progress(progress)
 
     def _rebuild(self, status_of: StatusOf) -> None:
         for card in self.cards:

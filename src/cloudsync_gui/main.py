@@ -53,6 +53,7 @@ from cloudsync_gui.domain.models import (
     SyncDirection,
     SyncState,
     SyncStatus,
+    TransferProgress,
     has_continuous_mode,
 )
 from cloudsync_gui.infrastructure.conflict_files import LocalConflictResolver
@@ -195,6 +196,15 @@ def main() -> int:
         for listener in conflict_listeners:
             listener(conflicts)
 
+    # How far running transfers are, for the dashboard's cards.
+    progress_listeners: list[Callable[[AccountId, TransferProgress | None], None]] = []
+
+    def progress_reported(
+        account_id: AccountId, progress: TransferProgress | None
+    ) -> None:
+        for listener in progress_listeners:
+            listener(account_id, progress)
+
     providers = ProviderFactory()
     providers.register(
         ProviderType.ONEDRIVE,
@@ -203,6 +213,7 @@ def main() -> int:
             onedrive_configs,
             on_status_changed=status_changed,
             on_conflicts=conflicts_reported,
+            on_progress=progress_reported,
         ),
     )
     providers.register(
@@ -212,6 +223,7 @@ def main() -> int:
             rclone_configs,
             on_status_changed=status_changed,
             on_conflicts=conflicts_reported,
+            on_progress=progress_reported,
         ),
     )
     # Places no synchronized folder may be in (settings, keys, the system's
@@ -679,6 +691,7 @@ def main() -> int:
 
     status_listeners.append(show_status)
     status_listeners.append(window.show_status)
+    progress_listeners.append(window.show_progress)
 
     asked_to_sign_in: set[AccountId] = set()
 

@@ -229,13 +229,20 @@ class TransferCounter:
             ("uploaded", "downloaded", "deleted_locally", "deleted_online"), 0
         )
 
-    def feed(self, text: str) -> None:
+    def feed(self, text: str) -> bool:
+        """Count the line if it reports a finished transfer or deletion."""
         if text.startswith("DRY-RUN"):
-            return
+            return False
         for prefix, ending, key in _TRANSFERS:
             if prefix in text and text.rstrip().endswith(ending):
                 self._counts[key] += 1
-                return
+                return True
+        return False
+
+    @property
+    def done(self) -> int:
+        """Files and folders handled so far in this cycle."""
+        return sum(self._counts.values())
 
     @property
     def counted(self) -> bool:

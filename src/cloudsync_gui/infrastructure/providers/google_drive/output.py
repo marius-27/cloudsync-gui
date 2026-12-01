@@ -8,6 +8,7 @@ from cloudsync_gui.domain.models import (
     PreviewAction,
     PreviewTally,
     SyncPreview,
+    TransferProgress,
     TransferSummary,
 )
 
@@ -378,6 +379,8 @@ _STATISTICS = (
     "Renamed:",
     "Elapsed time:",
     "Errors:",
+    "Transferring:",
+    "*",
 )
 
 
@@ -398,3 +401,63 @@ def failure_detail(lines: tuple[str, ...]) -> str:
                 continue
             return text
     return ""
+
+
+_PROGRESS_BYTES = re.compile(
+    r"^Transferred:\s+(?P<done>[\d.]+) (?P<done_unit>[KMGTP]?i?B) / "
+    r"(?P<total>[\d.]+) (?P<total_unit>[KMGTP]?i?B), [^,]*, "
+    r"(?P<rate>[\d.]+) (?P<rate_unit>[KMGTP]?i?B)/s, ETA (?P<eta>\S+)"
+)
+_PROGRESS_FILES = re.compile(r"^Transferred:\s+(?P<done>\d+) / (?P<total>\d+),")
+_ETA_PART = re.compile(r"(\d+(?:\.\d+)?)([dhms])")
+_ETA_SECONDS = {"d": 86400, "h": 3600, "m": 60, "s": 1}
+
+
+def _size(number: str, unit: str) -> int:
+    return round(float(number) * _UNITS.get(unit, 1))
+
+
+def _eta(text: str) -> int | None:
+    """rclone's ``1h2m3s``-style time left; None for ``-`` (unknown)."""
+    parts = _ETA_PART.findall(text)
+    if not parts or "".join(n + u for n, u in parts) != text:
+        return None
+    return round(sum(float(n) * _ETA_SECONDS[u] for n, u in parts))
+
+
+class ProgressReader:
+    """Follows rclone's statistics blocks (``--stats``) during a transfer.
+
+    Seen with v1.76.0, every interval::
+
+        Transferred:   	      672 KiB / 1.144 MiB, 57%, 383.995 KiB/s, ETA 1s
+        Checks:                 0 / 0, -, Listed 3
+        Transferred:            0 / 3, 0%
+
+    :meth:`feed` returns the progress whenever a line changed it.
+    """
+
+    def __init__(self) -> None:
+        self._progress = TransferProgress()
+
+    def feed(self, text: str) -> TransferProgress | None:
+        line = text.strip()
+        found = _PROGRESS_BYTES.search(line)
+        if found is not None:
+            self._progress = replace(
+                self._progress,
+                bytes_done=_size(found["done"], found["done_unit"]),
+                bytes_total=_size(found["total"], found["total_unit"]),
+                bytes_per_second=_size(found["rate"], found["rate_unit"]),
+                seconds_left=_eta(found["eta"]),
+            )
+            return self._progress
+        files = _PROGRESS_FILES.search(line)
+        if files is not None:
+            self._progress = replace(
+                self._progress,
+                files_done=int(files["done"]),
+                files_total=int(files["total"]),
+            )
+            return self._progress
+        return None

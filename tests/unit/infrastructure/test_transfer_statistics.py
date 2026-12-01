@@ -145,7 +145,8 @@ def test_only_transfers_log_their_files(tmp_path: Path) -> None:
     account = reconciled(google)
     google.provider.sync_now(account)
     arguments = google.runner.last.spec.arguments
-    assert arguments[: arguments.index("bisync")][-3:] == TRANSFER_LOG_OPTIONS
+    before_command = arguments[: arguments.index("bisync")]
+    assert before_command[-len(TRANSFER_LOG_OPTIONS) :] == TRANSFER_LOG_OPTIONS
     google.runner.last.finish(OK)
     google.provider.list_folders(account, None, lambda _: None)
     assert "-v" not in google.runner.last.spec.arguments

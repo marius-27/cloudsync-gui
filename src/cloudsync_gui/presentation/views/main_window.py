@@ -29,12 +29,14 @@ from cloudsync_gui.application.accounts import (
     AuthorizationSession,
 )
 from cloudsync_gui.domain.models import (
+    AccountId,
     AccountProfile,
     ConflictPolicy,
     FolderChecker,
     GoogleExportFormat,
     ProviderType,
     SyncStatus,
+    TransferProgress,
     supports_conflict_policy,
     supports_selection,
 )
@@ -805,6 +807,12 @@ class MainWindow(QMainWindow):
     def show_status(self, status: SyncStatus) -> None:
         """An engine reported a new status for one account."""
         self.dashboard.show_status(status)
+
+    def show_progress(
+        self, account_id: AccountId, progress: TransferProgress | None
+    ) -> None:
+        """An engine reported how far an account's transfer is."""
+        self.dashboard.show_progress(account_id, progress)
 
     def open_local_folder(self, profile: AccountProfile) -> None:
         """Show the account's local folder in the desktop's file manager."""

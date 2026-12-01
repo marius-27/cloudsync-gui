@@ -95,7 +95,7 @@ from cloudsync_gui.domain.models.sync_target import (
     SyncTarget,
     paths_overlap,
 )
-from cloudsync_gui.domain.models.transfers import TransferSummary
+from cloudsync_gui.domain.models.transfers import TransferProgress, TransferSummary
 
 __all__ = [
     "DEFAULT_CHANGE_DELAY",
@@ -149,6 +149,7 @@ __all__ = [
     "SyncState",
     "SyncStatus",
     "SyncTarget",
+    "TransferProgress",
     "TransferSummary",
     "default_deletion_limit",
     "deletion_limit_range",

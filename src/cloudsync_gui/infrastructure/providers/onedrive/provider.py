@@ -31,6 +31,7 @@ from cloudsync_gui.domain.models import (
     SyncDirection,
     SyncState,
     SyncStatus,
+    TransferProgress,
     paths_overlap,
 )
 from cloudsync_gui.infrastructure.background import Background, in_thread
@@ -83,6 +84,7 @@ from cloudsync_gui.infrastructure.providers.onedrive.remote_folders import (
 )
 from cloudsync_gui.infrastructure.providers.statuses import (
     ConflictListener,
+    ProgressListener,
     StatusBook,
     StatusListener,
 )
@@ -194,6 +196,7 @@ class OneDriveProvider(
         clock: Clock = utc_now,
         on_status_changed: StatusListener | None = None,
         on_conflicts: ConflictListener | None = None,
+        on_progress: ProgressListener | None = None,
         protected_folders: Sequence[Path] | None = None,
         schedule: Scheduler = qt_schedule,
         stop_grace_period: float = STOP_GRACE_PERIOD,
@@ -216,6 +219,7 @@ class OneDriveProvider(
         self._clock = clock
         self._book = StatusBook(on_status_changed)
         self._on_conflicts = on_conflicts
+        self._on_progress = on_progress
         self._transfers: dict[AccountId, TransferCounter] = {}
         """What each running client reported doing in its current cycle."""
         self._detection: ClientDetection | None = None
@@ -535,7 +539,10 @@ class OneDriveProvider(
         if is_big_delete(line.text):
             self._stopped_at_limit.add(account_id)
         self._report_conflict(account_id, line.text)
-        self._transfers.setdefault(account_id, TransferCounter()).feed(line.text)
+        counter = self._transfers.setdefault(account_id, TransferCounter())
+        if counter.feed(line.text) and self._on_progress is not None:
+            # The client reports no sizes: only how many items are done.
+            self._on_progress(account_id, TransferProgress(files_done=counter.done))
         event = classify_line(line.text)
         status = self._book.find(account_id)
         notice = unsupported_item_notice(line.text)
@@ -650,6 +657,8 @@ class OneDriveProvider(
         """``status`` after a completed cycle, with what the cycle did."""
         counter = self._transfers.get(account_id)
         finished = status.finish_sync(self._clock())
+        if self._on_progress is not None:
+            self._on_progress(account_id, None)
         if counter is None:
             return finished
         return replace(finished, last_transfers=counter.take())
@@ -661,6 +670,8 @@ class OneDriveProvider(
 
     def _on_finished(self, account_id: AccountId, result: ProcessResult) -> None:
         self._processes.pop(account_id, None)
+        if self._on_progress is not None:
+            self._on_progress(account_id, None)
         self._cancel_quiet_timer(account_id)
         self._in_cycle.discard(account_id)
         lock = self._locks.pop(account_id, None)

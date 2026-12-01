@@ -16,6 +16,7 @@ from cloudsync_gui.domain.models import (
     SyncPreview,
     SyncState,
     SyncStatus,
+    TransferProgress,
     TransferSummary,
     has_continuous_mode,
 )
@@ -333,3 +334,51 @@ def transfers_label(summary: TransferSummary) -> str:
     if summary.bytes_transferred:
         parts.append(data_size(summary.bytes_transferred))
     return tr("Last run: {parts}").format(parts=" · ".join(parts))
+
+
+def duration(seconds: int) -> str:
+    """A rough time left: ``45 s``, ``3 min``, ``2 h 5 min``."""
+
+    def tr(text: str) -> str:
+        return QCoreApplication.translate(_CONTEXT, text)
+
+    if seconds < 60:
+        return tr("{n} s").format(n=seconds)
+    minutes = round(seconds / 60)
+    if minutes < 60:
+        return tr("{n} min").format(n=minutes)
+    hours, minutes = divmod(minutes, 60)
+    return tr("{h} h {m} min").format(h=hours, m=minutes)
+
+
+def progress_label(progress: TransferProgress) -> str:
+    """How far a running transfer is, with whatever the engine reported."""
+
+    def tr(text: str) -> str:
+        return QCoreApplication.translate(_CONTEXT, text)
+
+    parts: list[str] = []
+    if progress.bytes_total and progress.bytes_done is not None:
+        parts.append(
+            tr("{done} of {total}").format(
+                done=data_size(progress.bytes_done),
+                total=data_size(progress.bytes_total),
+            )
+        )
+        if progress.bytes_per_second:
+            parts.append(
+                tr("{rate}/s").format(rate=data_size(progress.bytes_per_second))
+            )
+        if progress.seconds_left is not None:
+            parts.append(
+                tr("about {time} left").format(time=duration(progress.seconds_left))
+            )
+    elif progress.files_total and progress.files_done is not None:
+        parts.append(
+            tr("{done} of {total} file(s)").format(
+                done=progress.files_done, total=progress.files_total
+            )
+        )
+    elif progress.files_done:
+        parts.append(tr("{n} item(s) done so far").format(n=progress.files_done))
+    return " · ".join(parts) or tr("Working…")

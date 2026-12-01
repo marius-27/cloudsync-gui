@@ -40,3 +40,28 @@ class TransferSummary:
             or self.deleted_locally
             or self.deleted_online
         )
+
+
+@dataclass(frozen=True, slots=True)
+class TransferProgress:
+    """How far a running transfer is, as far as its engine says.
+
+    Every part is optional: rclone reports sizes, speed and time left, the
+    OneDrive client only the files it has finished.
+    """
+
+    files_done: int | None = None
+    files_total: int | None = None
+    bytes_done: int | None = None
+    bytes_total: int | None = None
+    bytes_per_second: int | None = None
+    seconds_left: int | None = None
+
+    @property
+    def percent(self) -> int | None:
+        """0-100 by size if known, else by files; None: no end is known."""
+        if self.bytes_total and self.bytes_done is not None:
+            return min(100, self.bytes_done * 100 // self.bytes_total)
+        if self.files_total and self.files_done is not None:
+            return min(100, self.files_done * 100 // self.files_total)
+        return None
