@@ -65,6 +65,11 @@ class DashboardPage(QWidget):
 
         self.summary_label = QLabel()
         self.summary_label.setObjectName("dashboardSummary")
+        self.warnings_label = QLabel()
+        self.warnings_label.setObjectName("dashboardWarnings")
+        self.warnings_label.setWordWrap(True)
+        self.warnings_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.warnings_label.hide()
         self.start_all_button = QPushButton(self.tr("Start all"))
         self.sync_all_button = QPushButton(self.tr("Sync all now"))
         self.stop_all_button = QPushButton(self.tr("Stop all"))
@@ -84,6 +89,7 @@ class DashboardPage(QWidget):
         content = QWidget()
         content_layout = QVBoxLayout(content)
         content_layout.addWidget(self.summary_label)
+        content_layout.addWidget(self.warnings_label)
         content_layout.addLayout(controls)
         content_layout.addLayout(self._cards_layout)
         content_layout.addStretch()
@@ -123,6 +129,8 @@ class DashboardPage(QWidget):
         for card in self.cards:
             if card.account.id == status.account_id:
                 card.set_status(status)
+                self._refresh_warnings()
+                break
 
     def show_progress(
         self, account_id: AccountId, progress: TransferProgress | None
@@ -163,6 +171,18 @@ class DashboardPage(QWidget):
             self._cards_layout.addWidget(card)
             self.cards.append(card)
         self.summary_label.setText(self._summary())
+        self._refresh_warnings()
+
+    def _refresh_warnings(self) -> None:
+        count = sum(bool(card.status.warning_message) for card in self.cards)
+        self.warnings_label.setText(
+            self.tr(
+                "{count} account(s) have synchronization warnings. See their cards."
+            ).format(count=count)
+            if count
+            else ""
+        )
+        self.warnings_label.setVisible(count > 0)
 
     def _summary(self) -> str:
         services = Counter(provider_label(p.provider) for p in self._profiles)

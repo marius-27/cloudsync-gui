@@ -130,3 +130,33 @@ def test_the_fix_button_asks_the_window(
     with qtbot.waitSignal(window.attention_requested) as asked:
         window.dashboard.cards[0].attention_button.click()
     assert asked.args == [owner]
+
+
+def test_warnings_are_summarized_and_removed_with_their_account(
+    qtbot: QtBot, onedrive_account: CloudAccount, google_account: CloudAccount
+) -> None:
+    first, second = profile(onedrive_account), profile(google_account)
+    profiles = [first, second]
+    window = MainWindow(list_accounts=lambda: profiles)
+    qtbot.addWidget(window)
+    dashboard = window.dashboard
+    assert dashboard.warnings_label.isHidden()
+
+    window.show_status(status(onedrive_account, warning_message="Skipped <file>"))
+    window.show_status(
+        status(
+            google_account,
+            state=SyncState.ERROR,
+            error_message="Offline",
+            warning_message="Duplicate name",
+        )
+    )
+    assert dashboard.warnings_label.text().startswith("2 account(s)")
+    assert dashboard.cards[1].error_label.text() == "Offline"
+    assert dashboard.cards[1].warning_label.text() == "Duplicate name"
+
+    window.show_status(status(onedrive_account))
+    assert dashboard.warnings_label.text().startswith("1 account(s)")
+    profiles.remove(second)
+    window.refresh_dashboard()
+    assert dashboard.warnings_label.isHidden()

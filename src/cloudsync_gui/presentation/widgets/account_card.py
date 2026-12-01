@@ -125,6 +125,11 @@ class AccountCard(QFrame):
         self.error_label.setObjectName("accountError")
         self.error_label.setWordWrap(True)
         self.error_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.warning_label = QLabel()
+        self.warning_label.setObjectName("accountWarning")
+        self.warning_label.setWordWrap(True)
+        self.warning_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.warning_label.setStyleSheet(f"color: {INDICATOR_COLOURS['warning']};")
 
         self.toggle_button = QPushButton()
         self.toggle_button.setObjectName("toggleSyncButton")
@@ -181,9 +186,10 @@ class AccountCard(QFrame):
         )
         self.transfers_label.setVisible(summary is not None)
 
-        message = status.error_message or status.warning_message
-        self.error_label.setText(message or "")
-        self.error_label.setVisible(message is not None)
+        self.error_label.setText(status.error_message or "")
+        self.error_label.setVisible(bool(status.error_message))
+        self.warning_label.setText(status.warning_message or "")
+        self.warning_label.setVisible(bool(status.warning_message))
 
         self.toggle_button.setText(
             self.tr("Stop") if status.is_active else self.tr("Start")
@@ -248,4 +254,5 @@ class AccountCard(QFrame):
         layout.addWidget(self.local_storage_label, 7, 0, 1, 2)
         layout.addWidget(self.cloud_storage_label, 8, 0, 1, 2)
         layout.addWidget(self.error_label, 9, 0, 1, 2)
-        layout.addLayout(buttons, 10, 0, 1, 2)
+        layout.addWidget(self.warning_label, 10, 0, 1, 2)
+        layout.addLayout(buttons, 11, 0, 1, 2)
