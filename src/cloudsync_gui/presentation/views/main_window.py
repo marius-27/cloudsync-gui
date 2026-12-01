@@ -80,6 +80,8 @@ class MainWindow(QMainWindow):
     selection_change_requested = Signal(object, object)
     """Emitted with the AccountProfile and the SelectiveSync chosen for it."""
     google_export_change_requested = Signal(object, object)
+    compatibility_check_requested = Signal(object)
+    """The account (an AccountProfile) whose items to check (D31)."""
     """Emitted with the account and its chosen document export format."""
     reauthentication_requested = Signal(object)
     """Emitted with the AccountProfile the user wants to sign in again."""
@@ -126,6 +128,8 @@ class MainWindow(QMainWindow):
         self.folders_action = self._create_folders_action()
         self.google_export_action = QAction(self.tr("Google Document Formats…"), self)
         self.google_export_action.triggered.connect(self.change_google_export)
+        self.compatibility_action = QAction(self.tr("Check &Compatibility…"), self)
+        self.compatibility_action.triggered.connect(self.check_compatibility)
         self.sign_in_again_action = self._create_sign_in_again_action()
         self.remove_account_action = self._create_remove_account_action()
         self.quit_action = self._create_quit_action()
@@ -208,6 +212,20 @@ class MainWindow(QMainWindow):
         _discard(dialog)
         if accepted:
             signal.emit(profile)
+
+    def check_compatibility(self) -> None:
+        """Ask which account's items to check for what cannot be synchronized."""
+        self._choose_account_for(
+            self.compatibility_check_requested,
+            title=self.tr("Check Compatibility"),
+            prompt=self.tr(
+                "Choose the account to check. Items that cannot be synchronized "
+                "as they are, such as unsupported names or documents, are "
+                "listed. Nothing is changed."
+            ),
+            action=self.tr("Check"),
+            empty=self.tr("There is no account to check."),
+        )
 
     def stop_sync(self) -> None:
         """Ask which running synchronization to stop."""
@@ -632,6 +650,7 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.deletion_limit_action)
         file_menu.addAction(self.folders_action)
         file_menu.addAction(self.google_export_action)
+        file_menu.addAction(self.compatibility_action)
         file_menu.addAction(self.sign_in_again_action)
         file_menu.addAction(self.remove_account_action)
         file_menu.addSeparator()

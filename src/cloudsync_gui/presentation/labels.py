@@ -6,6 +6,8 @@ from pathlib import Path
 from PySide6.QtCore import QCoreApplication
 
 from cloudsync_gui.domain.models import (
+    CompatibilityProblem,
+    CompatibilityReport,
     FolderIssue,
     PreviewAction,
     ProviderType,
@@ -184,3 +186,79 @@ def preview_summary(preview: SyncPreview) -> str:
         lines.append(f"<li>{text.format(count=count)}: {examples}{more}</li>")
     heading = QCoreApplication.translate(_CONTEXT, "A dry run found that it would:")
     return f"<p>{heading}</p><ul>{''.join(lines)}</ul>"
+
+
+MAX_COMPATIBILITY_EXAMPLES = 20
+"""Items listed per kind of problem; the rest are only counted."""
+
+
+def compatibility_summary(report: CompatibilityReport) -> str:
+    """What a compatibility check found (D31), as rich text for a dialog."""
+    if report.is_clean:
+        return QCoreApplication.translate(
+            _CONTEXT, "No problems found among {count} checked item(s)."
+        ).format(count=report.checked_items)
+    headings = {
+        CompatibilityProblem.UNEXPORTABLE_DOCUMENT: QCoreApplication.translate(
+            _CONTEXT,
+            "{count} Google document(s) cannot be exported in the chosen formats "
+            "and are <b>not synchronized</b>:",
+        ),
+        CompatibilityProblem.DUPLICATE_NAME: QCoreApplication.translate(
+            _CONTEXT,
+            "{count} name(s) are used by several items in Google Drive; "
+            "<b>only one of each is synchronized</b>:",
+        ),
+        CompatibilityProblem.INVALID_NAME: QCoreApplication.translate(
+            _CONTEXT,
+            "{count} name(s) are not accepted by OneDrive; these items "
+            "<b>stay on this computer only</b>:",
+        ),
+        CompatibilityProblem.PATH_TOO_LONG: QCoreApplication.translate(
+            _CONTEXT,
+            "{count} path(s) are too long for OneDrive; these items "
+            "<b>stay on this computer only</b>:",
+        ),
+        CompatibilityProblem.CASE_CONFLICT: QCoreApplication.translate(
+            _CONTEXT,
+            "{count} name(s) differ from another only in letter case, which "
+            "OneDrive treats as the same; <b>only one of each is uploaded</b>:",
+        ),
+    }
+    parts: list[str] = []
+    for problem, heading in headings.items():
+        issues = report.with_problem(problem)
+        if not issues:
+            continue
+        items = "".join(
+            f"<li><code>{escape(str(issue.path))}</code>"
+            + (f" ({escape(issue.detail)})" if issue.detail else "")
+            + "</li>"
+            for issue in issues[:MAX_COMPATIBILITY_EXAMPLES]
+        )
+        hidden = len(issues) - MAX_COMPATIBILITY_EXAMPLES
+        if hidden > 0:
+            more = QCoreApplication.translate(_CONTEXT, "and {count} more")
+            items += f"<li>{more.format(count=hidden)}</li>"
+        parts.append(f"<p>{heading.format(count=len(issues))}</p><ul>{items}</ul>")
+    return "".join(parts)
+
+
+def compatibility_scope(provider: ProviderType) -> str:
+    """What a compatibility check of this service covers, and what it cannot."""
+    texts = {
+        ProviderType.GOOGLE_DRIVE: QCoreApplication.translate(
+            _CONTEXT,
+            "Every item in the chosen Google Drive folders was listed; nothing "
+            "was changed.",
+        ),
+        ProviderType.ONEDRIVE: QCoreApplication.translate(
+            _CONTEXT,
+            "Every item in the chosen folders on this computer was checked; "
+            "nothing was changed. Online items OneDrive cannot download, such "
+            "as OneNote notebooks and the Personal Vault, cannot be listed in "
+            "advance: they are reported during synchronization, when the "
+            "OneDrive client mentions them.",
+        ),
+    }
+    return texts[provider]

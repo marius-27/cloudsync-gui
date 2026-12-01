@@ -36,6 +36,7 @@ from cloudsync_gui.domain.models import (
     AccountId,
     AccountProfile,
     CloudAccount,
+    CompatibilityFailure,
     GoogleExportFormat,
     OAuthClient,
     PreviewFailure,
@@ -108,6 +109,7 @@ from cloudsync_gui.infrastructure.timers import qt_schedule
 from cloudsync_gui.infrastructure.watching import WatchdogChangeMonitor
 from cloudsync_gui.presentation.application import configure_application
 from cloudsync_gui.presentation.dialogs import (
+    CompatibilityDialog,
     DeletionPastLimitDialog,
     ReconciliationDialog,
 )
@@ -661,6 +663,13 @@ def main() -> int:
             dialog.preview_started(sync.preview(profile.account, dialog.show_preview))
         except ApplicationError as error:
             dialog.show_preview(PreviewFailure(str(error)))
+        # And the items it would leave out (D31); a failure does not block.
+        try:
+            dialog.compatibility_started(
+                sync.check_compatibility(profile.account, dialog.show_compatibility)
+            )
+        except ApplicationError as error:
+            dialog.show_compatibility(CompatibilityFailure(str(error)))
         accepted = dialog.exec() == ReconciliationDialog.DialogCode.Accepted
         confirmed = dialog.confirmed
         dialog.deleteLater()
@@ -672,6 +681,18 @@ def main() -> int:
             QMessageBox.warning(window, window.tr("Cannot synchronize"), str(error))
             return
         first_runs.add(profile.id)
+
+    def check_compatibility(profile: AccountProfile) -> None:
+        """Show which of the account's items cannot be synchronized (D31)."""
+        dialog = CompatibilityDialog(profile, parent=window)
+        try:
+            dialog.check_started(
+                sync.check_compatibility(profile.account, dialog.show_result)
+            )
+        except ApplicationError as error:
+            dialog.show_result(CompatibilityFailure(str(error)))
+        dialog.exec()
+        dialog.deleteLater()
 
     def offer_deletion_past_limit(status: SyncStatus) -> None:
         """Ask whether a run stopped at the deletion limit may delete anyway,
@@ -749,6 +770,7 @@ def main() -> int:
     window.deletion_limit_change_requested.connect(change_deletion_limit)
     window.selection_change_requested.connect(change_selection)
     window.google_export_change_requested.connect(change_google_export)
+    window.compatibility_check_requested.connect(check_compatibility)
     window.reauthentication_requested.connect(
         lambda profile: sign_in(profile, renew=True)
     )

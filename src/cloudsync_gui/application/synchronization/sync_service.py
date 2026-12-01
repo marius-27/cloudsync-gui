@@ -5,6 +5,7 @@ from pathlib import Path
 
 from cloudsync_gui.application.errors import (
     ApplicationError,
+    CompatibilityCheckNotSupportedError,
     DeletionsNotConfirmedError,
     EmptyFolderError,
     EngineNotInstalledError,
@@ -19,8 +20,11 @@ from cloudsync_gui.application.errors import (
 )
 from cloudsync_gui.application.safety import BackUp, no_backup
 from cloudsync_gui.domain.contracts import (
+    CancelCheck,
     CancelPreview,
     CloudProvider,
+    CompatibilityCallback,
+    CompatibilityCheckingProvider,
     ForcingProvider,
     PreviewCallback,
     PreviewingProvider,
@@ -213,6 +217,25 @@ class SyncService:
                 f"What a run of '{account.display_name}' would do cannot be shown."
             )
         return provider.preview(account, on_done)
+
+    def check_compatibility(
+        self, account: CloudAccount, on_done: CompatibilityCallback
+    ) -> CancelCheck:
+        """Look for items the account's engine would skip or confuse (D31).
+
+        Read-only, so it may run while the account synchronizes and needs
+        none of a run's checks. ``on_done`` receives the report, or why
+        there is none.
+
+        Raises:
+            CompatibilityCheckNotSupportedError: The engine has no such check.
+        """
+        provider = self._resolve_provider(account.provider)
+        if not isinstance(provider, CompatibilityCheckingProvider):
+            raise CompatibilityCheckNotSupportedError(
+                f"The items of '{account.display_name}' cannot be checked."
+            )
+        return provider.check_compatibility(account, on_done)
 
     def _ready_provider(self, account: CloudAccount) -> CloudProvider:
         """The account's provider, after checking it can run right now."""
