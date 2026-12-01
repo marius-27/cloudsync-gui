@@ -2,9 +2,12 @@
 
 from collections.abc import Callable
 
-from cloudsync_gui.domain.models import AccountId, SyncStatus
+from cloudsync_gui.domain.models import AccountId, SyncConflict, SyncStatus
 
 type StatusListener = Callable[[SyncStatus], None]
+type ConflictListener = Callable[[tuple[SyncConflict, ...]], None]
+"""Told about files an engine found changed on both sides, as it reports
+them; each conflict is reported once."""
 
 
 class StatusBook:

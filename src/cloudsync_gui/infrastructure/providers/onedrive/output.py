@@ -6,6 +6,9 @@ documentation and were confirmed to exist in the v2.5.12 binary. Any other
 line is simply not a status change.
 """
 
+import posixpath
+import re
+from dataclasses import dataclass
 from enum import StrEnum
 
 from cloudsync_gui.domain.models import PreviewAction, PreviewTally, SyncPreview
@@ -113,6 +116,54 @@ def is_big_delete(text: str) -> bool:
     """Whether a log line says the client stopped at the deletion limit
     (``classify_as_big_delete``) without deleting anything online."""
     return _BIG_DELETE_MARKER in text
+
+
+_SAFE_BACKUP = re.compile(
+    r"The local item is out-of-sync with OneDrive, (?P<action>renaming|preserving) "
+    r"to preserve existing file and prevent local data loss: (?P<paths>.+)$"
+)
+
+
+@dataclass(frozen=True, slots=True)
+class SafeBackup:
+    """The client kept this computer's version of ``path`` as ``backup``.
+
+    Both are as the client names them, relative to the synchronized folder
+    (it runs from inside it). ``online_at_path``: the online version takes
+    ``path`` (a replacement); otherwise the item was deleted online and
+    only the backup remains.
+    """
+
+    path: str
+    backup: str
+    online_at_path: bool
+
+
+def safe_backup(text: str) -> SafeBackup | None:
+    """The version a log line says the client set aside, if any.
+
+    Client v2.5.12 (``safeBackup`` in src/util.d), at ``--verbose``: "The
+    local item is out-of-sync with OneDrive, preserving|renaming to
+    preserve existing file and prevent local data loss: <path> ->
+    <stem>-<device>-safeBackup-<nnnn><ext>". "preserving" keeps the name
+    for the online version (a file changed on both sides, or replaced);
+    "renaming" is used when the item was deleted online. ``" -> "`` may
+    occur in names, so the split is the one whose right side is the
+    backup name of its left side.
+    """
+    found = _SAFE_BACKUP.search(text)
+    if found is None:
+        return None
+    paths = found["paths"]
+    start = 0
+    while (arrow := paths.find(" -> ", start)) >= 0:
+        path, backup = paths[:arrow], paths[arrow + 4 :]
+        stem, extension = posixpath.splitext(path)
+        pattern = rf"{re.escape(stem)}-.+-safeBackup-\d{{4}}{re.escape(extension)}"
+        if path and re.fullmatch(pattern, backup, re.DOTALL):
+            return SafeBackup(path, backup, found["action"] == "preserving")
+        start = arrow + 1
+    return None
 
 
 _DRY_RUN_ACTIONS: tuple[tuple[str, PreviewAction], ...] = (

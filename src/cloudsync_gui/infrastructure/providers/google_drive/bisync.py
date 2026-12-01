@@ -58,6 +58,10 @@ ACCESS_CHECK_TEXT = (
 """Written into the working directory after a successful reconciliation."""
 
 
+CONFLICT_SUFFIX = "conflict"
+"""Renamed versions are ``<name>.conflict<n>`` (``--conflict-suffix``)."""
+
+
 class ConflictResolution(StrEnum):
     """Which version wins when a file changed on both sides since the last run.
 
@@ -113,7 +117,7 @@ class BisyncPolicy:
             "--conflict-loser",
             "num",
             "--conflict-suffix",
-            "conflict",
+            CONFLICT_SUFFIX,
             "--compare",
             "size,modtime",
             # After a less serious error or an interruption, the next run

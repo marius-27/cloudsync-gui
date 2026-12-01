@@ -1,7 +1,8 @@
 """Recognizes rclone's messages the application has to react to."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from pathlib import PurePosixPath
 
 from cloudsync_gui.domain.models import PreviewAction, PreviewTally, SyncPreview
 
@@ -61,7 +62,6 @@ _TOO_MANY_DELETES = re.compile(
     r"Safety abort: too many deletes \(>(?P<percent>\d+)%, "
     r"(?P<count>\d+) of (?P<total>\d+)\) on (?P<side>Path[12])"
 )
-_CONFLICT_MARKER = "New or changed in both paths"
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,16 +100,90 @@ def mass_deletion(text: str) -> MassDeletion | None:
     )
 
 
-def conflict_name(text: str) -> str | None:
-    """The file a bisync line reports as changed on both sides, if any.
+_CONFLICT = re.compile(r"New or changed in both paths\s+- (?P<path>.+)$")
+_RENAMED = re.compile(
+    r"- Path(?P<side>[12])\s+Renaming Path[12] copy\s+- (?P<path>.+)$"
+)
+_WINNER = re.compile(
+    r"- Path(?P<side>[12])\s+Not renaming Path[12] copy, "
+    r"as it was determined the winner - (?P<path>.+)$"
+)
 
-    ``NOTICE: - WARNING  New or changed in both paths  - notes/plan.txt``;
-    both versions are then kept, renamed ``….conflict1`` and ``….conflict2``.
+
+@dataclass(frozen=True, slots=True)
+class BisyncConflict:
+    """A file bisync found changed on both sides, and where each version went.
+
+    Paths are relative to the synchronized folders. A version's place is
+    None when bisync did not say (the run may have stopped first).
     """
-    if _CONFLICT_MARKER not in text:
-        return None
-    name = text.rsplit(" - ", 1)[-1].strip()
-    return name or None
+
+    path: PurePosixPath
+    local_version: PurePosixPath | None = None
+    online_version: PurePosixPath | None = None
+
+
+def _names(spec: str, path: str) -> bool:
+    """Whether bisync's ``spec`` (its side's root, then ``path``) is ``path``."""
+    return spec == path or spec.endswith(("/" + path, ":" + path))
+
+
+class BisyncConflictReader:
+    """Follows the lines rclone v1.76.0 bisync prints for each conflict.
+
+    Seen with ``--conflict-loser num --conflict-suffix conflict``::
+
+        NOTICE: - WARNING  New or changed in both paths  - notes/plan.txt
+        NOTICE: - Path1    Renaming Path1 copy  - /home/u/Drive/notes/plan.txt.conflict1
+        NOTICE: - Path2    Renaming Path2 copy  - gdrive:/notes/plan.txt.conflict2
+
+    The numbers are not fixed: an older ``.conflict1`` pushes the next pair
+    to ``.conflict3``/``.conflict4``. With a winner (``--conflict-resolve
+    newer``, ``path1``, ``path2``), the winning side says "Not renaming
+    Path<n> copy, as it was determined the winner" and keeps the name.
+    Path1 is always the local folder, Path2 Google Drive.
+    """
+
+    def __init__(self, suffix: str) -> None:
+        self._suffix = suffix
+        self._found: list[BisyncConflict] = []
+
+    def feed(self, text: str) -> None:
+        conflict = _CONFLICT.search(text)
+        if conflict is not None:
+            path = PurePosixPath(conflict["path"])
+            if path.parts and not path.is_absolute() and ".." not in path.parts:
+                self._found.append(BisyncConflict(path))
+            return
+        if not self._found:
+            return
+        current = self._found[-1]
+        renamed = _RENAMED.search(text)
+        winner = _WINNER.search(text)
+        found = renamed or winner
+        if found is None:
+            return
+        place: PurePosixPath | None = None
+        if winner is not None and _names(winner["path"], str(current.path)):
+            place = current.path
+        elif renamed is not None:
+            copy = re.search(
+                rf"{re.escape(str(current.path))}\.{re.escape(self._suffix)}\d+$",
+                renamed["path"],
+            )
+            if copy is not None and _names(renamed["path"], copy.group()):
+                place = PurePosixPath(copy.group())
+        if place is None:
+            return
+        local = found["side"] == "1"
+        self._found[-1] = (
+            replace(current, local_version=place)
+            if local
+            else replace(current, online_version=place)
+        )
+
+    def result(self) -> tuple[BisyncConflict, ...]:
+        return tuple(self._found)
 
 
 _STATE_LOST_MARKERS = (

@@ -25,7 +25,6 @@ from cloudsync_gui.infrastructure.providers.google_drive.bisync import (
 )
 from cloudsync_gui.infrastructure.providers.google_drive.output import (
     MassDeletion,
-    conflict_name,
     mass_deletion,
 )
 from tests.unit.infrastructure.google_drive.test_download import FILES, OK
@@ -77,13 +76,6 @@ class TestOutput:
     )
     def test_other_lines_are_no_mass_deletion(self, line: str) -> None:
         assert mass_deletion(line) is None
-
-    def test_conflict_name(self) -> None:
-        line = (
-            "NOTICE: - WARNING  New or changed in both paths       - notes/plan b.txt"
-        )
-        assert conflict_name(line) == "notes/plan b.txt"
-        assert conflict_name("NOTICE: - Path1    Renaming Path1 copy - x") is None
 
 
 def test_colours_are_off_for_every_command() -> None:
