@@ -3,8 +3,14 @@
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Signal, SignalInstance
-from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QKeySequence
+from PySide6.QtCore import QSize, QUrl, Signal, SignalInstance
+from PySide6.QtGui import (
+    QAction,
+    QActionGroup,
+    QCloseEvent,
+    QDesktopServices,
+    QKeySequence,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -28,6 +34,7 @@ from cloudsync_gui.domain.models import (
     FolderChecker,
     GoogleExportFormat,
     ProviderType,
+    SyncStatus,
     supports_conflict_policy,
     supports_selection,
 )
@@ -48,6 +55,7 @@ from cloudsync_gui.presentation.dialogs.provider_limitations_dialog import (
 )
 from cloudsync_gui.presentation.labels import provider_label
 from cloudsync_gui.presentation.themes import Theme, apply_theme
+from cloudsync_gui.presentation.views.dashboard import DashboardPage
 from cloudsync_gui.presentation.views.pages import Page, PlaceholderPage
 
 DEFAULT_SIZE = QSize(960, 640)
@@ -109,8 +117,12 @@ class MainWindow(QMainWindow):
         stoppable_accounts: Callable[[], list[AccountProfile]] | None = None,
         manage_access_urls: Mapping[ProviderType, str] | None = None,
         browse_folders: Callable[[AccountProfile], ListFolders] | None = None,
+        status_of: Callable[[AccountProfile], SyncStatus] | None = None,
     ) -> None:
         super().__init__(parent)
+        self._status_of = status_of or (
+            lambda profile: SyncStatus(account_id=profile.id)
+        )
         self._browse_folders = browse_folders
         self._list_accounts = list_accounts
         self._protected_folders = tuple(protected_folders)
@@ -758,11 +770,18 @@ class MainWindow(QMainWindow):
                 self.tr("Application settings will appear here."),
             ),
         }
+        self.dashboard = DashboardPage()
+        self.dashboard.start_requested.connect(self.start_sync_requested)
+        self.dashboard.stop_requested.connect(self.stop_sync_requested)
+        self.dashboard.open_folder_requested.connect(self.open_local_folder)
         for page in Page:
             title, message = entries[page]
             item = QListWidgetItem(title, self.sidebar)
             item.setSizeHint(QSize(0, SIDEBAR_ITEM_HEIGHT))
-            self.pages.addWidget(PlaceholderPage(message))
+            self.pages.addWidget(
+                self.dashboard if page is Page.DASHBOARD else PlaceholderPage(message)
+            )
+        self.refresh_dashboard()
 
         self.sidebar.setObjectName("navigationSidebar")
         self.sidebar.setFixedWidth(SIDEBAR_WIDTH)
@@ -775,6 +794,22 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.sidebar)
         layout.addWidget(self.pages, stretch=1)
         self.setCentralWidget(container)
+
+    def refresh_dashboard(self) -> None:
+        """Show the accounts as they are saved now (FR-05)."""
+        self.dashboard.show_accounts(self._list_accounts(), self._status_of)
+
+    def open_local_folder(self, profile: AccountProfile) -> None:
+        """Show the account's local folder in the desktop's file manager."""
+        folder = profile.account.sync_target.local_path
+        if not folder.is_dir():
+            QMessageBox.warning(
+                self,
+                self.tr("Open Folder"),
+                self.tr("The folder {folder} does not exist.").format(folder=folder),
+            )
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
     def _show_about(self) -> None:
         QMessageBox.about(

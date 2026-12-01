@@ -14,7 +14,7 @@ from cloudsync_gui.presentation.dialogs import AccountWizard, ProviderSelectionD
 from cloudsync_gui.presentation.themes import Theme
 from cloudsync_gui.presentation.views import MainWindow
 from cloudsync_gui.presentation.views.main_window import DEFAULT_SIZE, MINIMUM_SIZE
-from cloudsync_gui.presentation.views.pages import Page, PlaceholderPage
+from cloudsync_gui.presentation.views.pages import Page
 
 
 @pytest.fixture
@@ -110,8 +110,9 @@ def test_clicking_sidebar_switches_page(window: MainWindow) -> None:
 
 def test_dashboard_shows_empty_state(window: MainWindow) -> None:
     page = window.pages.widget(Page.DASHBOARD)
-    assert isinstance(page, PlaceholderPage)
-    assert page.message == "No cloud accounts connected yet."
+    assert page is window.dashboard
+    assert not window.dashboard.showing_accounts
+    assert "No cloud accounts connected yet." in window.dashboard.empty_label.text()
 
 
 def test_status_bar_says_ready(window: MainWindow) -> None:

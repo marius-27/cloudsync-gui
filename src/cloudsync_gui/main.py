@@ -25,6 +25,7 @@ from cloudsync_gui.application.accounts.conflict_policy_change import (
     ConflictPolicyChange,
 )
 from cloudsync_gui.application.accounts.google_export_change import GoogleExportChange
+from cloudsync_gui.application.accounts.observed import ObservedAccountRepository
 from cloudsync_gui.application.conflicts import ConflictCenter
 from cloudsync_gui.application.errors import (
     ApplicationError,
@@ -153,7 +154,14 @@ def main() -> int:
     if insecure_location is not None:
         log.warning("Settings are not private: %s", insecure_location)
 
-    accounts = TomlAccountRepository()
+    # Every saved change reaches the dashboard (FR-05), from wherever made.
+    accounts_changed: list[Callable[[], None]] = []
+
+    def account_saved() -> None:
+        for listener in accounts_changed:
+            listener()
+
+    accounts = ObservedAccountRepository(TomlAccountRepository(), account_saved)
     # Copies of the settings, taken before every risky change (D22).
     config_backups = ConfigBackupStore()
     runner = QtProcessRunner()
@@ -313,7 +321,9 @@ def main() -> int:
         browse_folders=lambda profile: (
             lambda folder, on_done: browsing.list_both(profile.account, folder, on_done)
         ),
+        status_of=lambda profile: sync.status(profile.account),
     )
+    accounts_changed.append(window.refresh_dashboard)
 
     def save_account(profile: AccountProfile, client: OAuthClient | None) -> None:
         folder = profile.account.sync_target.local_path

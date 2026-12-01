@@ -1,0 +1,108 @@
+"""The dashboard: every connected account at a glance (FR-05)."""
+
+from collections import Counter
+from collections.abc import Callable
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QFrame,
+    QLabel,
+    QScrollArea,
+    QStackedLayout,
+    QVBoxLayout,
+    QWidget,
+)
+
+from cloudsync_gui.domain.models import AccountProfile, SyncStatus
+from cloudsync_gui.presentation.labels import provider_label
+from cloudsync_gui.presentation.widgets import AccountCard
+
+type StatusOf = Callable[[AccountProfile], SyncStatus]
+
+
+class DashboardPage(QWidget):
+    """One card per account, under a one-line summary.
+
+    Like the cards, the page is a passive view: it re-emits the cards'
+    requests with the account's profile and never acts on its own.
+    """
+
+    start_requested = Signal(object)
+    """Emitted with the AccountProfile the user wants to keep in sync."""
+    stop_requested = Signal(object)
+    """Emitted with the AccountProfile the user wants to stop."""
+    open_folder_requested = Signal(object)
+    """Emitted with the AccountProfile whose local folder to show."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._profiles: tuple[AccountProfile, ...] = ()
+        self.cards: list[AccountCard] = []
+
+        self.empty_label = QLabel(
+            self.tr(
+                "No cloud accounts connected yet.\nAdd one with File > Add Account."
+            )
+        )
+        self.empty_label.setObjectName("placeholderLabel")
+        self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_label.setWordWrap(True)
+
+        self.summary_label = QLabel()
+        self.summary_label.setObjectName("dashboardSummary")
+        self._cards_layout = QVBoxLayout()
+        self._cards_layout.setSpacing(12)
+        content = QWidget()
+        content_layout = QVBoxLayout(content)
+        content_layout.addWidget(self.summary_label)
+        content_layout.addLayout(self._cards_layout)
+        content_layout.addStretch()
+        scroll = QScrollArea()
+        scroll.setObjectName("dashboardScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidget(content)
+
+        self._stack = QStackedLayout(self)
+        self._stack.addWidget(self.empty_label)
+        self._stack.addWidget(scroll)
+
+    @property
+    def showing_accounts(self) -> bool:
+        return self._stack.currentIndex() == 1
+
+    def show_accounts(
+        self, profiles: list[AccountProfile], status_of: StatusOf
+    ) -> None:
+        """Show ``profiles`` in order; cards are rebuilt only if they changed."""
+        if tuple(profiles) != self._profiles:
+            self._profiles = tuple(profiles)
+            self._rebuild(status_of)
+        self._stack.setCurrentIndex(1 if self._profiles else 0)
+
+    def _rebuild(self, status_of: StatusOf) -> None:
+        for card in self.cards:
+            self._cards_layout.removeWidget(card)
+            card.deleteLater()
+        self.cards = []
+        for profile in self._profiles:
+            card = AccountCard(profile.account, status_of(profile))
+            card.start_requested.connect(
+                lambda _id, p=profile: self.start_requested.emit(p)
+            )
+            card.stop_requested.connect(
+                lambda _id, p=profile: self.stop_requested.emit(p)
+            )
+            card.open_folder_requested.connect(
+                lambda _id, p=profile: self.open_folder_requested.emit(p)
+            )
+            self._cards_layout.addWidget(card)
+            self.cards.append(card)
+        self.summary_label.setText(self._summary())
+
+    def _summary(self) -> str:
+        services = Counter(provider_label(p.provider) for p in self._profiles)
+        parts = ", ".join(f"{count} {name}" for name, count in sorted(services.items()))
+        return self.tr("{count} account(s): {services}").format(
+            count=len(self._profiles), services=parts
+        )
