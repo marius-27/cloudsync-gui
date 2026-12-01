@@ -65,6 +65,7 @@ from cloudsync_gui.infrastructure.autostart import Autostart
 from cloudsync_gui.infrastructure.background import in_thread
 from cloudsync_gui.infrastructure.conflict_files import LocalConflictResolver
 from cloudsync_gui.infrastructure.credentials import KeyringCredentialStore
+from cloudsync_gui.infrastructure.desktop_entry import register_desktop_entry
 from cloudsync_gui.infrastructure.folders import (
     account_folder_problem,
     check_sync_folder,
@@ -400,6 +401,20 @@ def main() -> int:
             QMessageBox.warning(window, window.tr("Autostart not changed"), str(error))
 
     window.autostart_change_requested.connect(change_autostart)
+
+    def register_desktop() -> None:
+        try:
+            register_desktop_entry()
+        except (OSError, UnicodeError, ValueError) as error:
+            QMessageBox.warning(
+                window, window.tr("Application not registered"), str(error)
+            )
+        else:
+            window.statusBar().showMessage(
+                window.tr("Added to the applications menu."), 5000
+            )
+
+    window.register_desktop_requested.connect(register_desktop)
     app.aboutToQuit.connect(tray.tray.hide)
     accounts_changed.append(window.refresh_dashboard)
     accounts_changed.append(tray.refresh_status)

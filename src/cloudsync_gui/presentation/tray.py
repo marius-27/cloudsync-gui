@@ -44,7 +44,9 @@ class ApplicationTray(QObject):
         super().__init__(window)
         self._window = window
         self._accounts = accounts
-        icon = QIcon.fromTheme("folder-sync")
+        icon = QApplication.windowIcon()
+        if icon.isNull():
+            icon = QIcon.fromTheme("folder-sync")
         if icon.isNull():
             icon = QApplication.style().standardIcon(
                 QStyle.StandardPixmap.SP_DriveNetIcon

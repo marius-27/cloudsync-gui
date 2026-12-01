@@ -76,6 +76,7 @@ class MainWindow(QMainWindow):
     export_logs_requested = Signal(object)
     """Emitted with the destination chosen for a sanitized log export."""
     autostart_change_requested = Signal(bool)
+    register_desktop_requested = Signal()
 
     account_created = Signal(object, object)
     """Emitted when the user finishes the wizard, with the new AccountProfile
@@ -178,6 +179,10 @@ class MainWindow(QMainWindow):
         self.autostart_action.setCheckable(True)
         self.autostart_action.setChecked(autostart_enabled)
         self.autostart_action.triggered.connect(self.autostart_change_requested)
+        self.register_desktop_action = QAction(
+            self.tr("Add to Applications Menu"), self
+        )
+        self.register_desktop_action.triggered.connect(self.register_desktop_requested)
         self.quit_action = self._create_quit_action()
         self.about_action = self._create_about_action()
         self.limitations_action = QAction(self.tr("Cloud Service Limitations…"), self)
@@ -789,6 +794,7 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.sign_in_again_action)
         file_menu.addAction(self.remove_account_action)
         file_menu.addAction(self.export_logs_action)
+        file_menu.addAction(self.register_desktop_action)
         file_menu.addSeparator()
         file_menu.addAction(self.quit_action)
 
