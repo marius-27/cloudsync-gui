@@ -59,6 +59,7 @@ from cloudsync_gui.presentation.dialogs.provider_limitations_dialog import (
 )
 from cloudsync_gui.presentation.labels import provider_label
 from cloudsync_gui.presentation.themes import Theme, apply_theme
+from cloudsync_gui.presentation.views.activity import ActivityPage, LoadHistory
 from cloudsync_gui.presentation.views.dashboard import DashboardPage
 from cloudsync_gui.presentation.views.pages import Page, PlaceholderPage
 
@@ -124,11 +125,13 @@ class MainWindow(QMainWindow):
         manage_access_urls: Mapping[ProviderType, str] | None = None,
         browse_folders: Callable[[AccountProfile], ListFolders] | None = None,
         status_of: Callable[[AccountProfile], SyncStatus] | None = None,
+        load_history: LoadHistory | None = None,
     ) -> None:
         super().__init__(parent)
         self._status_of = status_of or (
             lambda profile: SyncStatus(account_id=profile.id)
         )
+        self._load_history = load_history or (lambda done: done([]))
         self._browse_folders = browse_folders
         self._list_accounts = list_accounts
         self._protected_folders = tuple(protected_folders)
@@ -777,6 +780,7 @@ class MainWindow(QMainWindow):
             ),
         }
         self.dashboard = DashboardPage()
+        self.activity_page = ActivityPage(self._load_history, self._list_accounts)
         self.dashboard.start_requested.connect(self.start_sync_requested)
         self.dashboard.stop_requested.connect(self.stop_sync_requested)
         self.dashboard.open_folder_requested.connect(self.open_local_folder)
@@ -796,14 +800,19 @@ class MainWindow(QMainWindow):
             title, message = entries[page]
             item = QListWidgetItem(title, self.sidebar)
             item.setSizeHint(QSize(0, SIDEBAR_ITEM_HEIGHT))
+            widget = {
+                Page.DASHBOARD: self.dashboard,
+                Page.ACTIVITY: self.activity_page,
+            }.get(page)
             self.pages.addWidget(
-                self.dashboard if page is Page.DASHBOARD else PlaceholderPage(message)
+                widget if widget is not None else PlaceholderPage(message)
             )
         self.refresh_dashboard()
 
         self.sidebar.setObjectName("navigationSidebar")
         self.sidebar.setFixedWidth(SIDEBAR_WIDTH)
         self.sidebar.currentRowChanged.connect(self.pages.setCurrentIndex)
+        self.sidebar.currentRowChanged.connect(self._page_changed)
 
         container = QWidget()
         layout = QHBoxLayout(container)
@@ -812,6 +821,10 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.sidebar)
         layout.addWidget(self.pages, stretch=1)
         self.setCentralWidget(container)
+
+    def _page_changed(self, index: int) -> None:
+        if index == Page.ACTIVITY:
+            self.activity_page.refresh()
 
     def refresh_dashboard(self) -> None:
         """Show the accounts as they are saved now (FR-05)."""

@@ -59,6 +59,7 @@ from cloudsync_gui.domain.models import (
     TransferProgress,
     has_continuous_mode,
 )
+from cloudsync_gui.domain.models.activity import ActivityEvent
 from cloudsync_gui.infrastructure.background import in_thread
 from cloudsync_gui.infrastructure.conflict_files import LocalConflictResolver
 from cloudsync_gui.infrastructure.credentials import KeyringCredentialStore
@@ -291,6 +292,22 @@ def main() -> int:
     status_listeners.append(activity.on_status)
     app.aboutToQuit.connect(activity_writer.close)
 
+    def load_activity(done: Callable[[list[ActivityEvent] | str], None]) -> None:
+        def read() -> object:
+            try:
+                return SqliteActivityRepository().recent()
+            except Exception:
+                log.exception("Could not load synchronization activity")
+                return "The activity database could not be read."
+
+        def loaded(result: object) -> None:
+            if isinstance(result, list):
+                done(result)
+            else:
+                done(str(result))
+
+        in_thread(read, loaded)
+
     # Keeps accounts in sync whose engine has no continuous mode (rclone),
     # watching their folders for local changes.
     local_changes = WatchdogChangeMonitor(
@@ -348,6 +365,7 @@ def main() -> int:
             lambda folder, on_done: browsing.list_both(profile.account, folder, on_done)
         ),
         status_of=lambda profile: sync.status(profile.account),
+        load_history=load_activity,
     )
     accounts_changed.append(window.refresh_dashboard)
 
