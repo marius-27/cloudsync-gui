@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- CloudSync GUI managed icon -->
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="#174d79"/>
+  <path d="M37 78h54a18 18 0 0 0 0-36 27 27 0 0 0-51-5 21 21 0 0 0-3 41Z" fill="#fff"/>
+  <path d="M43 69a23 23 0 0 1 36-9l5-6v15H69l5-5a16 16 0 0 0-25 8Zm42 11a23 23 0 0 1-36 9l-5 6V80h15l-5 5a16 16 0 0 0 25-8Z" fill="#148b89"/>
+</svg>

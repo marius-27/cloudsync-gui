@@ -3,7 +3,7 @@
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
-from PySide6.QtCore import QSize, QTimer, QUrl, Signal, SignalInstance
+from PySide6.QtCore import QEvent, QSize, QTimer, QUrl, Signal, SignalInstance
 from PySide6.QtGui import (
     QAction,
     QActionGroup,
@@ -75,6 +75,8 @@ class MainWindow(QMainWindow):
 
     export_logs_requested = Signal(object)
     """Emitted with the destination chosen for a sanitized log export."""
+    autostart_change_requested = Signal(bool)
+    register_desktop_requested = Signal()
 
     account_created = Signal(object, object)
     """Emitted when the user finishes the wizard, with the new AccountProfile
@@ -130,12 +132,16 @@ class MainWindow(QMainWindow):
         browse_folders: Callable[[AccountProfile], ListFolders] | None = None,
         status_of: Callable[[AccountProfile], SyncStatus] | None = None,
         load_history: LoadHistory | None = None,
+        tray_available: Callable[[], bool] = lambda: False,
+        autostart_enabled: bool = False,
     ) -> None:
         super().__init__(parent)
         self._status_of = status_of or (
             lambda profile: SyncStatus(account_id=profile.id)
         )
         self._load_history = load_history or (lambda _provider, done: done([]))
+        self._tray_available = tray_available
+        self._quitting = False
         self._browse_folders = browse_folders
         self._list_accounts = list_accounts
         self._protected_folders = tuple(protected_folders)
@@ -169,6 +175,14 @@ class MainWindow(QMainWindow):
         self.remove_account_action = self._create_remove_account_action()
         self.export_logs_action = QAction(self.tr("Export &Logs…"), self)
         self.export_logs_action.triggered.connect(self.export_logs)
+        self.autostart_action = QAction(self.tr("Start at &Login"), self)
+        self.autostart_action.setCheckable(True)
+        self.autostart_action.setChecked(autostart_enabled)
+        self.autostart_action.triggered.connect(self.autostart_change_requested)
+        self.register_desktop_action = QAction(
+            self.tr("Add to Applications Menu"), self
+        )
+        self.register_desktop_action.triggered.connect(self.register_desktop_requested)
         self.quit_action = self._create_quit_action()
         self.about_action = self._create_about_action()
         self.limitations_action = QAction(self.tr("Cloud Service Limitations…"), self)
@@ -311,6 +325,7 @@ class MainWindow(QMainWindow):
         """
         running = self._active_accounts()
         if not running:
+            self._quitting = True
             QApplication.quit()
             return True
         answer = QMessageBox.question(
@@ -325,10 +340,21 @@ class MainWindow(QMainWindow):
         )
         if answer != QMessageBox.StandardButton.Yes:
             return False
+        self._quitting = True
         self.quit_requested.emit()
         return True
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt name
+        if self._quitting:
+            if self._active_accounts():
+                event.ignore()
+            else:
+                event.accept()
+            return
+        if self._tray_available():
+            self.hide()
+            event.ignore()
+            return
         if self._active_accounts() and not self.request_quit():
             event.ignore()
             return
@@ -337,6 +363,15 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         event.accept()
+
+    def changeEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt name
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange and self.isMinimized():
+            QTimer.singleShot(0, self._hide_minimized_to_tray)
+
+    def _hide_minimized_to_tray(self) -> None:
+        if not self._quitting and self.isMinimized() and self._tray_available():
+            self.hide()
 
     def sync_now(self) -> None:
         """Ask which account to synchronize once, right now."""
@@ -759,10 +794,12 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.sign_in_again_action)
         file_menu.addAction(self.remove_account_action)
         file_menu.addAction(self.export_logs_action)
+        file_menu.addAction(self.register_desktop_action)
         file_menu.addSeparator()
         file_menu.addAction(self.quit_action)
 
         view_menu = self.menuBar().addMenu(self.tr("&View"))
+        view_menu.addAction(self.autostart_action)
         theme_menu = view_menu.addMenu(self.tr("&Theme"))
         for action in self.theme_actions.values():
             theme_menu.addAction(action)
@@ -906,7 +943,14 @@ class MainWindow(QMainWindow):
                 self.tr("The folder {folder} does not exist.").format(folder=folder),
             )
             return
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
+            QMessageBox.warning(
+                self,
+                self.tr("Open Folder"),
+                self.tr("The file manager could not be opened for {folder}.").format(
+                    folder=folder
+                ),
+            )
 
     def _show_about(self) -> None:
         QMessageBox.about(

@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QMessageBox, QSystemTrayIcon
 
 from cloudsync_gui.application.accounts import (
     AccountDisconnection,
@@ -61,9 +61,11 @@ from cloudsync_gui.domain.models import (
     has_continuous_mode,
 )
 from cloudsync_gui.domain.models.activity import ActivityEvent
+from cloudsync_gui.infrastructure.autostart import Autostart
 from cloudsync_gui.infrastructure.background import in_thread
 from cloudsync_gui.infrastructure.conflict_files import LocalConflictResolver
 from cloudsync_gui.infrastructure.credentials import KeyringCredentialStore
+from cloudsync_gui.infrastructure.desktop_entry import register_desktop_entry
 from cloudsync_gui.infrastructure.folders import (
     account_folder_problem,
     check_sync_folder,
@@ -138,6 +140,8 @@ from cloudsync_gui.presentation.dialogs import (
 )
 from cloudsync_gui.presentation.dialogs.account_wizard import direction_labels
 from cloudsync_gui.presentation.labels import folder_issue_message, status_message
+from cloudsync_gui.presentation.notifications import DesktopNotifications
+from cloudsync_gui.presentation.tray import ApplicationTray
 from cloudsync_gui.presentation.views import MainWindow
 
 
@@ -350,6 +354,13 @@ def main() -> int:
         back_up=config_backups.back_up,
     )
 
+    autostart = Autostart()
+    try:
+        autostart_enabled = autostart.is_enabled()
+    except (OSError, UnicodeError) as error:
+        log.warning("Could not read autostart entry: %s", error)
+        autostart_enabled = False
+
     window = MainWindow(
         list_accounts=list_accounts,
         protected_folders=private_data_roots(),
@@ -371,8 +382,48 @@ def main() -> int:
         ),
         status_of=lambda profile: sync.status(profile.account),
         load_history=load_activity,
+        tray_available=QSystemTrayIcon.isSystemTrayAvailable,
+        autostart_enabled=autostart_enabled,
     )
+    tray = ApplicationTray(
+        window,
+        lambda: [
+            (sync.status(profile.account), scheduler.is_scheduled(profile.id))
+            for profile in list_accounts()
+        ],
+    )
+
+    def change_autostart(enabled: bool) -> None:
+        try:
+            autostart.set_enabled(enabled)
+        except (OSError, UnicodeError, ValueError) as error:
+            window.autostart_action.setChecked(not enabled)
+            QMessageBox.warning(window, window.tr("Autostart not changed"), str(error))
+
+    window.autostart_change_requested.connect(change_autostart)
+
+    def register_desktop() -> None:
+        try:
+            register_desktop_entry()
+        except (OSError, UnicodeError, ValueError) as error:
+            QMessageBox.warning(
+                window, window.tr("Application not registered"), str(error)
+            )
+        else:
+            window.statusBar().showMessage(
+                window.tr("Added to the applications menu."), 5000
+            )
+
+    window.register_desktop_requested.connect(register_desktop)
+    app.aboutToQuit.connect(tray.tray.hide)
     accounts_changed.append(window.refresh_dashboard)
+    accounts_changed.append(tray.refresh_status)
+    status_listeners.append(lambda _status: tray.refresh_status())
+    notifications = DesktopNotifications(tray.tray, saved_account, window)
+    status_listeners.append(notifications.on_status)
+    tray.tray.messageClicked.connect(tray.show_window)
+    for signal in (window.start_sync_requested, window.stop_sync_requested):
+        signal.connect(lambda _: QTimer.singleShot(0, tray.refresh_status))
 
     # Space each account takes here and in the cloud (FR-05), measured at
     # start, after each run, and for an account just added.
@@ -744,6 +795,7 @@ def main() -> int:
             if profile.start_automatically and profile.provider not in continuous:
                 # In turn, not all at once; problems are logged by the scheduler.
                 scheduler.enable(profile.account, wait_turn=True)
+        tray.refresh_status()
 
     status_listeners.append(show_status)
     status_listeners.append(window.show_status)
