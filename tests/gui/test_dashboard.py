@@ -190,9 +190,13 @@ def test_open_folder(
         sync_target=replace(google_account.sync_target, local_path=tmp_path),
     )
     window = window_with(qtbot, [profile(here)])
-    with patch.object(QDesktopServices, "openUrl") as opened:
+    with (
+        patch.object(QDesktopServices, "openUrl", return_value=True) as opened,
+        patch.object(QMessageBox, "warning") as warned,
+    ):
         window.dashboard.cards[0].open_folder_button.click()
     assert opened.call_args.args[0].toLocalFile() == str(tmp_path)
+    warned.assert_not_called()
 
 
 def test_a_missing_folder_is_reported(
@@ -210,6 +214,25 @@ def test_a_missing_folder_is_reported(
         window.dashboard.cards[0].open_folder_button.click()
     opened.assert_not_called()
     assert "does not exist" in warned.call_args.args[2]
+
+
+def test_file_manager_refusal_is_reported(
+    qtbot: QtBot, google_account: CloudAccount, tmp_path: Path
+) -> None:
+    folder = tmp_path / "Documente #1 %"
+    folder.mkdir()
+    account = replace(
+        google_account,
+        sync_target=replace(google_account.sync_target, local_path=folder),
+    )
+    window = window_with(qtbot, [profile(account)])
+    with (
+        patch.object(QDesktopServices, "openUrl", return_value=False) as opened,
+        patch.object(QMessageBox, "warning") as warned,
+    ):
+        window.dashboard.cards[0].open_folder_button.click()
+    assert opened.call_args.args[0].toLocalFile() == str(folder)
+    assert "could not be opened" in warned.call_args.args[2]
 
 
 def test_every_saved_change_is_reported(

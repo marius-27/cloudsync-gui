@@ -937,7 +937,14 @@ class MainWindow(QMainWindow):
                 self.tr("The folder {folder} does not exist.").format(folder=folder),
             )
             return
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
+            QMessageBox.warning(
+                self,
+                self.tr("Open Folder"),
+                self.tr("The file manager could not be opened for {folder}.").format(
+                    folder=folder
+                ),
+            )
 
     def _show_about(self) -> None:
         QMessageBox.about(
