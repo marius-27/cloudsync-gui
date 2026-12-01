@@ -1,9 +1,11 @@
 """The application's log: a private file plus the terminal, both redacted."""
 
 import io
+import json
 import logging
 import os
 import sys
+from datetime import UTC, datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import TextIO
@@ -49,6 +51,29 @@ class RedactingFilter(logging.Filter):
         return True
 
 
+class StructuredFormatter(logging.Formatter):
+    """One JSON object per record, including only explicitly supported context."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        entry = {
+            "timestamp": datetime.fromtimestamp(record.created, UTC).isoformat(),
+            "level": record.levelname,
+            "logger": redact(record.name),
+            "message": redact(record.getMessage()),
+        }
+        for field in ("event", "account_id", "provider"):
+            value = getattr(record, field, None)
+            if value is not None:
+                entry[field] = redact(str(value))
+        if record.exc_info:
+            entry["exception"] = redact(self.formatException(record.exc_info))
+        elif record.exc_text:
+            entry["exception"] = redact(record.exc_text)
+        if record.stack_info:
+            entry["stack"] = redact(record.stack_info)
+        return json.dumps(entry, ensure_ascii=False)
+
+
 class PrivateRotatingFileHandler(RotatingFileHandler):
     """A rotating log file created readable only by the user (0600)."""
 
@@ -78,7 +103,6 @@ def configure_logging(
     logger.setLevel(level)
     logger.propagate = False
 
-    formatter = logging.Formatter(LOG_FORMAT)
     redacting = RedactingFilter()
     handlers: list[logging.Handler] = [
         PrivateRotatingFileHandler(
@@ -86,8 +110,9 @@ def configure_logging(
         ),
         logging.StreamHandler(stream if stream is not None else sys.stderr),
     ]
+    handlers[0].setFormatter(StructuredFormatter())
+    handlers[1].setFormatter(logging.Formatter(LOG_FORMAT))
     for handler in handlers:
-        handler.setFormatter(formatter)
         handler.addFilter(redacting)
         logger.addHandler(handler)
     return logger

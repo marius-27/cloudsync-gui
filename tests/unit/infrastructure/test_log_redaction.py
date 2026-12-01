@@ -1,6 +1,7 @@
 """No credential ever reaches a log, whatever shape it has or path it takes."""
 
 import io
+import json
 import logging
 import stat
 import sys
@@ -156,6 +157,38 @@ def test_configuring_twice_does_not_duplicate_lines(log_file: Path) -> None:
     configure_logging(log_file, stream=io.StringIO())
     logging.getLogger(LOGGER_NAME).info("once")
     assert written(log_file).count("once") == 1
+
+
+def test_structured_records_are_single_lines_and_redact_context(log_file: Path) -> None:
+    remember_secret("context-secret-value")
+    log = logging.getLogger(f"{LOGGER_NAME}.test")
+    try:
+        raise ValueError("password=context-secret-value")
+    except ValueError:
+        log.exception(
+            "sync failed\nagain: %s",
+            "context-secret-value",
+            extra={
+                "event": "sync.failed",
+                "account_id": "context-secret-value",
+                "provider": "google_drive",
+                "unapproved": "context-secret-value",
+            },
+        )
+    text = written(log_file)
+    lines = text.splitlines()
+    assert len(lines) == 1
+    entry = json.loads(lines[0])
+    assert entry["timestamp"].endswith("+00:00")
+    assert entry["level"] == "ERROR"
+    assert entry["logger"] == f"{LOGGER_NAME}.test"
+    assert entry["message"] == "sync failed\nagain: ***"
+    assert entry["event"] == "sync.failed"
+    assert entry["account_id"] == "***"
+    assert entry["provider"] == "google_drive"
+    assert "ValueError" in entry["exception"]
+    assert "unapproved" not in entry
+    assert "context-secret-value" not in text
 
 
 def test_engine_commands_are_logged_without_secrets(
