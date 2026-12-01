@@ -74,6 +74,91 @@ def test_cards_ask_the_window_to_start_and_stop(
     assert stopped.args == [owner]
 
 
+def test_global_controls_respect_active_and_scheduled_accounts(
+    qtbot: QtBot, onedrive_account: CloudAccount, google_account: CloudAccount
+) -> None:
+    first, second = profile(onedrive_account), profile(google_account)
+    statuses = {
+        first.id: SyncStatus(account_id=first.id, state=SyncState.SYNCING),
+        second.id: SyncStatus(account_id=second.id, state=SyncState.STOPPED),
+    }
+    # The second account is scheduled even though no process is running.
+    stoppable = [first, second]
+    window = MainWindow(
+        list_accounts=lambda: [first, second],
+        status_of=lambda p: statuses[p.id],
+        stoppable_accounts=lambda: list(stoppable),
+    )
+    qtbot.addWidget(window)
+    started: list[AccountProfile] = []
+    synced: list[AccountProfile] = []
+    stopped: list[AccountProfile] = []
+    window.start_sync_requested.connect(started.append)
+    window.sync_now_requested.connect(synced.append)
+    window.stop_sync_requested.connect(stopped.append)
+
+    assert not window.dashboard.start_all_button.isEnabled()
+    window.dashboard.sync_all_button.click()
+    window.dashboard.stop_all_button.click()
+    assert started == []
+    assert synced == [second]
+    assert stopped == [first, second]
+
+
+def test_global_controls_follow_account_and_status_changes(
+    qtbot: QtBot, google_account: CloudAccount
+) -> None:
+    owner = profile(google_account)
+    profiles: list[AccountProfile] = []
+    status = SyncStatus(account_id=owner.id)
+    window = MainWindow(
+        list_accounts=lambda: list(profiles), status_of=lambda _: status
+    )
+    qtbot.addWidget(window)
+    assert not window.dashboard.start_all_button.isEnabled()
+    profiles.append(owner)
+    window.refresh_dashboard()
+    assert window.dashboard.start_all_button.isEnabled()
+    started: list[AccountProfile] = []
+    window.start_sync_requested.connect(started.append)
+    window.dashboard.start_all_button.click()
+    assert started == [owner]
+    status = SyncStatus(account_id=owner.id, state=SyncState.SYNCING)
+    window.show_status(status)
+    qtbot.waitUntil(lambda: not window.dashboard.sync_all_button.isEnabled())
+    profiles.clear()
+    window.refresh_dashboard()
+    assert not window.dashboard.start_all_button.isEnabled()
+
+
+def test_global_start_rechecks_state_between_accounts_and_skips_attention(
+    qtbot: QtBot, onedrive_account: CloudAccount, google_account: CloudAccount
+) -> None:
+    first, second = profile(onedrive_account), profile(google_account)
+    statuses = {
+        first.id: SyncStatus(account_id=first.id),
+        second.id: SyncStatus(account_id=second.id),
+    }
+    window = MainWindow(
+        list_accounts=lambda: [first, second], status_of=lambda p: statuses[p.id]
+    )
+    qtbot.addWidget(window)
+    started: list[AccountProfile] = []
+
+    def on_start(owner: AccountProfile) -> None:
+        started.append(owner)
+        statuses[second.id] = SyncStatus(
+            account_id=second.id,
+            state=SyncState.ERROR,
+            error_message="Sign in required",
+            sign_in_required=True,
+        )
+
+    window.start_sync_requested.connect(on_start)
+    window.dashboard.start_all_button.click()
+    assert started == [first]
+
+
 def test_cards_are_rebuilt_only_when_accounts_change(
     qtbot: QtBot, onedrive_account: CloudAccount, google_account: CloudAccount
 ) -> None:

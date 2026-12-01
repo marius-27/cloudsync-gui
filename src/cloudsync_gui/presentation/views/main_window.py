@@ -3,7 +3,7 @@
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
-from PySide6.QtCore import QSize, QUrl, Signal, SignalInstance
+from PySide6.QtCore import QSize, QTimer, QUrl, Signal, SignalInstance
 from PySide6.QtGui import (
     QAction,
     QActionGroup,
@@ -38,6 +38,7 @@ from cloudsync_gui.domain.models import (
     ProviderType,
     SyncStatus,
     TransferProgress,
+    needs_the_user,
     supports_conflict_policy,
     supports_selection,
 )
@@ -780,6 +781,17 @@ class MainWindow(QMainWindow):
         self.dashboard.stop_requested.connect(self.stop_sync_requested)
         self.dashboard.open_folder_requested.connect(self.open_local_folder)
         self.dashboard.attention_requested.connect(self.attention_requested)
+        self.dashboard.start_all_requested.connect(self.start_all)
+        self.dashboard.sync_all_requested.connect(self.sync_all_now)
+        self.dashboard.stop_all_requested.connect(self.stop_all)
+        for signal in (
+            self.start_sync_requested,
+            self.sync_now_requested,
+            self.stop_sync_requested,
+        ):
+            signal.connect(
+                lambda _: QTimer.singleShot(0, self._refresh_global_controls)
+            )
         for page in Page:
             title, message = entries[page]
             item = QListWidgetItem(title, self.sidebar)
@@ -804,10 +816,45 @@ class MainWindow(QMainWindow):
     def refresh_dashboard(self) -> None:
         """Show the accounts as they are saved now (FR-05)."""
         self.dashboard.show_accounts(self._list_accounts(), self._status_of)
+        self._refresh_global_controls()
 
     def show_status(self, status: SyncStatus) -> None:
         """An engine reported a new status for one account."""
         self.dashboard.show_status(status)
+        QTimer.singleShot(0, self._refresh_global_controls)
+
+    def _refresh_global_controls(self) -> None:
+        profiles = self._list_accounts()
+        stoppable = {p.id for p in self._stoppable_accounts()}
+        eligible = [p for p in profiles if not needs_the_user(self._status_of(p))]
+        self.dashboard.set_global_controls(
+            can_start=any(
+                p.id not in stoppable and not self._status_of(p).is_active
+                for p in eligible
+            ),
+            can_sync=any(not self._status_of(p).is_active for p in eligible),
+            can_stop=bool(stoppable),
+        )
+
+    def start_all(self) -> None:
+        for profile in self._list_accounts():
+            if profile.id not in {p.id for p in self._stoppable_accounts()}:
+                status = self._status_of(profile)
+                if not status.is_active and not needs_the_user(status):
+                    self.start_sync_requested.emit(profile)
+        self._refresh_global_controls()
+
+    def sync_all_now(self) -> None:
+        for profile in self._list_accounts():
+            status = self._status_of(profile)
+            if not status.is_active and not needs_the_user(status):
+                self.sync_now_requested.emit(profile)
+        self._refresh_global_controls()
+
+    def stop_all(self) -> None:
+        for profile in self._stoppable_accounts():
+            self.stop_sync_requested.emit(profile)
+        self._refresh_global_controls()
 
     def show_storage(self, account_id: AccountId, storage: AccountStorage) -> None:
         """New space figures for one account."""

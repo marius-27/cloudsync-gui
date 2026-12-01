@@ -6,7 +6,9 @@ from collections.abc import Callable
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QFrame,
+    QHBoxLayout,
     QLabel,
+    QPushButton,
     QScrollArea,
     QStackedLayout,
     QVBoxLayout,
@@ -41,6 +43,9 @@ class DashboardPage(QWidget):
     """Emitted with the AccountProfile whose local folder to show."""
     attention_requested = Signal(object)
     """Emitted with the AccountProfile whose stopped state to fix."""
+    start_all_requested = Signal()
+    sync_all_requested = Signal()
+    stop_all_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -60,11 +65,26 @@ class DashboardPage(QWidget):
 
         self.summary_label = QLabel()
         self.summary_label.setObjectName("dashboardSummary")
+        self.start_all_button = QPushButton(self.tr("Start all"))
+        self.sync_all_button = QPushButton(self.tr("Sync all now"))
+        self.stop_all_button = QPushButton(self.tr("Stop all"))
+        self.start_all_button.clicked.connect(self.start_all_requested.emit)
+        self.sync_all_button.clicked.connect(self.sync_all_requested.emit)
+        self.stop_all_button.clicked.connect(self.stop_all_requested.emit)
+        controls = QHBoxLayout()
+        for button in (
+            self.start_all_button,
+            self.sync_all_button,
+            self.stop_all_button,
+        ):
+            controls.addWidget(button)
+        controls.addStretch()
         self._cards_layout = QVBoxLayout()
         self._cards_layout.setSpacing(12)
         content = QWidget()
         content_layout = QVBoxLayout(content)
         content_layout.addWidget(self.summary_label)
+        content_layout.addLayout(controls)
         content_layout.addLayout(self._cards_layout)
         content_layout.addStretch()
         scroll = QScrollArea()
@@ -80,6 +100,14 @@ class DashboardPage(QWidget):
     @property
     def showing_accounts(self) -> bool:
         return self._stack.currentIndex() == 1
+
+    def set_global_controls(
+        self, *, can_start: bool, can_sync: bool, can_stop: bool
+    ) -> None:
+        """Reflect the current availability of the global actions."""
+        self.start_all_button.setEnabled(can_start)
+        self.sync_all_button.setEnabled(can_sync)
+        self.stop_all_button.setEnabled(can_stop)
 
     def show_accounts(
         self, profiles: list[AccountProfile], status_of: StatusOf
