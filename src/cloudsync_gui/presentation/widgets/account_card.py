@@ -16,6 +16,7 @@ from cloudsync_gui.presentation.labels import (
     mode_label,
     provider_label,
     state_label,
+    transfers_label,
 )
 
 TRANSITIONAL_STATES = frozenset({SyncState.STARTING, SyncState.STOPPING})
@@ -96,6 +97,8 @@ class AccountCard(QFrame):
         self.state_label.setObjectName("accountState")
         self.last_sync_label = QLabel()
         self.last_sync_label.setObjectName("accountLastSync")
+        self.transfers_label = QLabel()
+        self.transfers_label.setObjectName("accountTransfers")
         self.error_label = QLabel()
         self.error_label.setObjectName("accountError")
         self.error_label.setWordWrap(True)
@@ -148,6 +151,12 @@ class AccountCard(QFrame):
             when = status.last_sync_at.astimezone().strftime("%Y-%m-%d %H:%M")
             self.last_sync_label.setText(self.tr("Last sync: {when}").format(when=when))
 
+        summary = status.last_transfers
+        self.transfers_label.setText(
+            "" if summary is None else transfers_label(summary)
+        )
+        self.transfers_label.setVisible(summary is not None)
+
         message = status.error_message or status.warning_message
         self.error_label.setText(message or "")
         self.error_label.setVisible(message is not None)
@@ -186,5 +195,6 @@ class AccountCard(QFrame):
         layout.addWidget(
             self.last_sync_label, 3, 1, alignment=Qt.AlignmentFlag.AlignRight
         )
-        layout.addWidget(self.error_label, 4, 0, 1, 2)
-        layout.addLayout(buttons, 5, 0, 1, 2)
+        layout.addWidget(self.transfers_label, 4, 0, 1, 2)
+        layout.addWidget(self.error_label, 5, 0, 1, 2)
+        layout.addLayout(buttons, 6, 0, 1, 2)

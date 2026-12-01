@@ -107,8 +107,10 @@ from cloudsync_gui.infrastructure.providers.google_drive.output import (
     BisyncConflictReader,
     DryRunReader,
     MassDeletion,
+    TransferReader,
     access_failure,
     duplicate_notice,
+    failure_detail,
     is_authentication_failure,
     lock_found,
     mass_deletion,
@@ -331,6 +333,8 @@ class _Run:
     carries_check_file: bool = False
     unexportable_type: str | None = None
     duplicate_path: str | None = None
+    transfers: TransferReader = field(default_factory=lambda: TransferReader(None))
+    """What the run carried and deleted (stage 16)."""
     conflicts: BisyncConflictReader = field(
         default_factory=lambda: BisyncConflictReader(CONFLICT_SUFFIX)
     )
@@ -464,7 +468,7 @@ class GoogleDriveProvider(
             if result.succeeded:
                 on_done(reader.result())
                 return
-            details = result.error_output[-1] if result.error_output else ""
+            details = failure_detail(result.error_output)
             on_done(PreviewFailure(f"The dry run did not complete. {details}".strip()))
 
         _log.info(
@@ -542,6 +546,9 @@ class GoogleDriveProvider(
             prepared.sign_in,
             filters=prepared.filters,
             carries_check_file=prepared.carries_check_file,
+            transfers=TransferReader(
+                {DOWNLOAD: "local", UPLOAD: "online"}.get(operation)
+            ),
         )
 
     def _refuse(self, account: CloudAccount, refusal: _Refusal) -> None:
@@ -802,6 +809,7 @@ class GoogleDriveProvider(
         if duplicate is not None and run.duplicate_path is None:
             run.duplicate_path = duplicate
         run.conflicts.feed(line.text)
+        run.transfers.feed(line.text)
         if needs_resync(line.text):
             run.state_lost = True
         if lock_found(line.text):
@@ -882,7 +890,10 @@ class GoogleDriveProvider(
             warning = " ".join(warnings) or None
             self._book.set(
                 SyncStatus(
-                    account_id=account_id, last_sync_at=now, warning_message=warning
+                    account_id=account_id,
+                    last_sync_at=now,
+                    warning_message=warning,
+                    last_transfers=None if run is None else run.transfers.result(),
                 )
             )
             return
@@ -900,6 +911,9 @@ class GoogleDriveProvider(
                     account_id=account_id,
                     last_sync_at=status.last_sync_at,
                     warning_message=warning,
+                    last_transfers=(
+                        status.last_transfers if run is None else run.transfers.result()
+                    ),
                 )
             )
             return
@@ -1039,7 +1053,7 @@ class GoogleDriveProvider(
                 result.exit_code or 0,
                 f"The {{operation}} failed (rclone exit code {result.exit_code}).",
             ).format(operation=operation.name, done=operation.done, missing=missing)
-        details = result.error_output[-1] if result.error_output else None
+        details = failure_detail(result.error_output) or None
         return f"{reason} {details}" if details else reason
 
     def list_folders(

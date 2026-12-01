@@ -3,7 +3,7 @@
 from html import escape
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication
+from PySide6.QtCore import QCoreApplication, QLocale
 
 from cloudsync_gui.domain.models import (
     CloudAccount,
@@ -16,6 +16,7 @@ from cloudsync_gui.domain.models import (
     SyncPreview,
     SyncState,
     SyncStatus,
+    TransferSummary,
     has_continuous_mode,
 )
 
@@ -304,3 +305,31 @@ def attention_label(status: SyncStatus) -> str | None:
     if status.deletion_limit_exceeded:
         return tr("Review Deletions…")
     return None
+
+
+def data_size(size: int) -> str:
+    """``size`` bytes as people read it (e.g. 5.38 KiB), in the user's locale."""
+    return QLocale().formattedDataSize(size)
+
+
+def transfers_label(summary: TransferSummary) -> str:
+    """What the last run did, in one line, for an account's card."""
+
+    def tr(text: str) -> str:
+        return QCoreApplication.translate(_CONTEXT, text)
+
+    if summary.is_empty:
+        return tr("Last run: nothing to change")
+    parts = [
+        text.format(count=count)
+        for count, text in (
+            (summary.uploaded, tr("{count} uploaded")),
+            (summary.downloaded, tr("{count} downloaded")),
+            (summary.deleted_locally, tr("{count} deleted here")),
+            (summary.deleted_online, tr("{count} deleted online")),
+        )
+        if count
+    ]
+    if summary.bytes_transferred:
+        parts.append(data_size(summary.bytes_transferred))
+    return tr("Last run: {parts}").format(parts=" · ".join(parts))

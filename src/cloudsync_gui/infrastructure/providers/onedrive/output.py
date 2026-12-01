@@ -11,7 +11,12 @@ import re
 from dataclasses import dataclass
 from enum import StrEnum
 
-from cloudsync_gui.domain.models import PreviewAction, PreviewTally, SyncPreview
+from cloudsync_gui.domain.models import (
+    PreviewAction,
+    PreviewTally,
+    SyncPreview,
+    TransferSummary,
+)
 
 
 class OneDriveEvent(StrEnum):
@@ -196,3 +201,48 @@ class DryRunReader:
 
     def result(self) -> SyncPreview:
         return self._tally.result()
+
+
+_TRANSFERS: tuple[tuple[str, str, str], ...] = (
+    ("Uploading new file: ", " ... done", "uploaded"),
+    ("Uploading modified file: ", " ... done", "uploaded"),
+    ("Downloading file: ", " ... done", "downloaded"),
+    ("Deleting local file: ", "", "deleted_locally"),
+    ("Deleting local directory: ", "", "deleted_locally"),
+    ("Deleting item from Microsoft OneDrive: ", "", "deleted_online"),
+    ("Deleting online file from Microsoft OneDrive: ", "", "deleted_online"),
+    ("Deleting online folder from Microsoft OneDrive: ", "", "deleted_online"),
+)
+"""Client v2.5.12 (src/sync.d), printed without ``--verbose``: a transfer as
+one line ending "... done" (or "... failed!", not counted), a deletion as
+it is made."""
+
+
+class TransferCounter:
+    """Counts what the client reports doing, until :meth:`take` is called.
+
+    The client does not report sizes, so no byte total is kept.
+    """
+
+    def __init__(self) -> None:
+        self._counts = dict.fromkeys(
+            ("uploaded", "downloaded", "deleted_locally", "deleted_online"), 0
+        )
+
+    def feed(self, text: str) -> None:
+        if text.startswith("DRY-RUN"):
+            return
+        for prefix, ending, key in _TRANSFERS:
+            if prefix in text and text.rstrip().endswith(ending):
+                self._counts[key] += 1
+                return
+
+    @property
+    def counted(self) -> bool:
+        return any(self._counts.values())
+
+    def take(self) -> TransferSummary:
+        """What was counted since the last call; counting starts again."""
+        summary = TransferSummary(**self._counts)
+        self._counts = dict.fromkeys(self._counts, 0)
+        return summary

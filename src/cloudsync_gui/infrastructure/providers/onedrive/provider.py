@@ -70,6 +70,7 @@ from cloudsync_gui.infrastructure.providers.onedrive.names import (
 from cloudsync_gui.infrastructure.providers.onedrive.output import (
     DryRunReader,
     OneDriveEvent,
+    TransferCounter,
     classify_line,
     is_authentication_failure,
     is_big_delete,
@@ -215,6 +216,8 @@ class OneDriveProvider(
         self._clock = clock
         self._book = StatusBook(on_status_changed)
         self._on_conflicts = on_conflicts
+        self._transfers: dict[AccountId, TransferCounter] = {}
+        """What each running client reported doing in its current cycle."""
         self._detection: ClientDetection | None = None
         self._processes: dict[AccountId, ProcessHandle] = {}
         self._sign_in_lost: set[AccountId] = set()
@@ -401,6 +404,8 @@ class OneDriveProvider(
         self._book.set(
             replace(status.transition_to(SyncState.STARTING), warning_message=None)
         )
+        # A run that failed may have left counts behind: they are not this run's.
+        self._transfers.pop(account.id, None)
 
         prepared = self._prepare(account, reconcile=reconcile)
         if isinstance(prepared, _Refusal):
@@ -530,6 +535,7 @@ class OneDriveProvider(
         if is_big_delete(line.text):
             self._stopped_at_limit.add(account_id)
         self._report_conflict(account_id, line.text)
+        self._transfers.setdefault(account_id, TransferCounter()).feed(line.text)
         event = classify_line(line.text)
         status = self._book.find(account_id)
         notice = unsupported_item_notice(line.text)
@@ -554,11 +560,11 @@ class OneDriveProvider(
             self._in_cycle.discard(account_id)
             self._cancel_quiet_timer(account_id)
             if status.state is SyncState.SYNCING:
-                self._book.set(status.finish_sync(self._clock()))
+                self._book.set(self._finished_cycle(account_id, status))
             elif status.state is SyncState.STARTING:
                 # The start message can be missed; the completion still counts.
                 syncing = status.transition_to(SyncState.SYNCING)
-                self._book.set(syncing.finish_sync(self._clock()))
+                self._book.set(self._finished_cycle(account_id, syncing))
         elif event is OneDriveEvent.ACTIVITY:
             if status.state in (SyncState.IDLE, SyncState.STARTING):
                 self._book.set(status.transition_to(SyncState.SYNCING))
@@ -636,9 +642,17 @@ class OneDriveProvider(
                 and status.state is SyncState.SYNCING
                 and account_id not in self._in_cycle
             ):
-                self._book.set(status.finish_sync(self._clock()))
+                self._book.set(self._finished_cycle(account_id, status))
 
         self._quiet_timers[account_id] = self._schedule(QUIET_PERIOD, quiet)
+
+    def _finished_cycle(self, account_id: AccountId, status: SyncStatus) -> SyncStatus:
+        """``status`` after a completed cycle, with what the cycle did."""
+        counter = self._transfers.get(account_id)
+        finished = status.finish_sync(self._clock())
+        if counter is None:
+            return finished
+        return replace(finished, last_transfers=counter.take())
 
     def _cancel_quiet_timer(self, account_id: AccountId) -> None:
         cancel = self._quiet_timers.pop(account_id, None)
@@ -668,12 +682,19 @@ class OneDriveProvider(
             # The refusal counts even if the client exited with 0.
             result.succeeded and not stopped_at_limit
         ):
-            # The process is gone either way; keep only the last sync time.
+            # The process is gone either way; keep only the last sync time
+            # and what the last cycle did (or the unfinished one, if stopped).
+            counter = self._transfers.pop(account_id, None)
             self._book.set(
                 SyncStatus(
                     account_id=account_id,
                     last_sync_at=status.last_sync_at,
                     warning_message=status.warning_message,
+                    last_transfers=(
+                        counter.take()
+                        if counter is not None and counter.counted
+                        else status.last_transfers
+                    ),
                 )
             )
             return
