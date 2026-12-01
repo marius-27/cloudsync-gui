@@ -2,6 +2,7 @@
 
 import sqlite3
 import stat
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -82,3 +83,14 @@ def test_rejects_naive_time_and_empty_fields() -> None:
         )
     with pytest.raises(DomainValidationError):
         event(" ")
+
+
+def test_provider_filter_is_applied_before_limit(tmp_path: Path) -> None:
+    repository = SqliteActivityRepository(tmp_path / "activity.sqlite3")
+    repository.append(replace(event("OneDrive"), provider=ProviderType.ONEDRIVE))
+    for index in range(101):
+        repository.append(event(f"Google {index}"))
+    assert [
+        item.message for item in repository.recent(provider=ProviderType.ONEDRIVE)
+    ] == ["OneDrive"]
+    assert len(repository.recent(provider=ProviderType.GOOGLE_DRIVE)) == 100

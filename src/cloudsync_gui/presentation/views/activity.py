@@ -5,6 +5,8 @@ from collections.abc import Callable
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QComboBox,
+    QHBoxLayout,
     QHeaderView,
     QLabel,
     QPushButton,
@@ -14,12 +16,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from cloudsync_gui.domain.models import AccountId, AccountProfile
+from cloudsync_gui.domain.models import AccountId, AccountProfile, ProviderType
 from cloudsync_gui.domain.models.activity import ActivityEvent
 from cloudsync_gui.presentation.labels import provider_label
 
 type HistoryResult = list[ActivityEvent] | str
-type LoadHistory = Callable[[Callable[[HistoryResult], None]], None]
+type LoadHistory = Callable[
+    [ProviderType | None, Callable[[HistoryResult], None]], None
+]
 
 
 class ActivityPage(QWidget):
@@ -40,6 +44,11 @@ class ActivityPage(QWidget):
         self.message.setTextFormat(Qt.TextFormat.PlainText)
         self.refresh_button = QPushButton(self.tr("Refresh"))
         self.refresh_button.clicked.connect(self.refresh)
+        self.provider_filter = QComboBox()
+        self.provider_filter.addItem(self.tr("All services"), None)
+        for provider in ProviderType:
+            self.provider_filter.addItem(provider_label(provider), provider.value)
+        self.provider_filter.currentIndexChanged.connect(self.refresh)
         self.table = QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(
             [
@@ -56,7 +65,12 @@ class ActivityPage(QWidget):
             3, QHeaderView.ResizeMode.Stretch
         )
         layout = QVBoxLayout(self)
-        layout.addWidget(self.refresh_button, alignment=Qt.AlignmentFlag.AlignLeft)
+        controls = QHBoxLayout()
+        controls.addWidget(QLabel(self.tr("Service:")))
+        controls.addWidget(self.provider_filter)
+        controls.addWidget(self.refresh_button)
+        controls.addStretch()
+        layout.addLayout(controls)
         layout.addWidget(self.message)
         layout.addWidget(self.table)
 
@@ -64,7 +78,9 @@ class ActivityPage(QWidget):
         self._generation += 1
         generation = self._generation
         self.message.setText(self.tr("Loading activity…"))
-        self._load(lambda result: self._show_result(generation, result))
+        value = self.provider_filter.currentData()
+        provider = ProviderType(value) if value is not None else None
+        self._load(provider, lambda result: self._show_result(generation, result))
 
     def _show_result(self, generation: int, result: HistoryResult) -> None:
         if generation != self._generation:

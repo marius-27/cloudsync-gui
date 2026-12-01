@@ -131,7 +131,7 @@ class MainWindow(QMainWindow):
         self._status_of = status_of or (
             lambda profile: SyncStatus(account_id=profile.id)
         )
-        self._load_history = load_history or (lambda done: done([]))
+        self._load_history = load_history or (lambda _provider, done: done([]))
         self._browse_folders = browse_folders
         self._list_accounts = list_accounts
         self._protected_folders = tuple(protected_folders)

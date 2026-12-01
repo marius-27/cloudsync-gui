@@ -50,6 +50,10 @@ class SqliteActivityRepository(ActivityRepository):
                 "account_id TEXT NOT NULL, provider TEXT NOT NULL, "
                 "kind TEXT NOT NULL, message TEXT NOT NULL)"
             )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS activity_provider_id "
+                "ON activity(provider, id)"
+            )
             connection.execute("PRAGMA user_version = 1")
 
     def append(self, event: ActivityEvent) -> None:
@@ -67,15 +71,24 @@ class SqliteActivityRepository(ActivityRepository):
                 ),
             )
 
-    def recent(self, *, limit: int = 100) -> list[ActivityEvent]:
+    def recent(
+        self, *, limit: int = 100, provider: ProviderType | None = None
+    ) -> list[ActivityEvent]:
         if limit < 1:
             raise ValueError("limit must be positive")
         with closing(sqlite3.connect(self._path)) as connection:
-            rows = connection.execute(
-                "SELECT occurred_at, account_id, provider, kind, message "
-                "FROM activity ORDER BY id DESC LIMIT ?",
-                (limit,),
-            ).fetchall()
+            if provider is None:
+                rows = connection.execute(
+                    "SELECT occurred_at, account_id, provider, kind, message "
+                    "FROM activity ORDER BY id DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+            else:
+                rows = connection.execute(
+                    "SELECT occurred_at, account_id, provider, kind, message "
+                    "FROM activity WHERE provider = ? ORDER BY id DESC LIMIT ?",
+                    (provider.value, limit),
+                ).fetchall()
         return [
             ActivityEvent(
                 occurred_at=datetime.fromisoformat(time),

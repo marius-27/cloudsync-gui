@@ -3,6 +3,7 @@
 from abc import ABC, abstractmethod
 
 from cloudsync_gui.domain.models.activity import ActivityEvent
+from cloudsync_gui.domain.models.provider import ProviderType
 
 
 class ActivityRepository(ABC):
@@ -13,5 +14,7 @@ class ActivityRepository(ABC):
         """Persist one event."""
 
     @abstractmethod
-    def recent(self, *, limit: int = 100) -> list[ActivityEvent]:
+    def recent(
+        self, *, limit: int = 100, provider: ProviderType | None = None
+    ) -> list[ActivityEvent]:
         """Return the most recently recorded events, newest first."""

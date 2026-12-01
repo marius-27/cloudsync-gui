@@ -292,10 +292,13 @@ def main() -> int:
     status_listeners.append(activity.on_status)
     app.aboutToQuit.connect(activity_writer.close)
 
-    def load_activity(done: Callable[[list[ActivityEvent] | str], None]) -> None:
+    def load_activity(
+        provider: ProviderType | None,
+        done: Callable[[list[ActivityEvent] | str], None],
+    ) -> None:
         def read() -> object:
             try:
-                return SqliteActivityRepository().recent()
+                return SqliteActivityRepository().recent(provider=provider)
             except Exception:
                 log.exception("Could not load synchronization activity")
                 return "The activity database could not be read."

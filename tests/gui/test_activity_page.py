@@ -22,7 +22,7 @@ def test_navigation_loads_recent_events(
         kind="sync.completed",
         message="2 uploaded <file>",
     )
-    window = MainWindow(load_history=lambda done: done([event]))
+    window = MainWindow(load_history=lambda _provider, done: done([event]))
     qtbot.addWidget(window)
     window.navigate_to(Page.ACTIVITY)
     table = window.activity_page.table
@@ -36,7 +36,9 @@ def test_navigation_loads_recent_events(
 def test_refresh_empty_error_and_out_of_order_results(qtbot: QtBot) -> None:
     callbacks: list[Callable[[HistoryResult], None]] = []
 
-    def load(done: Callable[[HistoryResult], None]) -> None:
+    def load(
+        _provider: ProviderType | None, done: Callable[[HistoryResult], None]
+    ) -> None:
         callbacks.append(done)
 
     page = ActivityPage(load, list)
@@ -50,3 +52,24 @@ def test_refresh_empty_error_and_out_of_order_results(qtbot: QtBot) -> None:
     page.refresh()
     callbacks[2]([])
     assert page.message.text() == "No activity yet."
+
+
+def test_changing_provider_loads_filter_and_ignores_old_response(qtbot: QtBot) -> None:
+    calls: list[tuple[ProviderType | None, Callable[[HistoryResult], None]]] = []
+
+    def load(
+        provider: ProviderType | None, done: Callable[[HistoryResult], None]
+    ) -> None:
+        calls.append((provider, done))
+
+    page = ActivityPage(load, list)
+    qtbot.addWidget(page)
+    page.refresh()
+    page.provider_filter.setCurrentIndex(1)
+    assert calls[0][0] is None
+    assert calls[1][0] is ProviderType.ONEDRIVE
+    calls[1][1]([])
+    calls[0][1]("old error")
+    assert page.message.text() == "No activity yet."
+    page.provider_filter.setCurrentIndex(2)
+    assert calls[2][0] is ProviderType.GOOGLE_DRIVE
