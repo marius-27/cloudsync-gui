@@ -1,8 +1,9 @@
 """Listing conflicts and choosing what to keep (FR-08)."""
 
 from datetime import UTC, datetime
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
+from PySide6.QtWidgets import QLabel
 from pytestqt.qtbot import QtBot
 
 from cloudsync_gui.domain.models import (
@@ -94,3 +95,25 @@ def test_the_window_shows_how_many_wait(qtbot: QtBot) -> None:
     assert window.conflicts_action.text() == "Con&flicts…"
     with qtbot.waitSignal(window.conflicts_requested):
         window.conflicts_action.trigger()
+
+
+def test_the_backup_folder_is_named_and_every_choice_offered(
+    qtbot: QtBot, google_account: CloudAccount
+) -> None:
+    owner = profile(google_account)
+    open_one = conflict(google_account, "plan.txt", "plan.txt.conflict1")
+    choices = tuple(ConflictChoice)
+    dialog = ConflictsDialog(
+        [OpenConflict(owner, open_one, choices)],
+        [],
+        backup_folder=Path("/home/u/.local/share/cloudsync-gui/backups"),
+    )
+    qtbot.addWidget(dialog)
+    explanation = dialog.findChildren(QLabel)[0].text()
+    assert "(/home/u/.local/share/cloudsync-gui/backups)" in explanation
+    with qtbot.waitSignal(dialog.resolve_requested) as blocker:
+        dialog.keep_online_button.click()
+    assert blocker.args == [owner, open_one, ConflictChoice.KEEP_ONLINE]
+    with qtbot.waitSignal(dialog.resolve_requested) as blocker:
+        dialog.keep_local_button.click()
+    assert blocker.args == [owner, open_one, ConflictChoice.KEEP_LOCAL]

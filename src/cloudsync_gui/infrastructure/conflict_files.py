@@ -6,23 +6,42 @@ next run carry whatever is changed there to the cloud:
 - rclone bisync renames the versions ``<name>.conflict<n>`` (both, or only
   the loser when a winner keeps ``<name>``);
 - the OneDrive client gives ``<name>`` the online version and keeps this
-  computer's as ``<stem>-<device>-safeBackup-<nnnn><ext>``.
+  computer's as ``<stem>-<device>-safeBackup-<nnnn><ext>`` (or only the
+  backup, when the file was deleted online).
 
-"Keep both" gives the online version the file's own name and this
-computer's a clear one, ``<stem> (local YYYY-MM-DD)<ext>``; if this
-computer's version already holds the name, the online one is the one
-renamed ``(online …)``. Files are only renamed, never overwritten: a name
-already taken by something else stops the resolution.
+The decisions:
+
+- Keep both: the online version gets the file's own name and this
+  computer's a clear one, ``<stem> (local YYYY-MM-DD)<ext>``; if this
+  computer's version already holds the name, the online one is renamed
+  ``(online …)``.
+- Keep this computer's version, or the online one: the other version is
+  moved into ``backups/<account>/<date-time>/`` beside the download
+  backups (D13), keeping its place in the folder, and the kept one gets the
+  file's name. The engine then removes the other version online (Drive's
+  trash, OneDrive's recycle bin, D24). Without an online version (deleted
+  online, or not reported), keeping the online one means not keeping this
+  computer's: it is moved aside.
+
+Nothing is overwritten or deleted: a name already taken stops the
+resolution, and a step that fails undoes the earlier ones.
 """
 
 import contextlib
+import errno
 import os
 import posixpath
-from datetime import datetime
+import shutil
+from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 from cloudsync_gui.domain.contracts import ConflictResolver
 from cloudsync_gui.domain.models import CloudAccount, ConflictChoice, SyncConflict
+from cloudsync_gui.infrastructure.providers.google_drive.backups import (
+    default_backup_root,
+    new_backup_dir,
+)
 
 
 def clear_name(
@@ -44,19 +63,35 @@ def clear_name(
 
 
 class LocalConflictResolver(ConflictResolver):
-    """Renames versions in the account's local folder; nothing is deleted."""
+    """Moves versions in the account's local folder; nothing is deleted."""
+
+    def __init__(
+        self,
+        backup_root: Path | None = None,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
+        self._backup_root = backup_root or default_backup_root()
+        self._clock = clock
+
+    @property
+    def backup_root(self) -> Path:
+        """Where versions left out are moved, one folder per account."""
+        return self._backup_root
 
     def supports(self, choice: ConflictChoice) -> bool:
-        return choice is ConflictChoice.KEEP_BOTH
+        return isinstance(choice, ConflictChoice)
 
     def can_resolve(self, conflict: SyncConflict, choice: ConflictChoice) -> bool:
-        if choice is not ConflictChoice.KEEP_BOTH or conflict.local_copy is None:
-            return False
-        # This computer's version already has the name: the online one must
-        # be known to be renamed.
-        return conflict.local_copy != conflict.path or (
-            conflict.online_copy is not None and conflict.online_copy != conflict.path
-        )
+        local, online, path = conflict.local_copy, conflict.online_copy, conflict.path
+        if local is None:
+            return False  # this computer's version cannot be found
+        if choice is ConflictChoice.KEEP_BOTH:
+            # Already at the name, the local one stays: the online one must
+            # be known, to be renamed.
+            return local != path or (online is not None and online != path)
+        if choice is ConflictChoice.KEEP_LOCAL:
+            return local != online and (online is not None or local != path)
+        return local != online  # KEEP_ONLINE
 
     def resolve(
         self, account: CloudAccount, conflict: SyncConflict, choice: ConflictChoice
@@ -70,17 +105,29 @@ class LocalConflictResolver(ConflictResolver):
             if version is not None:
                 _check_version(root, version)
 
-        moves: list[tuple[PurePosixPath, PurePosixPath]] = []
-        if local == path:
-            assert online is not None
-            moves.append(
-                (online, clear_name(path, "online", conflict.detected_at, root))
-            )
+        def inside(relative: PurePosixPath) -> Path:
+            return root.joinpath(*relative.parts)
+
+        moves: list[tuple[Path, Path]] = []
+        if choice is ConflictChoice.KEEP_BOTH:
+            if local == path:
+                assert online is not None
+                renamed = clear_name(path, "online", conflict.detected_at, root)
+                moves.append((inside(online), inside(renamed)))
+            else:
+                if online is not None and online != path:
+                    moves.append((inside(online), inside(path)))
+                renamed = clear_name(path, "local", conflict.detected_at, root)
+                moves.append((inside(local), inside(renamed)))
         else:
-            if online is not None and online != path:
-                moves.append((online, path))
-            moves.append((local, clear_name(path, "local", conflict.detected_at, root)))
-        _move_all(root, moves)
+            keep_local = choice is ConflictChoice.KEEP_LOCAL
+            kept, left_out = (local, online) if keep_local else (online, local)
+            backups = new_backup_dir(self._backup_root, account.id, self._clock())
+            if left_out is not None:
+                moves.append((inside(left_out), backups.joinpath(*left_out.parts)))
+            if kept is not None and kept != path:
+                moves.append((inside(kept), inside(path)))
+        _move_all(moves)
 
 
 def _check_version(root: Path, version: PurePosixPath) -> None:
@@ -91,18 +138,37 @@ def _check_version(root: Path, version: PurePosixPath) -> None:
         raise OSError(f"{version} is no longer there as a file")
 
 
-def _move_all(root: Path, moves: list[tuple[PurePosixPath, PurePosixPath]]) -> None:
-    """Rename each version in turn; undo the earlier ones if one fails."""
+def _move(source: Path, target: Path) -> None:
+    """Move a file, also to another file system; never over an existing one."""
+    if os.path.lexists(target):
+        raise FileExistsError(f"{target} already exists")
+    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        os.rename(source, target)
+    except OSError as error:
+        if error.errno != errno.EXDEV:
+            raise
+        # Another disk: a complete, flushed copy first, then the original.
+        try:
+            shutil.copy2(source, target)
+            with open(target, "rb") as copy:
+                os.fsync(copy.fileno())
+        except OSError:
+            with contextlib.suppress(OSError):
+                target.unlink()
+            raise
+        source.unlink()
+
+
+def _move_all(moves: list[tuple[Path, Path]]) -> None:
+    """Make each move in turn; undo the earlier ones if one fails."""
     done: list[tuple[Path, Path]] = []
     try:
         for source, target in moves:
-            old, new = root.joinpath(*source.parts), root.joinpath(*target.parts)
-            if os.path.lexists(new):
-                raise FileExistsError(f"{target} already exists")
-            os.rename(old, new)
-            done.append((old, new))
+            _move(source, target)
+            done.append((source, target))
     except OSError:
-        for old, new in reversed(done):
+        for source, target in reversed(done):
             with contextlib.suppress(OSError):
-                os.rename(new, old)
+                _move(target, source)
         raise

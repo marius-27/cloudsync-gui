@@ -1,7 +1,7 @@
 """Files changed on both sides, and the user's decisions about them (FR-08)."""
 
 from dataclasses import dataclass
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from PySide6.QtCore import QCoreApplication, Signal
 from PySide6.QtWidgets import (
@@ -55,6 +55,8 @@ class ConflictsDialog(QDialog):
         open_conflicts: list[OpenConflict],
         history: list[tuple[AccountProfile, SyncConflict]],
         parent: QWidget | None = None,
+        *,
+        backup_folder: Path | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(self.tr("Conflicts"))
@@ -67,8 +69,8 @@ class ConflictsDialog(QDialog):
                 "since they were last synchronized. Both versions were kept. "
                 "Choose which to keep: the change is synchronized on the next "
                 "run. Nothing is deleted; a version left out is moved to the "
-                "backup folder."
-            )
+                "backup folder{folder}."
+            ).format(folder=f" ({backup_folder})" if backup_folder else "")
         )
         explanation.setWordWrap(True)
 

@@ -196,5 +196,3 @@ def test_what_keep_both_needs(
     resolver = LocalConflictResolver()
     found = conflict("a", local, online)
     assert resolver.can_resolve(found, BOTH) is possible
-    assert not resolver.supports(ConflictChoice.KEEP_LOCAL)
-    assert not resolver.can_resolve(found, ConflictChoice.KEEP_LOCAL)

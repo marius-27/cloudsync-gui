@@ -230,9 +230,10 @@ def main() -> int:
         back_up=config_backups.back_up,
     )
     browsing = FolderBrowsing(providers.get, list_local_folders)
+    conflict_resolver = LocalConflictResolver(default_backup_root())
     conflicts = ConflictCenter(
         JsonConflictStore(),
-        LocalConflictResolver(),
+        conflict_resolver,
         state_of=lambda account: sync.status(account).state,
         clock=lambda: datetime.now(UTC),
         on_changed=lambda _account_id: show_open_conflicts(),
@@ -733,7 +734,12 @@ def main() -> int:
 
     def show_conflicts() -> None:
         """List the conflicts and carry out the user's decisions (FR-08)."""
-        dialog = ConflictsDialog(open_conflicts(), conflict_history(), parent=window)
+        dialog = ConflictsDialog(
+            open_conflicts(),
+            conflict_history(),
+            parent=window,
+            backup_folder=conflict_resolver.backup_root,
+        )
 
         def resolve(
             profile: AccountProfile, conflict: SyncConflict, choice: ConflictChoice
