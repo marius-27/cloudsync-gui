@@ -61,6 +61,7 @@ from cloudsync_gui.domain.models import (
     has_continuous_mode,
 )
 from cloudsync_gui.domain.models.activity import ActivityEvent
+from cloudsync_gui.infrastructure.autostart import Autostart
 from cloudsync_gui.infrastructure.background import in_thread
 from cloudsync_gui.infrastructure.conflict_files import LocalConflictResolver
 from cloudsync_gui.infrastructure.credentials import KeyringCredentialStore
@@ -352,6 +353,13 @@ def main() -> int:
         back_up=config_backups.back_up,
     )
 
+    autostart = Autostart()
+    try:
+        autostart_enabled = autostart.is_enabled()
+    except (OSError, UnicodeError) as error:
+        log.warning("Could not read autostart entry: %s", error)
+        autostart_enabled = False
+
     window = MainWindow(
         list_accounts=list_accounts,
         protected_folders=private_data_roots(),
@@ -374,6 +382,7 @@ def main() -> int:
         status_of=lambda profile: sync.status(profile.account),
         load_history=load_activity,
         tray_available=QSystemTrayIcon.isSystemTrayAvailable,
+        autostart_enabled=autostart_enabled,
     )
     tray = ApplicationTray(
         window,
@@ -382,6 +391,15 @@ def main() -> int:
             for profile in list_accounts()
         ],
     )
+
+    def change_autostart(enabled: bool) -> None:
+        try:
+            autostart.set_enabled(enabled)
+        except (OSError, UnicodeError, ValueError) as error:
+            window.autostart_action.setChecked(not enabled)
+            QMessageBox.warning(window, window.tr("Autostart not changed"), str(error))
+
+    window.autostart_change_requested.connect(change_autostart)
     app.aboutToQuit.connect(tray.tray.hide)
     accounts_changed.append(window.refresh_dashboard)
     accounts_changed.append(tray.refresh_status)

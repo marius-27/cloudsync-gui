@@ -75,6 +75,7 @@ class MainWindow(QMainWindow):
 
     export_logs_requested = Signal(object)
     """Emitted with the destination chosen for a sanitized log export."""
+    autostart_change_requested = Signal(bool)
 
     account_created = Signal(object, object)
     """Emitted when the user finishes the wizard, with the new AccountProfile
@@ -131,6 +132,7 @@ class MainWindow(QMainWindow):
         status_of: Callable[[AccountProfile], SyncStatus] | None = None,
         load_history: LoadHistory | None = None,
         tray_available: Callable[[], bool] = lambda: False,
+        autostart_enabled: bool = False,
     ) -> None:
         super().__init__(parent)
         self._status_of = status_of or (
@@ -172,6 +174,10 @@ class MainWindow(QMainWindow):
         self.remove_account_action = self._create_remove_account_action()
         self.export_logs_action = QAction(self.tr("Export &Logs…"), self)
         self.export_logs_action.triggered.connect(self.export_logs)
+        self.autostart_action = QAction(self.tr("Start at &Login"), self)
+        self.autostart_action.setCheckable(True)
+        self.autostart_action.setChecked(autostart_enabled)
+        self.autostart_action.triggered.connect(self.autostart_change_requested)
         self.quit_action = self._create_quit_action()
         self.about_action = self._create_about_action()
         self.limitations_action = QAction(self.tr("Cloud Service Limitations…"), self)
@@ -787,6 +793,7 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.quit_action)
 
         view_menu = self.menuBar().addMenu(self.tr("&View"))
+        view_menu.addAction(self.autostart_action)
         theme_menu = view_menu.addMenu(self.tr("&Theme"))
         for action in self.theme_actions.values():
             theme_menu.addAction(action)
