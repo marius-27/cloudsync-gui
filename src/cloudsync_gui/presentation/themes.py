@@ -1,10 +1,10 @@
 """Light, dark and system color themes (FR-12)."""
 
-from enum import StrEnum
-
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
+
+from cloudsync_gui.domain.models.settings import Theme as Theme
 
 STYLESHEET = """
 QListWidget#navigationSidebar {
@@ -19,14 +19,6 @@ QLabel#accountError {
 }
 """
 """Layout tweaks shared by every theme. Colors come from the palette."""
-
-
-class Theme(StrEnum):
-    """The color theme chosen by the user."""
-
-    SYSTEM = "system"
-    LIGHT = "light"
-    DARK = "dark"
 
 
 def _palette(colors: dict[QPalette.ColorRole, str], disabled_text: str) -> QPalette:
