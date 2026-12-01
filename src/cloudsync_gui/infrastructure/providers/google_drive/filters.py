@@ -49,6 +49,16 @@ def rclone_filters(selection: SelectiveSync) -> str | None:
     return HEADER + "\n".join(lines) + "\n"
 
 
+def filter_rules(selection: SelectiveSync) -> tuple[str, ...]:
+    """The rules of :func:`rclone_filters`, one per ``--filter`` option."""
+    text = rclone_filters(selection)
+    if text is None:
+        return ()
+    return tuple(
+        line for line in text.splitlines() if line and not line.startswith("#")
+    )
+
+
 def filters_signature(filters: str | None) -> str | None:
     """Identifies the rules a reconciliation was made with."""
     if filters is None:

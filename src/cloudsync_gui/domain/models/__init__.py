@@ -14,6 +14,12 @@ from cloudsync_gui.domain.models.capabilities import (
     ProviderCapabilities,
     provider_capabilities,
 )
+from cloudsync_gui.domain.models.compatibility import (
+    CompatibilityFailure,
+    CompatibilityIssue,
+    CompatibilityProblem,
+    CompatibilityReport,
+)
 from cloudsync_gui.domain.models.credentials import (
     CredentialKey,
     CredentialKind,
@@ -98,6 +104,10 @@ __all__ = [
     "AccountId",
     "AccountProfile",
     "CloudAccount",
+    "CompatibilityFailure",
+    "CompatibilityIssue",
+    "CompatibilityProblem",
+    "CompatibilityReport",
     "CredentialKey",
     "CredentialKind",
     "DirectionChangeRisk",

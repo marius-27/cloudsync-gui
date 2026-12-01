@@ -3,9 +3,12 @@
 from cloudsync_gui.domain.contracts.account_repository import AccountRepository
 from cloudsync_gui.domain.contracts.cloud_provider import (
     BrowsingProvider,
+    CancelCheck,
     CancelListing,
     CancelPreview,
     CloudProvider,
+    CompatibilityCallback,
+    CompatibilityCheckingProvider,
     FolderListCallback,
     ForcingProvider,
     PreviewCallback,
@@ -22,9 +25,12 @@ from cloudsync_gui.domain.contracts.credential_store import (
 __all__ = [
     "AccountRepository",
     "BrowsingProvider",
+    "CancelCheck",
     "CancelListing",
     "CancelPreview",
     "CloudProvider",
+    "CompatibilityCallback",
+    "CompatibilityCheckingProvider",
     "CredentialAccessDeniedError",
     "CredentialStore",
     "CredentialStoreError",

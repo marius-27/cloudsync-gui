@@ -15,10 +15,15 @@ from PySide6.QtWidgets import (
 
 from cloudsync_gui.domain.models import (
     AccountProfile,
+    CompatibilityFailure,
+    CompatibilityReport,
     PreviewFailure,
     ProviderType,
     SyncDirection,
     SyncPreview,
+)
+from cloudsync_gui.presentation.dialogs.compatibility_dialog import (
+    compatibility_text,
 )
 from cloudsync_gui.presentation.labels import preview_summary
 
@@ -131,6 +136,13 @@ class ReconciliationDialog(QDialog):
         self.preview_label.setWordWrap(True)
         self._preview_done = False
         self._cancel_preview: Callable[[], None] | None = None
+        self.compatibility_label = QLabel()
+        self.compatibility_label.setObjectName("compatibilityResult")
+        self.compatibility_label.setWordWrap(True)
+        self.compatibility_label.hide()
+        self._compatibility_done = True
+        """Until a check is started: there may be none for this engine."""
+        self._cancel_check: Callable[[], None] | None = None
         self.understood = QCheckBox(understood)
 
         self._buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
@@ -149,6 +161,7 @@ class ReconciliationDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addWidget(self.explanation)
         layout.addWidget(self.preview_label)
+        layout.addWidget(self.compatibility_label)
         layout.addWidget(self.understood)
         layout.addStretch()
         layout.addWidget(self._buttons)
@@ -179,11 +192,34 @@ class ReconciliationDialog(QDialog):
             self.preview_label.setText(preview_summary(result))
         self._update_start_button()
 
+    def compatibility_started(self, cancel: Callable[[], None]) -> None:
+        """A compatibility check is going (D31): starting waits for it too."""
+        self._cancel_check = cancel
+        self._compatibility_done = False
+        self.compatibility_label.setText(
+            self.tr("Checking for items that cannot be synchronized…")
+        )
+        self.compatibility_label.show()
+        self._update_start_button()
+
+    def show_compatibility(
+        self, result: CompatibilityReport | CompatibilityFailure
+    ) -> None:
+        """Show the items that would be left out; a failure does not block."""
+        self._cancel_check = None
+        self._compatibility_done = True
+        self.compatibility_label.setText(compatibility_text(result))
+        self.compatibility_label.show()
+        self._update_start_button()
+
     def done(self, result: int) -> None:
-        if self._cancel_preview is not None:
-            self._cancel_preview()
-            self._cancel_preview = None
+        for cancel in (self._cancel_preview, self._cancel_check):
+            if cancel is not None:
+                cancel()
+        self._cancel_preview = self._cancel_check = None
         super().done(result)
 
     def _update_start_button(self) -> None:
-        self.start_button.setEnabled(self._preview_done and self.confirmed)
+        self.start_button.setEnabled(
+            self._preview_done and self._compatibility_done and self.confirmed
+        )

@@ -8,8 +8,11 @@ from pathlib import Path, PurePosixPath
 
 from cloudsync_gui.domain.contracts import (
     BrowsingProvider,
+    CancelCheck,
     CancelListing,
     CancelPreview,
+    CompatibilityCallback,
+    CompatibilityCheckingProvider,
     FolderListCallback,
     ForcingProvider,
     PreviewCallback,
@@ -19,6 +22,7 @@ from cloudsync_gui.domain.contracts import (
 from cloudsync_gui.domain.models import (
     AccountId,
     CloudAccount,
+    CompatibilityFailure,
     EngineInfo,
     FolderListing,
     FolderListingFailure,
@@ -72,6 +76,11 @@ from cloudsync_gui.infrastructure.providers.google_drive.commands import (
     GoogleDriveCommandBuilder,
     remote_spec,
 )
+from cloudsync_gui.infrastructure.providers.google_drive.compatibility import (
+    drive_compatibility,
+    parse_export_formats,
+    parse_listing,
+)
 from cloudsync_gui.infrastructure.providers.google_drive.config import (
     DriveScope,
     DriveSettings,
@@ -83,6 +92,7 @@ from cloudsync_gui.infrastructure.providers.google_drive.detection import (
     detect_rclone,
 )
 from cloudsync_gui.infrastructure.providers.google_drive.filters import (
+    filter_rules,
     filters_signature,
     rclone_filters,
 )
@@ -318,7 +328,11 @@ class _Run:
 
 
 class GoogleDriveProvider(
-    ReconcilingProvider, PreviewingProvider, ForcingProvider, BrowsingProvider
+    ReconcilingProvider,
+    PreviewingProvider,
+    ForcingProvider,
+    BrowsingProvider,
+    CompatibilityCheckingProvider,
 ):
     """Runs rclone for Google Drive accounts.
 
@@ -1062,6 +1076,100 @@ class GoogleDriveProvider(
             nonlocal cancelled
             cancelled = True
             handle.stop(grace_period=self._stop_grace_period)
+
+        return cancel
+
+    def check_compatibility(
+        self, account: CloudAccount, on_done: CompatibilityCallback
+    ) -> CancelCheck:
+        """Look for unexportable documents and duplicate names (D31).
+
+        Two read-only rclone runs, one after the other: Google's export
+        formats, then a recursive listing of the chosen folders with every
+        native document in it. It may run while the account synchronizes.
+        A problem found before rclone starts is reported to ``on_done`` at
+        once.
+        """
+        detection = self._detection_result()
+        if detection.executable is None or not detection.info.usable:
+            on_done(CompatibilityFailure("rclone is missing or unsupported."))
+            return lambda: None
+        try:
+            if not self._config_store.has_token(account.id):
+                on_done(
+                    CompatibilityFailure(
+                        "This account is not signed in yet.", sign_in_required=True
+                    )
+                )
+                return lambda: None
+            files = self._config_store.files(account.id)
+        except OSError as error:
+            on_done(CompatibilityFailure(str(error)))
+            return lambda: None
+
+        builder = GoogleDriveCommandBuilder(detection.executable)
+        target = account.sync_target
+        handle: ProcessHandle | None = None
+        cancelled = False
+
+        def failed(result: ProcessResult, what: str) -> CompatibilityFailure:
+            if any(map(is_authentication_failure, result.error_output)):
+                return CompatibilityFailure(SIGN_IN_EXPIRED, sign_in_required=True)
+            details = result.error_output[-1] if result.error_output else ""
+            return CompatibilityFailure(f"Could not read {what}. {details}".strip())
+
+        def run(spec: ProcessSpec, then: Callable[[ProcessResult, str], None]) -> None:
+            nonlocal handle
+            stdout: list[str] = []
+
+            def collect(line: OutputLine) -> None:
+                if line.stream is OutputStream.STDOUT:
+                    stdout.append(line.text)
+
+            def finished(result: ProcessResult) -> None:
+                if not cancelled:
+                    then(result, "\n".join(stdout))
+
+            handle = self._runner.start(spec, on_output=collect, on_finished=finished)
+
+        def formats_read(result: ProcessResult, output: str) -> None:
+            if not result.succeeded:
+                on_done(failed(result, "Google's export formats"))
+                return
+            try:
+                formats = parse_export_formats(output)
+            except ValueError as error:
+                on_done(CompatibilityFailure(str(error)))
+                return
+
+            def listed(result: ProcessResult, output: str) -> None:
+                if not result.succeeded:
+                    on_done(failed(result, "the Google Drive items"))
+                    return
+                try:
+                    items = parse_listing(output)
+                except ValueError as error:
+                    on_done(CompatibilityFailure(str(error)))
+                    return
+                on_done(
+                    drive_compatibility(items, formats, target.google_export_format)
+                )
+
+            run(
+                builder.list_everything(
+                    files, target.remote_path, filter_rules(target.selection)
+                ),
+                listed,
+            )
+
+        _log.info("Checking Google Drive compatibility for %s", account.id)
+        run(builder.export_formats(files), formats_read)
+
+        def cancel() -> None:
+            nonlocal cancelled
+            cancelled = True
+            if handle is not None:
+                handle.stop(grace_period=self._stop_grace_period)
 
         return cancel
 

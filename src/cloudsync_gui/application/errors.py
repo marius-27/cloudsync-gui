@@ -39,6 +39,10 @@ class PreviewNotSupportedError(ApplicationError):
     """The account's engine cannot show what a run would do."""
 
 
+class CompatibilityCheckNotSupportedError(ApplicationError):
+    """The account's items cannot be checked before synchronizing (D31)."""
+
+
 class ReconciliationNotSupportedError(ApplicationError):
     """The account's engine has no initial reconciliation to run."""
 

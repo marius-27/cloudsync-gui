@@ -11,6 +11,10 @@ from cloudsync_gui.domain.models import (
     AccountId,
     AccountProfile,
     CloudAccount,
+    CompatibilityFailure,
+    CompatibilityIssue,
+    CompatibilityProblem,
+    CompatibilityReport,
     PreviewAction,
     PreviewFailure,
     PreviewTally,
@@ -186,3 +190,56 @@ def test_one_way_onedrive_accounts_are_compared_not_merged(
     assert "Nothing is deleted" in text
     assert "uploaded" not in text
     assert "compared again" in dialog.understood.text()
+
+
+FORM = CompatibilityReport(
+    (
+        CompatibilityIssue(
+            CompatibilityProblem.UNEXPORTABLE_DOCUMENT, PurePosixPath("Survey"), "form"
+        ),
+    ),
+    4,
+)
+
+
+def test_without_a_compatibility_check_nothing_is_awaited(qtbot: QtBot) -> None:
+    dialog = open_dialog(qtbot)
+    assert dialog.compatibility_label.isHidden()
+    dialog.understood.setChecked(True)
+    dialog.show_preview(SyncPreview())
+    assert dialog.start_button.isEnabled()
+
+
+def test_start_also_waits_for_the_compatibility_check(qtbot: QtBot) -> None:
+    dialog = open_dialog(qtbot)
+    dialog.compatibility_started(lambda: None)
+    assert not dialog.compatibility_label.isHidden()
+    assert "Checking for items" in dialog.compatibility_label.text()
+    dialog.understood.setChecked(True)
+    dialog.show_preview(SyncPreview())
+    assert not dialog.start_button.isEnabled()
+    dialog.show_compatibility(FORM)
+    assert dialog.start_button.isEnabled()
+    text = dialog.compatibility_label.text()
+    assert "<b>not synchronized</b>" in text and "Survey" in text
+
+
+def test_a_failed_compatibility_check_does_not_block(qtbot: QtBot) -> None:
+    dialog = open_dialog(qtbot)
+    dialog.compatibility_started(lambda: None)
+    dialog.understood.setChecked(True)
+    dialog.show_preview(SyncPreview())
+    dialog.show_compatibility(CompatibilityFailure("offline <now>"))
+    assert dialog.start_button.isEnabled()
+    assert "could not be checked: offline &lt;now&gt;" in (
+        dialog.compatibility_label.text()
+    )
+
+
+def test_closing_stops_both_checks(qtbot: QtBot) -> None:
+    dialog = open_dialog(qtbot)
+    stopped: list[str] = []
+    dialog.preview_started(lambda: stopped.append("preview"))
+    dialog.compatibility_started(lambda: stopped.append("compatibility"))
+    dialog.reject()
+    assert stopped == ["preview", "compatibility"]

@@ -8,8 +8,11 @@ from pathlib import Path, PurePosixPath
 
 from cloudsync_gui.domain.contracts import (
     BrowsingProvider,
+    CancelCheck,
     CancelListing,
     CancelPreview,
+    CompatibilityCallback,
+    CompatibilityCheckingProvider,
     FolderListCallback,
     ForcingProvider,
     PreviewCallback,
@@ -19,6 +22,8 @@ from cloudsync_gui.domain.contracts import (
 from cloudsync_gui.domain.models import (
     AccountId,
     CloudAccount,
+    CompatibilityFailure,
+    CompatibilityReport,
     EngineInfo,
     PreviewFailure,
     ProviderType,
@@ -27,6 +32,7 @@ from cloudsync_gui.domain.models import (
     SyncStatus,
     paths_overlap,
 )
+from cloudsync_gui.infrastructure.background import Background, in_thread
 from cloudsync_gui.infrastructure.locations import (
     private_data_roots,
     touches_private_data,
@@ -56,6 +62,9 @@ from cloudsync_gui.infrastructure.providers.onedrive.instances import (
     InstanceFinder,
     running_instances,
     sync_dir_of,
+)
+from cloudsync_gui.infrastructure.providers.onedrive.names import (
+    onedrive_compatibility,
 )
 from cloudsync_gui.infrastructure.providers.onedrive.output import (
     DryRunReader,
@@ -153,7 +162,11 @@ def utc_now() -> datetime:
 
 
 class OneDriveProvider(
-    ReconcilingProvider, PreviewingProvider, ForcingProvider, BrowsingProvider
+    ReconcilingProvider,
+    PreviewingProvider,
+    ForcingProvider,
+    BrowsingProvider,
+    CompatibilityCheckingProvider,
 ):
     """Runs one ``onedrive --monitor`` process per account.
 
@@ -177,8 +190,10 @@ class OneDriveProvider(
         schedule: Scheduler = qt_schedule,
         stop_grace_period: float = STOP_GRACE_PERIOD,
         find_instances: InstanceFinder = running_instances,
+        background: Background = in_thread,
     ) -> None:
         self._runner = runner
+        self._background = background
         self._find_instances = find_instances
         self._locks: dict[AccountId, Lock] = {}
         self._stop_grace_period = stop_grace_period
@@ -286,6 +301,42 @@ class OneDriveProvider(
         database = self._config_store.config_dir(account.id) / DATABASE_FILE_NAME
         on_done(list_known_folders(database, folder))
         return lambda: None
+
+    def check_compatibility(
+        self, account: CloudAccount, on_done: CompatibilityCallback
+    ) -> CancelCheck:
+        """Look for local names the client would not upload (D31).
+
+        Reads the chosen folders of the local folder on another thread; the
+        client is not needed. Online items the client cannot download
+        (OneNote notebooks, the Personal Vault) cannot be listed this way:
+        they are only reported from the client's own messages during runs.
+        """
+        target = account.sync_target
+        cancelled = False
+
+        def work() -> object:
+            try:
+                return onedrive_compatibility(
+                    target.local_path, target.selection, cancelled=lambda: cancelled
+                )
+            except OSError as error:
+                return CompatibilityFailure(f"Could not read the local folder: {error}")
+
+        def done(result: object) -> None:
+            if cancelled or result is None:
+                return
+            assert isinstance(result, CompatibilityReport | CompatibilityFailure)
+            on_done(result)
+
+        _log.info("Checking OneDrive compatibility for %s", account.id)
+        self._background(work, done)
+
+        def cancel() -> None:
+            nonlocal cancelled
+            cancelled = True
+
+        return cancel
 
     def preview(self, account: CloudAccount, on_done: PreviewCallback) -> CancelPreview:
         """Dry-run the next run (``--sync --dry-run``): what it would change.
