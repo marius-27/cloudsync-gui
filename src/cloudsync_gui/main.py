@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QMessageBox, QSystemTrayIcon
 
 from cloudsync_gui.application.accounts import (
     AccountDisconnection,
@@ -373,6 +373,7 @@ def main() -> int:
         ),
         status_of=lambda profile: sync.status(profile.account),
         load_history=load_activity,
+        tray_available=QSystemTrayIcon.isSystemTrayAvailable,
     )
     tray = ApplicationTray(
         window,

@@ -96,3 +96,33 @@ def test_tray_updates_counts_and_icon(qtbot: QtBot) -> None:
     assert "1 error" in tray.tray.toolTip()
     assert "1 waiting" in tray.tray.toolTip()
     assert not tray.tray.icon().isNull()
+
+
+def test_close_and_minimize_hide_only_when_tray_is_available(qtbot: QtBot) -> None:
+    available = True
+    window = MainWindow(tray_available=lambda: available)
+    qtbot.addWidget(window)
+    window.show()
+    with qtbot.assertNotEmitted(window.quit_requested):
+        assert not window.close()
+    assert not window.isVisible()
+    window.showNormal()
+    window.showMinimized()
+    qtbot.waitUntil(lambda: not window.isVisible())
+    available = False
+    window.showNormal()
+    window.showMinimized()
+    qtbot.wait(10)
+    assert window.isVisible()
+    window.showNormal()
+    assert window.close()
+
+
+def test_explicit_quit_can_close_window_with_tray(qtbot: QtBot) -> None:
+    window = MainWindow(tray_available=lambda: True)
+    qtbot.addWidget(window)
+    window.show()
+    with patch.object(QApplication, "quit") as quit_app:
+        assert window.request_quit()
+    quit_app.assert_called_once()
+    assert window.close()
