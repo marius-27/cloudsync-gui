@@ -92,6 +92,8 @@ class MainWindow(QMainWindow):
     google_export_change_requested = Signal(object, object)
     conflict_policy_change_requested = Signal(object, object)
     """(AccountProfile, ConflictPolicy) chosen in the menu (D33)."""
+    attention_requested = Signal(object)
+    """The AccountProfile whose stopped state the user wants to fix."""
     conflicts_requested = Signal()
     """The user wants to see the conflicts (FR-08)."""
     compatibility_check_requested = Signal(object)
@@ -774,6 +776,7 @@ class MainWindow(QMainWindow):
         self.dashboard.start_requested.connect(self.start_sync_requested)
         self.dashboard.stop_requested.connect(self.stop_sync_requested)
         self.dashboard.open_folder_requested.connect(self.open_local_folder)
+        self.dashboard.attention_requested.connect(self.attention_requested)
         for page in Page:
             title, message = entries[page]
             item = QListWidgetItem(title, self.sidebar)
@@ -798,6 +801,10 @@ class MainWindow(QMainWindow):
     def refresh_dashboard(self) -> None:
         """Show the accounts as they are saved now (FR-05)."""
         self.dashboard.show_accounts(self._list_accounts(), self._status_of)
+
+    def show_status(self, status: SyncStatus) -> None:
+        """An engine reported a new status for one account."""
+        self.dashboard.show_status(status)
 
     def open_local_folder(self, profile: AccountProfile) -> None:
         """Show the account's local folder in the desktop's file manager."""

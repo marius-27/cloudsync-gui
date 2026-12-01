@@ -33,6 +33,8 @@ class DashboardPage(QWidget):
     """Emitted with the AccountProfile the user wants to stop."""
     open_folder_requested = Signal(object)
     """Emitted with the AccountProfile whose local folder to show."""
+    attention_requested = Signal(object)
+    """Emitted with the AccountProfile whose stopped state to fix."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -80,6 +82,12 @@ class DashboardPage(QWidget):
             self._rebuild(status_of)
         self._stack.setCurrentIndex(1 if self._profiles else 0)
 
+    def show_status(self, status: SyncStatus) -> None:
+        """Bring the account's card up to date; other accounts are left alone."""
+        for card in self.cards:
+            if card.account.id == status.account_id:
+                card.set_status(status)
+
     def _rebuild(self, status_of: StatusOf) -> None:
         for card in self.cards:
             self._cards_layout.removeWidget(card)
@@ -95,6 +103,9 @@ class DashboardPage(QWidget):
             )
             card.open_folder_requested.connect(
                 lambda _id, p=profile: self.open_folder_requested.emit(p)
+            )
+            card.attention_requested.connect(
+                lambda _id, p=profile: self.attention_requested.emit(p)
             )
             self._cards_layout.addWidget(card)
             self.cards.append(card)

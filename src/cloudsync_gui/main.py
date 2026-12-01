@@ -678,6 +678,7 @@ def main() -> int:
                 scheduler.enable(profile.account, wait_turn=True)
 
     status_listeners.append(show_status)
+    status_listeners.append(window.show_status)
 
     asked_to_sign_in: set[AccountId] = set()
 
@@ -843,6 +844,17 @@ def main() -> int:
             return
         if profile is not None:
             start_sync(profile)
+
+    def attend(profile: AccountProfile) -> None:
+        """Ask again what a stopped account needs (its card's button)."""
+        status = sync.status(profile.account)
+        for asked in (asked_to_sign_in, asked_to_reconcile, asked_past_limit):
+            asked.discard(profile.id)
+        offer_sign_in(status)
+        offer_reconciliation(status)
+        offer_deletion_past_limit(status)
+
+    window.attention_requested.connect(attend)
 
     # Engines report from inside process callbacks: ask from the event loop
     # instead, never from the middle of one.

@@ -6,14 +6,17 @@ from pathlib import Path
 from PySide6.QtCore import QCoreApplication
 
 from cloudsync_gui.domain.models import (
+    CloudAccount,
     CompatibilityProblem,
     CompatibilityReport,
     FolderIssue,
     PreviewAction,
     ProviderType,
+    SyncDirection,
     SyncPreview,
     SyncState,
     SyncStatus,
+    has_continuous_mode,
 )
 
 _CONTEXT = "labels"
@@ -262,3 +265,42 @@ def compatibility_scope(provider: ProviderType) -> str:
         ),
     }
     return texts[provider]
+
+
+def mode_label(account: CloudAccount) -> str:
+    """How the account synchronizes, in a few words, for its card."""
+
+    def tr(text: str) -> str:
+        return QCoreApplication.translate(_CONTEXT, text)
+
+    target = account.sync_target
+    direction = {
+        SyncDirection.BIDIRECTIONAL: tr("Two-way"),
+        SyncDirection.DOWNLOAD_ONLY: tr("Download only"),
+        SyncDirection.UPLOAD_ONLY: tr("Upload only"),
+    }[target.direction]
+    minutes = max(1, round(target.interval_seconds / 60))
+    if has_continuous_mode(account.provider):
+        schedule = tr("continuous; checks online every {minutes} min").format(
+            minutes=minutes
+        )
+    else:
+        schedule = tr("every {minutes} min and after local changes").format(
+            minutes=minutes
+        )
+    return f"{direction} · {schedule}"
+
+
+def attention_label(status: SyncStatus) -> str | None:
+    """The button that fixes what stopped the account, if anything can."""
+
+    def tr(text: str) -> str:
+        return QCoreApplication.translate(_CONTEXT, text)
+
+    if status.sign_in_required:
+        return tr("Sign In…")
+    if status.reconciliation_required:
+        return tr("Review First Synchronization…")
+    if status.deletion_limit_exceeded:
+        return tr("Review Deletions…")
+    return None

@@ -11,9 +11,36 @@ from PySide6.QtWidgets import (
 )
 
 from cloudsync_gui.domain.models import CloudAccount, SyncState, SyncStatus
-from cloudsync_gui.presentation.labels import provider_label, state_label
+from cloudsync_gui.presentation.labels import (
+    attention_label,
+    mode_label,
+    provider_label,
+    state_label,
+)
 
 TRANSITIONAL_STATES = frozenset({SyncState.STARTING, SyncState.STOPPING})
+
+INDICATOR_COLOURS = {
+    "stopped": "#8a8a8a",
+    "busy": "#2f80ed",
+    "ok": "#27ae60",
+    "warning": "#e67e22",
+    "error": "#d64541",
+}
+"""Readable on light and dark backgrounds alike."""
+
+
+def indicator_kind(status: SyncStatus) -> str:
+    """Which colour the state dot has: the worst news first."""
+    if status.state is SyncState.ERROR:
+        return "error"
+    if status.warning_message:
+        return "warning"
+    if status.state is SyncState.IDLE:
+        return "ok"
+    if status.state is SyncState.STOPPED:
+        return "stopped"
+    return "busy"
 
 
 class AccountCard(QFrame):
@@ -30,6 +57,9 @@ class AccountCard(QFrame):
     """Emitted with the account id when the user asks to stop syncing."""
     open_folder_requested = Signal(str)
     """Emitted with the account id when the user wants to see the local folder."""
+    attention_requested = Signal(str)
+    """Emitted with the account id when the user wants to fix what stopped it
+    (sign in again, confirm a full comparison, review deletions)."""
 
     def __init__(
         self,
@@ -58,6 +88,10 @@ class AccountCard(QFrame):
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
 
+        self.mode_label = QLabel(mode_label(account))
+        self.mode_label.setObjectName("accountMode")
+        self.indicator = QLabel("●")
+        self.indicator.setObjectName("accountIndicator")
         self.state_label = QLabel()
         self.state_label.setObjectName("accountState")
         self.last_sync_label = QLabel()
@@ -70,6 +104,11 @@ class AccountCard(QFrame):
         self.toggle_button = QPushButton()
         self.toggle_button.setObjectName("toggleSyncButton")
         self.toggle_button.clicked.connect(self._on_toggle_clicked)
+        self.attention_button = QPushButton()
+        self.attention_button.setObjectName("attentionButton")
+        self.attention_button.clicked.connect(
+            lambda: self.attention_requested.emit(self._account.id)
+        )
         self.open_folder_button = QPushButton(self.tr("Open folder"))
         self.open_folder_button.setObjectName("openFolderButton")
         self.open_folder_button.clicked.connect(
@@ -80,6 +119,11 @@ class AccountCard(QFrame):
         self.set_status(status)
 
     @property
+    def status(self) -> SyncStatus:
+        """The status the card shows."""
+        return self._status
+
+    @property
     def account(self) -> CloudAccount:
         """The account this card represents."""
         return self._account
@@ -88,6 +132,15 @@ class AccountCard(QFrame):
         """Refresh the card to reflect ``status``."""
         self._status = status
         self.state_label.setText(state_label(status.state))
+        kind = indicator_kind(status)
+        self.indicator.setProperty("kind", kind)
+        self.indicator.setStyleSheet(f"color: {INDICATOR_COLOURS[kind]};")
+        self.error_label.setStyleSheet(
+            f"color: {INDICATOR_COLOURS[kind]};" if kind in ("error", "warning") else ""
+        )
+        attention = attention_label(status)
+        self.attention_button.setText(attention or "")
+        self.attention_button.setVisible(attention is not None)
 
         if status.last_sync_at is None:
             self.last_sync_label.setText(self.tr("Last sync: never"))
@@ -113,6 +166,7 @@ class AccountCard(QFrame):
     def _build_layout(self) -> None:
         buttons = QHBoxLayout()
         buttons.addStretch()
+        buttons.addWidget(self.attention_button)
         buttons.addWidget(self.open_folder_button)
         buttons.addWidget(self.toggle_button)
 
@@ -121,10 +175,16 @@ class AccountCard(QFrame):
         layout.addWidget(
             self.provider_label, 0, 1, alignment=Qt.AlignmentFlag.AlignRight
         )
+        state = QHBoxLayout()
+        state.setSpacing(6)
+        state.addWidget(self.indicator)
+        state.addWidget(self.state_label)
+        state.addStretch()
         layout.addWidget(self.folder_label, 1, 0, 1, 2)
-        layout.addWidget(self.state_label, 2, 0)
+        layout.addWidget(self.mode_label, 2, 0, 1, 2)
+        layout.addLayout(state, 3, 0)
         layout.addWidget(
-            self.last_sync_label, 2, 1, alignment=Qt.AlignmentFlag.AlignRight
+            self.last_sync_label, 3, 1, alignment=Qt.AlignmentFlag.AlignRight
         )
-        layout.addWidget(self.error_label, 3, 0, 1, 2)
-        layout.addLayout(buttons, 4, 0, 1, 2)
+        layout.addWidget(self.error_label, 4, 0, 1, 2)
+        layout.addLayout(buttons, 5, 0, 1, 2)
