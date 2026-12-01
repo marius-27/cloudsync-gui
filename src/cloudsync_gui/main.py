@@ -26,6 +26,7 @@ from cloudsync_gui.application.accounts.conflict_policy_change import (
 )
 from cloudsync_gui.application.accounts.google_export_change import GoogleExportChange
 from cloudsync_gui.application.accounts.observed import ObservedAccountRepository
+from cloudsync_gui.application.activity import ActivityRecorder
 from cloudsync_gui.application.conflicts import ConflictCenter
 from cloudsync_gui.application.errors import (
     ApplicationError,
@@ -85,6 +86,8 @@ from cloudsync_gui.infrastructure.persistence import (
     AccountStorageError,
     TomlAccountRepository,
 )
+from cloudsync_gui.infrastructure.persistence.activity import SqliteActivityRepository
+from cloudsync_gui.infrastructure.persistence.activity_writer import ActivityWriter
 from cloudsync_gui.infrastructure.persistence.config_backups import (
     ConfigBackupStore,
 )
@@ -280,6 +283,13 @@ def main() -> int:
         except AccountStorageError:
             return None
         return profile.account if profile is not None else None
+
+    activity_writer = ActivityWriter(SqliteActivityRepository)
+    activity = ActivityRecorder(
+        saved_account, activity_writer.record, lambda: datetime.now(UTC)
+    )
+    status_listeners.append(activity.on_status)
+    app.aboutToQuit.connect(activity_writer.close)
 
     # Keeps accounts in sync whose engine has no continuous mode (rclone),
     # watching their folders for local changes.
