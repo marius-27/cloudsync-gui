@@ -6,7 +6,7 @@ import pytest
 from PySide6.QtWidgets import QDialog
 from pytestqt.qtbot import QtBot
 
-from cloudsync_gui.domain.models import NotificationPreferences, Theme
+from cloudsync_gui.domain.models import Language, NotificationPreferences, Theme
 from cloudsync_gui.presentation.dialogs.settings_dialog import SettingsDialog
 from cloudsync_gui.presentation.views import MainWindow
 from cloudsync_gui.presentation.views.pages import Page
@@ -93,3 +93,43 @@ def test_unchanged_preferences_are_not_announced(qtbot: QtBot) -> None:
     window.notification_preferences_changed.connect(changes.append)
     window.set_notification_preferences(NotificationPreferences())
     assert changes == []
+
+
+def test_language_lists_system_and_each_catalogue(qtbot: QtBot) -> None:
+    dialog = SettingsDialog(Theme.SYSTEM)
+    qtbot.addWidget(dialog)
+    choices = [
+        dialog.language_choice.itemData(i)
+        for i in range(dialog.language_choice.count())
+    ]
+    assert choices == [Language.SYSTEM.value, Language.ENGLISH.value]
+    assert dialog.language is Language.SYSTEM
+
+
+def test_language_saved_by_another_version_stays_selected(qtbot: QtBot) -> None:
+    dialog = SettingsDialog(Theme.SYSTEM, language=Language.ROMANIAN)
+    qtbot.addWidget(dialog)
+    assert dialog.language is Language.ROMANIAN
+
+
+@pytest.mark.parametrize("accept", [True, False])
+def test_language_change_applies_only_when_accepted(qtbot: QtBot, accept: bool) -> None:
+    window = MainWindow()
+    qtbot.addWidget(window)
+    changes: list[Language] = []
+    window.language_changed.connect(changes.append)
+
+    def choose(dialog: SettingsDialog) -> int:
+        dialog.language_choice.setCurrentIndex(
+            dialog.language_choice.findData(Language.ENGLISH.value)
+        )
+        return (
+            QDialog.DialogCode.Accepted.value
+            if accept
+            else QDialog.DialogCode.Rejected.value
+        )
+
+    with patch.object(SettingsDialog, "exec", choose):
+        window.show_settings_dialog()
+    assert changes == ([Language.ENGLISH] if accept else [])
+    assert window.language is (Language.ENGLISH if accept else Language.SYSTEM)

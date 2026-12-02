@@ -36,6 +36,7 @@ from cloudsync_gui.domain.models import (
     ConflictPolicy,
     FolderChecker,
     GoogleExportFormat,
+    Language,
     NotificationPreferences,
     ProviderType,
     SyncStatus,
@@ -121,6 +122,8 @@ class MainWindow(QMainWindow):
     """Emitted with the Theme value after the user picks a theme."""
     notification_preferences_changed = Signal(object)
     """Emitted with the NotificationPreferences after the user changes them."""
+    language_changed = Signal(object)
+    """Emitted with the Language the user chose; it applies after a restart."""
 
     def __init__(
         self,
@@ -156,6 +159,7 @@ class MainWindow(QMainWindow):
         self._stoppable_accounts = stoppable_accounts or active_accounts
         self._manage_access_urls = dict(manage_access_urls or {})
         self._notification_preferences = NotificationPreferences()
+        self._language = Language.SYSTEM
         self.setObjectName("mainWindow")
         self.setMinimumSize(MINIMUM_SIZE)
         self.resize(DEFAULT_SIZE)
@@ -277,9 +281,11 @@ class MainWindow(QMainWindow):
             )
             self.statusBar().showMessage(
                 self.tr(
-                    "{count} file(s) were changed on both sides and need a "
-                    "decision: File > Conflicts."
-                ).format(count=count)
+                    "%n file(s) were changed on both sides and need a "
+                    "decision: File > Conflicts.",
+                    "",
+                    count,
+                )
             )
         else:
             self.conflicts_action.setText(self.tr("Con&flicts…"))
@@ -337,9 +343,11 @@ class MainWindow(QMainWindow):
             self,
             self.tr("Quit CloudSync GUI?"),
             self.tr(
-                "{count} account(s) are synchronizing. They will be stopped "
-                "cleanly first, which can take a few seconds."
-            ).format(count=len(running)),
+                "%n account(s) are synchronizing. They will be stopped "
+                "cleanly first, which can take a few seconds.",
+                "",
+                len(running),
+            ),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -761,19 +769,35 @@ class MainWindow(QMainWindow):
         self._notification_preferences = preferences
         self.notification_preferences_changed.emit(preferences)
 
+    @property
+    def language(self) -> Language:
+        """The language the user chose for the next start."""
+        return self._language
+
+    def set_language(self, language: Language) -> None:
+        """Keep ``language`` as the chosen one and announce a change."""
+        if language is self._language:
+            return
+        self._language = language
+        self.language_changed.emit(language)
+
     def show_settings_dialog(self) -> None:
         current = next(
             theme for theme, action in self.theme_actions.items() if action.isChecked()
         )
-        dialog = SettingsDialog(current, self._notification_preferences, self)
+        dialog = SettingsDialog(
+            current, self._notification_preferences, self, language=self._language
+        )
         accepted = dialog.exec() == QDialog.DialogCode.Accepted
         chosen, notifications = dialog.theme, dialog.notifications
+        language = dialog.language
         _discard(dialog)
         if not accepted:
             return
         if chosen is not current:
             self.set_theme(chosen)
         self.set_notification_preferences(notifications)
+        self.set_language(language)
 
     def _create_theme_actions(self) -> dict[Theme, QAction]:
         names = {

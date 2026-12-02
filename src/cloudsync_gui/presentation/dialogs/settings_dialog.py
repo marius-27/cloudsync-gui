@@ -7,11 +7,16 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QFormLayout,
     QGroupBox,
+    QLabel,
     QVBoxLayout,
     QWidget,
 )
 
-from cloudsync_gui.domain.models import NotificationPreferences, Theme
+from cloudsync_gui.domain.models import Language, NotificationPreferences, Theme
+from cloudsync_gui.presentation.localization import (
+    AVAILABLE_LANGUAGES,
+    LANGUAGE_NAMES,
+)
 
 
 class SettingsDialog(QDialog):
@@ -20,6 +25,8 @@ class SettingsDialog(QDialog):
         theme: Theme,
         notifications: NotificationPreferences | None = None,
         parent: QWidget | None = None,
+        *,
+        language: Language = Language.SYSTEM,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(self.tr("Application Settings"))
@@ -34,6 +41,22 @@ class SettingsDialog(QDialog):
         self.theme_choice.setCurrentIndex(self.theme_choice.findData(theme.value))
         form = QFormLayout()
         form.addRow(self.tr("Theme:"), self.theme_choice)
+        self.language_choice = QComboBox()
+        self.language_choice.addItem(self.tr("System"), Language.SYSTEM.value)
+        listed = [*AVAILABLE_LANGUAGES]
+        if language is not Language.SYSTEM and language not in listed:
+            listed.append(language)  # saved by another version: keep it
+        for option in listed:
+            self.language_choice.addItem(LANGUAGE_NAMES[option], option.value)
+        self.language_choice.setCurrentIndex(
+            self.language_choice.findData(language.value)
+        )
+        form.addRow(self.tr("Language:"), self.language_choice)
+        restart_note = QLabel(
+            self.tr("A new language is used after CloudSync GUI restarts.")
+        )
+        restart_note.setWordWrap(True)
+        form.addRow("", restart_note)
         shown = notifications or NotificationPreferences()
         self.notify_errors = QCheckBox(self.tr("Synchronization errors"))
         self.notify_errors.setChecked(shown.errors)
@@ -60,6 +83,10 @@ class SettingsDialog(QDialog):
     @property
     def theme(self) -> Theme:
         return Theme(self.theme_choice.currentData())
+
+    @property
+    def language(self) -> Language:
+        return Language(self.language_choice.currentData())
 
     @property
     def notifications(self) -> NotificationPreferences:

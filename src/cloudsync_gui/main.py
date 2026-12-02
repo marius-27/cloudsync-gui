@@ -11,7 +11,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
-from PySide6.QtCore import QSignalBlocker, QTimer
+from PySide6.QtCore import QCoreApplication, QSignalBlocker, QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox, QSystemTrayIcon
 
 from cloudsync_gui.application.accounts import (
@@ -50,6 +50,7 @@ from cloudsync_gui.domain.models import (
     ConflictChoice,
     ConflictPolicy,
     GoogleExportFormat,
+    Language,
     NotificationPreferences,
     OAuthClient,
     PreviewFailure,
@@ -147,6 +148,7 @@ from cloudsync_gui.presentation.dialogs import (
 )
 from cloudsync_gui.presentation.dialogs.account_wizard import direction_labels
 from cloudsync_gui.presentation.labels import folder_issue_message, status_message
+from cloudsync_gui.presentation.localization import install_translations
 from cloudsync_gui.presentation.notifications import DesktopNotifications
 from cloudsync_gui.presentation.tray import ApplicationTray
 from cloudsync_gui.presentation.views import MainWindow
@@ -183,6 +185,8 @@ def main() -> int:
     except SettingsStorageError as error:
         log.warning("Could not load application settings: %s", error)
         settings, settings_error = ApplicationSettings(), error
+    # Before any window: texts are translated as they are created (D34).
+    log.info("Interface language: %s", install_translations(app, settings.language))
 
     # Every saved change reaches the dashboard (FR-05), from wherever made.
     accounts_changed: list[Callable[[], None]] = []
@@ -401,37 +405,56 @@ def main() -> int:
         autostart_enabled=autostart_enabled,
     )
     window.set_theme(settings.theme)
+    window.set_notification_preferences(settings.notifications)
+    window.set_language(settings.language)
+
+    def store_settings(
+        updated: ApplicationSettings, undo: Callable[[], None], title: str
+    ) -> bool:
+        """Save ``updated``; on failure call ``undo`` quietly and tell the user."""
+        nonlocal settings
+        try:
+            settings_repository.save(updated)
+        except SettingsStorageError as error:
+            with QSignalBlocker(window):
+                undo()
+            QMessageBox.warning(window, title, str(error))
+            return False
+        settings = updated
+        return True
 
     def save_theme(value: str) -> None:
-        nonlocal settings
-        updated = replace(settings, theme=Theme(value))
-        try:
-            settings_repository.save(updated)
-        except SettingsStorageError as error:
-            with QSignalBlocker(window):
-                window.set_theme(settings.theme)
-            QMessageBox.warning(window, window.tr("Theme not saved"), str(error))
-        else:
-            settings = updated
-
-    window.theme_changed.connect(save_theme)
-    window.set_notification_preferences(settings.notifications)
+        store_settings(
+            replace(settings, theme=Theme(value)),
+            lambda: window.set_theme(settings.theme),
+            QCoreApplication.translate("MainWindow", "Theme not saved"),
+        )
 
     def save_notifications(value: NotificationPreferences) -> None:
-        nonlocal settings
-        updated = replace(settings, notifications=value)
-        try:
-            settings_repository.save(updated)
-        except SettingsStorageError as error:
-            with QSignalBlocker(window):
-                window.set_notification_preferences(settings.notifications)
-            QMessageBox.warning(
-                window, window.tr("Notification preferences not saved"), str(error)
-            )
-        else:
-            settings = updated
+        store_settings(
+            replace(settings, notifications=value),
+            lambda: window.set_notification_preferences(settings.notifications),
+            QCoreApplication.translate(
+                "MainWindow", "Notification preferences not saved"
+            ),
+        )
 
+    def save_language(value: Language) -> None:
+        if store_settings(
+            replace(settings, language=value),
+            lambda: window.set_language(settings.language),
+            QCoreApplication.translate("MainWindow", "Language not saved"),
+        ):
+            window.statusBar().showMessage(
+                QCoreApplication.translate(
+                    "MainWindow", "Restart CloudSync GUI to use the new language."
+                ),
+                10000,
+            )
+
+    window.theme_changed.connect(save_theme)
     window.notification_preferences_changed.connect(save_notifications)
+    window.language_changed.connect(save_language)
     tray = ApplicationTray(
         window,
         lambda: [
@@ -445,7 +468,11 @@ def main() -> int:
             autostart.set_enabled(enabled)
         except (OSError, UnicodeError, ValueError) as error:
             window.autostart_action.setChecked(not enabled)
-            QMessageBox.warning(window, window.tr("Autostart not changed"), str(error))
+            QMessageBox.warning(
+                window,
+                QCoreApplication.translate("MainWindow", "Autostart not changed"),
+                str(error),
+            )
 
     window.autostart_change_requested.connect(change_autostart)
 
@@ -454,11 +481,16 @@ def main() -> int:
             register_desktop_entry()
         except (OSError, UnicodeError, ValueError) as error:
             QMessageBox.warning(
-                window, window.tr("Application not registered"), str(error)
+                window,
+                QCoreApplication.translate("MainWindow", "Application not registered"),
+                str(error),
             )
         else:
             window.statusBar().showMessage(
-                window.tr("Added to the applications menu."), 5000
+                QCoreApplication.translate(
+                    "MainWindow", "Added to the applications menu."
+                ),
+                5000,
             )
 
     window.register_desktop_requested.connect(register_desktop)
@@ -516,17 +548,21 @@ def main() -> int:
         except OSError as error:
             QMessageBox.critical(
                 window,
-                window.tr("Account not saved"),
-                window.tr("The folder {folder} could not be created: {error}").format(
-                    folder=folder, error=error.strerror or error
-                ),
+                QCoreApplication.translate("MainWindow", "Account not saved"),
+                QCoreApplication.translate(
+                    "MainWindow", "The folder {folder} could not be created: {error}"
+                ).format(folder=folder, error=error.strerror or error),
             )
             return
         try:
             config_backups.back_up(f"before adding account '{profile.display_name}'")
             accounts.save(profile)
         except (AccountStorageError, ConfigurationBackupError) as error:
-            QMessageBox.critical(window, window.tr("Account not saved"), str(error))
+            QMessageBox.critical(
+                window,
+                QCoreApplication.translate("MainWindow", "Account not saved"),
+                str(error),
+            )
             return
         if client is not None:
             # Only in the account's private rclone.conf (0600), never in the
@@ -535,7 +571,9 @@ def main() -> int:
                 rclone_configs.write(profile.id, settings_for(profile.account, client))
             except (OSError, ValueError) as error:
                 QMessageBox.critical(
-                    window, window.tr("Google client not saved"), str(error)
+                    window,
+                    QCoreApplication.translate("MainWindow", "Google client not saved"),
+                    str(error),
                 )
                 return
         sign_in(profile)
@@ -548,7 +586,9 @@ def main() -> int:
         if profile.provider is ProviderType.ONEDRIVE:
             onedrive = detect_onedrive_client()
             if onedrive.executable is None or not onedrive.info.usable:
-                return window.tr("the OneDrive client is missing or too old.")
+                return QCoreApplication.translate(
+                    "MainWindow", "the OneDrive client is missing or too old."
+                )
             session: AuthorizationSession = OneDriveAuthorization(
                 profile.account,
                 runner=runner,
@@ -560,8 +600,8 @@ def main() -> int:
 
         rclone = detect_rclone()
         if rclone.executable is None or not rclone.info.usable:
-            return rclone.info.unsupported_reason or window.tr(
-                "rclone is missing or too old."
+            return rclone.info.unsupported_reason or QCoreApplication.translate(
+                "MainWindow", "rclone is missing or too old."
             )
         session = GoogleDriveAuthorization(
             profile.account,
@@ -578,30 +618,37 @@ def main() -> int:
         if isinstance(prepared, str):
             QMessageBox.warning(
                 window,
-                window.tr("Cannot sign in"),
-                window.tr("Account '{name}' cannot be signed in: {reason}").format(
-                    name=name, reason=prepared
-                ),
+                QCoreApplication.translate("MainWindow", "Cannot sign in"),
+                QCoreApplication.translate(
+                    "MainWindow", "Account '{name}' cannot be signed in: {reason}"
+                ).format(name=name, reason=prepared),
             )
             return
 
         session, placeholder = prepared
         result = window.sign_in(profile, session, response_placeholder=placeholder)
         if result.signed_in:
-            message = window.tr("Account '{name}' is signed in.")
+            message = QCoreApplication.translate(
+                "MainWindow", "Account '{name}' is signed in."
+            )
             asked_to_sign_in.discard(profile.id)
         elif renew:
-            message = window.tr("Account '{name}' was not signed in again.")
+            message = QCoreApplication.translate(
+                "MainWindow", "Account '{name}' was not signed in again."
+            )
         else:
-            message = window.tr("Account '{name}' was added but is not signed in.")
+            message = QCoreApplication.translate(
+                "MainWindow", "Account '{name}' was added but is not signed in."
+            )
         if (
             result.signed_in
             and profile.provider is ProviderType.GOOGLE_DRIVE
             and not rclone_configs.is_encrypted(profile.id)
         ):
-            message += " " + window.tr(
+            message += " " + QCoreApplication.translate(
+                "MainWindow",
                 "No system keyring was found, so its sign-in is stored "
-                "unencrypted, readable only by you."
+                "unencrypted, readable only by you.",
             )
         window.statusBar().showMessage(message.format(name=name))
 
@@ -612,13 +659,18 @@ def main() -> int:
         try:
             disconnection.disconnect(profile, revoke_access=revoke, on_revoked=revoked)
         except (ApplicationError, AccountStorageError) as error:
-            QMessageBox.warning(window, window.tr("Account not removed"), str(error))
+            QMessageBox.warning(
+                window,
+                QCoreApplication.translate("MainWindow", "Account not removed"),
+                str(error),
+            )
             return
         scheduler.disable(profile.id)
         start_after_first_run.discard(profile.id)
         window.statusBar().showMessage(
-            window.tr(
-                "Account '{name}' removed. Its files were kept in {folder}."
+            QCoreApplication.translate(
+                "MainWindow",
+                "Account '{name}' removed. Its files were kept in {folder}.",
             ).format(
                 name=profile.display_name,
                 folder=profile.account.sync_target.local_path,
@@ -641,11 +693,12 @@ def main() -> int:
         """Ask whether an emptied folder may be synchronized (deleting online)."""
         answer = QMessageBox.warning(
             window,
-            window.tr("Folder emptied?"),
-            window.tr(
+            QCoreApplication.translate("MainWindow", "Folder emptied?"),
+            QCoreApplication.translate(
+                "MainWindow",
                 "{error}\n\nIf you emptied it on purpose, synchronizing deletes "
                 "the same files from the cloud as well. Synchronize '{name}' "
-                "anyway?"
+                "anyway?",
             ).format(error=error, name=profile.display_name),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
@@ -666,7 +719,11 @@ def main() -> int:
             if emptied_on_purpose(profile, error):
                 sync_now(profile)
         except ApplicationError as error:
-            QMessageBox.warning(window, window.tr("Cannot synchronize"), str(error))
+            QMessageBox.warning(
+                window,
+                QCoreApplication.translate("MainWindow", "Cannot synchronize"),
+                str(error),
+            )
 
     # Continuous accounts asked to start: if their first two-way run has to
     # be confirmed first, they start once it has completed.
@@ -686,7 +743,11 @@ def main() -> int:
             if emptied_on_purpose(profile, error):
                 start_sync(profile)
         except ApplicationError as error:
-            QMessageBox.warning(window, window.tr("Cannot synchronize"), str(error))
+            QMessageBox.warning(
+                window,
+                QCoreApplication.translate("MainWindow", "Cannot synchronize"),
+                str(error),
+            )
 
     direction_change = DirectionChange(
         repository=accounts,
@@ -702,10 +763,16 @@ def main() -> int:
                 profile, SyncDirection(direction), confirmed=confirmed
             )
         except (ApplicationError, AccountStorageError) as error:
-            QMessageBox.warning(window, window.tr("Direction not changed"), str(error))
+            QMessageBox.warning(
+                window,
+                QCoreApplication.translate("MainWindow", "Direction not changed"),
+                str(error),
+            )
             return
         window.statusBar().showMessage(
-            window.tr("'{name}' now synchronizes: {direction}").format(
+            QCoreApplication.translate(
+                "MainWindow", "'{name}' now synchronizes: {direction}"
+            ).format(
                 name=updated.display_name,
                 direction=direction_labels()[updated.account.sync_target.direction],
             )
@@ -726,13 +793,23 @@ def main() -> int:
         try:
             updated = interval_change.change(profile, seconds)
         except (ApplicationError, AccountStorageError) as error:
-            QMessageBox.warning(window, window.tr("Interval not changed"), str(error))
+            QMessageBox.warning(
+                window,
+                QCoreApplication.translate("MainWindow", "Interval not changed"),
+                str(error),
+            )
             return
-        message = window.tr("'{name}' now checks the cloud every {minutes} min.")
+        message = QCoreApplication.translate(
+            "MainWindow", "'{name}' now checks the cloud every {minutes} min."
+        )
         if scheduler.is_scheduled(updated.id):
-            message += " " + window.tr("This applies after its next synchronization.")
+            message += " " + QCoreApplication.translate(
+                "MainWindow", "This applies after its next synchronization."
+            )
         elif sync.status(updated.account).is_active:
-            message += " " + window.tr("This applies the next time it starts.")
+            message += " " + QCoreApplication.translate(
+                "MainWindow", "This applies the next time it starts."
+            )
         window.statusBar().showMessage(
             message.format(name=updated.display_name, minutes=seconds // 60)
         )
@@ -745,12 +822,17 @@ def main() -> int:
         try:
             updated = selection_change.change(profile, selection)
         except (ApplicationError, AccountStorageError) as error:
-            QMessageBox.warning(window, window.tr("Folders not changed"), str(error))
+            QMessageBox.warning(
+                window,
+                QCoreApplication.translate("MainWindow", "Folders not changed"),
+                str(error),
+            )
             return
         window.statusBar().showMessage(
-            window.tr(
+            QCoreApplication.translate(
+                "MainWindow",
                 "The folders of '{name}' changed. Its next synchronization first "
-                "asks to compare both sides."
+                "asks to compare both sides.",
             ).format(name=updated.display_name)
         )
 
@@ -764,12 +846,16 @@ def main() -> int:
         try:
             updated = google_export_change.change(profile, value)
         except (ApplicationError, AccountStorageError, ValueError) as error:
-            QMessageBox.warning(window, window.tr("Format not changed"), str(error))
+            QMessageBox.warning(
+                window,
+                QCoreApplication.translate("MainWindow", "Format not changed"),
+                str(error),
+            )
             return
         window.statusBar().showMessage(
-            window.tr("Document format changed for '{name}'.").format(
-                name=updated.display_name
-            )
+            QCoreApplication.translate(
+                "MainWindow", "Document format changed for '{name}'."
+            ).format(name=updated.display_name)
         )
 
     conflict_policy_change = ConflictPolicyChange(
@@ -780,11 +866,16 @@ def main() -> int:
         try:
             updated = conflict_policy_change.change(profile, value)
         except (ApplicationError, AccountStorageError, ValueError) as error:
-            QMessageBox.warning(window, window.tr("Policy not changed"), str(error))
+            QMessageBox.warning(
+                window,
+                QCoreApplication.translate("MainWindow", "Policy not changed"),
+                str(error),
+            )
             return
         window.statusBar().showMessage(
-            window.tr(
-                "Conflict policy changed for '{name}'; the next run uses it."
+            QCoreApplication.translate(
+                "MainWindow",
+                "Conflict policy changed for '{name}'; the next run uses it.",
             ).format(name=updated.display_name)
         )
 
@@ -797,14 +888,18 @@ def main() -> int:
             updated = deletion_limit_change.change(profile, limit)
         except (ApplicationError, AccountStorageError) as error:
             QMessageBox.warning(
-                window, window.tr("Deletion limit not changed"), str(error)
+                window,
+                QCoreApplication.translate("MainWindow", "Deletion limit not changed"),
+                str(error),
             )
             return
-        message = window.tr("'{name}' now stops above {limit} deletions.").format(
-            name=updated.display_name, limit=limit
-        )
+        message = QCoreApplication.translate(
+            "MainWindow", "'{name}' now stops above {limit} deletions."
+        ).format(name=updated.display_name, limit=limit)
         if sync.status(updated.account).is_active:
-            message += " " + window.tr("This applies the next time it starts.")
+            message += " " + QCoreApplication.translate(
+                "MainWindow", "This applies the next time it starts."
+            )
         window.statusBar().showMessage(message)
 
     def stop_sync(profile: AccountProfile) -> None:
@@ -816,7 +911,9 @@ def main() -> int:
         """Stop every synchronization cleanly, then quit when all ended."""
         scheduler.disable_all()
         stopping = sync.stop_all(list_accounts())
-        window.statusBar().showMessage(window.tr("Stopping synchronization…"))
+        window.statusBar().showMessage(
+            QCoreApplication.translate("MainWindow", "Stopping synchronization…")
+        )
         log.info("Quitting: stopping %d synchronization(s)", len(stopping))
 
         def quit_when_done(_: SyncStatus | None = None) -> None:
@@ -868,10 +965,11 @@ def main() -> int:
             return
         answer = QMessageBox.question(
             window,
-            window.tr("Sign in again?"),
-            window.tr(
+            QCoreApplication.translate("MainWindow", "Sign in again?"),
+            QCoreApplication.translate(
+                "MainWindow",
                 "{error}\n\nSign in to '{name}' now? Nothing is synchronized for "
-                "this account until then."
+                "this account until then.",
             ).format(error=status.error_message, name=profile.display_name),
         )
         if answer == QMessageBox.StandardButton.Yes:
@@ -918,7 +1016,11 @@ def main() -> int:
         try:
             sync.reconcile(profile.account, confirmed=True)
         except ApplicationError as error:
-            QMessageBox.warning(window, window.tr("Cannot synchronize"), str(error))
+            QMessageBox.warning(
+                window,
+                QCoreApplication.translate("MainWindow", "Cannot synchronize"),
+                str(error),
+            )
             return
         first_runs.add(profile.id)
 
@@ -951,7 +1053,11 @@ def main() -> int:
             try:
                 conflicts.resolve(profile.account, conflict, choice)
             except ApplicationError as error:
-                QMessageBox.warning(dialog, window.tr("Cannot resolve"), str(error))
+                QMessageBox.warning(
+                    dialog,
+                    QCoreApplication.translate("MainWindow", "Cannot resolve"),
+                    str(error),
+                )
             dialog.show_conflicts(open_conflicts(), conflict_history())
 
         dialog.resolve_requested.connect(resolve)
@@ -993,7 +1099,11 @@ def main() -> int:
         try:
             sync.sync_past_deletion_limit(profile.account, confirmed=True)
         except ApplicationError as error:
-            QMessageBox.warning(window, window.tr("Cannot synchronize"), str(error))
+            QMessageBox.warning(
+                window,
+                QCoreApplication.translate("MainWindow", "Cannot synchronize"),
+                str(error),
+            )
             return
         # A continuous account starts again (with the limit) afterwards.
         first_runs.add(profile.id)
@@ -1058,9 +1168,15 @@ def main() -> int:
 
         def finished(result: object) -> None:
             if result is None:
-                window.statusBar().showMessage(window.tr("Logs exported."), 5000)
+                window.statusBar().showMessage(
+                    QCoreApplication.translate("MainWindow", "Logs exported."), 5000
+                )
             else:
-                QMessageBox.warning(window, window.tr("Logs not exported"), str(result))
+                QMessageBox.warning(
+                    window,
+                    QCoreApplication.translate("MainWindow", "Logs not exported"),
+                    str(result),
+                )
 
         in_thread(write, finished)
 
@@ -1085,7 +1201,9 @@ def main() -> int:
     window.show()
     if settings_error is not None:
         QMessageBox.warning(
-            window, window.tr("Settings could not be loaded"), str(settings_error)
+            window,
+            QCoreApplication.translate("MainWindow", "Settings could not be loaded"),
+            str(settings_error),
         )
     for profile in list_accounts():
         storage.refresh(profile.account, force_cloud=True)
@@ -1093,10 +1211,11 @@ def main() -> int:
     if insecure_location is not None:
         QMessageBox.warning(
             window,
-            window.tr("Settings are not private"),
-            window.tr(
+            QCoreApplication.translate("MainWindow", "Settings are not private"),
+            QCoreApplication.translate(
+                "MainWindow",
                 "CloudSync GUI could not make its settings private: {error}\n\n"
-                "Other users of this computer might be able to read them."
+                "Other users of this computer might be able to read them.",
             ).format(error=insecure_location),
         )
 
@@ -1104,7 +1223,9 @@ def main() -> int:
         accounts.list_all()
     except AccountStorageError as error:
         QMessageBox.warning(
-            window, window.tr("Accounts could not be loaded"), str(error)
+            window,
+            QCoreApplication.translate("MainWindow", "Accounts could not be loaded"),
+            str(error),
         )
 
     # Accounts sharing files are refused before every run (D30); say so now
@@ -1118,12 +1239,13 @@ def main() -> int:
         )
         QMessageBox.warning(
             window,
-            window.tr("Accounts share files"),
-            window.tr(
+            QCoreApplication.translate("MainWindow", "Accounts share files"),
+            QCoreApplication.translate(
+                "MainWindow",
                 "These accounts synchronize folders that share files, so none of "
                 "them is synchronized:\n\n{pairs}\n\nTwo accounts must never "
                 "synchronize the same files. Remove one of them and add it again "
-                "with a folder of its own."
+                "with a folder of its own.",
             ).format(pairs=pairs),
         )
 

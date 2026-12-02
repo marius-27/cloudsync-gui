@@ -177,8 +177,10 @@ class DashboardPage(QWidget):
         count = sum(bool(card.status.warning_message) for card in self.cards)
         self.warnings_label.setText(
             self.tr(
-                "{count} account(s) have synchronization warnings. See their cards."
-            ).format(count=count)
+                "%n account(s) have synchronization warnings. See their cards.",
+                "",
+                count,
+            )
             if count
             else ""
         )
@@ -187,6 +189,6 @@ class DashboardPage(QWidget):
     def _summary(self) -> str:
         services = Counter(provider_label(p.provider) for p in self._profiles)
         parts = ", ".join(f"{count} {name}" for name, count in sorted(services.items()))
-        return self.tr("{count} account(s): {services}").format(
-            count=len(self._profiles), services=parts
+        return self.tr("%n account(s): {services}", "", len(self._profiles)).format(
+            services=parts
         )
