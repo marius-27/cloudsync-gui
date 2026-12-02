@@ -35,7 +35,6 @@ from tests.unit.infrastructure.onedrive.test_provider import Harness as OneDrive
 __all__ = ["pytestmark"]
 
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
-DAY = NOW.astimezone().strftime("%Y-%m-%d")
 
 
 def center_for(tmp_path: Path, backups: Path, state_of: object) -> ConflictCenter:
@@ -130,7 +129,8 @@ def test_keep_both(qapp: QCoreApplication, tmp_path: Path) -> None:
     (found,) = drive.open()
     drive.center.resolve(drive.account, found, ConflictChoice.KEEP_BOTH)
     drive.run()
-    expected = {f"plan (local {DAY}).txt": "edited here", "plan.txt": "edited online"}
+    day = found.detected_at.astimezone().strftime("%Y-%m-%d")
+    expected = {f"plan (local {day}).txt": "edited here", "plan.txt": "edited online"}
     assert drive.both_sides() == [expected] * 2
     assert drive.open() == ()  # the renames made no new conflict
 
