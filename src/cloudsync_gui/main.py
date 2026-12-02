@@ -50,6 +50,7 @@ from cloudsync_gui.domain.models import (
     ConflictChoice,
     ConflictPolicy,
     GoogleExportFormat,
+    NotificationPreferences,
     OAuthClient,
     PreviewFailure,
     ProviderType,
@@ -414,6 +415,23 @@ def main() -> int:
             settings = updated
 
     window.theme_changed.connect(save_theme)
+    window.set_notification_preferences(settings.notifications)
+
+    def save_notifications(value: NotificationPreferences) -> None:
+        nonlocal settings
+        updated = replace(settings, notifications=value)
+        try:
+            settings_repository.save(updated)
+        except SettingsStorageError as error:
+            with QSignalBlocker(window):
+                window.set_notification_preferences(settings.notifications)
+            QMessageBox.warning(
+                window, window.tr("Notification preferences not saved"), str(error)
+            )
+        else:
+            settings = updated
+
+    window.notification_preferences_changed.connect(save_notifications)
     tray = ApplicationTray(
         window,
         lambda: [
@@ -448,7 +466,12 @@ def main() -> int:
     accounts_changed.append(window.refresh_dashboard)
     accounts_changed.append(tray.refresh_status)
     status_listeners.append(lambda _status: tray.refresh_status())
-    notifications = DesktopNotifications(tray.tray, saved_account, window)
+    notifications = DesktopNotifications(
+        tray.tray,
+        saved_account,
+        window,
+        preferences=lambda: window.notification_preferences,
+    )
     status_listeners.append(notifications.on_status)
     tray.tray.messageClicked.connect(tray.show_window)
     for signal in (window.start_sync_requested, window.stop_sync_requested):

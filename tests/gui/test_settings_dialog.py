@@ -1,4 +1,4 @@
-"""Theme preferences are changed only after accepting the settings dialog."""
+"""Preferences are changed only after accepting the settings dialog."""
 
 from unittest.mock import patch
 
@@ -6,7 +6,7 @@ import pytest
 from PySide6.QtWidgets import QDialog
 from pytestqt.qtbot import QtBot
 
-from cloudsync_gui.domain.models import Theme
+from cloudsync_gui.domain.models import NotificationPreferences, Theme
 from cloudsync_gui.presentation.dialogs.settings_dialog import SettingsDialog
 from cloudsync_gui.presentation.views import MainWindow
 from cloudsync_gui.presentation.views.pages import Page
@@ -43,3 +43,53 @@ def test_settings_page_applies_only_accepted_changes(
         window.settings_page.edit_button.click()
     assert changes == ([Theme.DARK.value] if accept else [])
     assert window.theme_actions[Theme.DARK].isChecked() is accept
+
+
+def test_dialog_shows_and_returns_notification_preferences(qtbot: QtBot) -> None:
+    shown = NotificationPreferences(errors=True, warnings=False, completed=False)
+    dialog = SettingsDialog(Theme.SYSTEM, shown)
+    qtbot.addWidget(dialog)
+    assert dialog.notifications == shown
+    dialog.notify_errors.setChecked(False)
+    dialog.notify_completed.setChecked(True)
+    assert dialog.notifications == NotificationPreferences(
+        errors=False, warnings=False, completed=True
+    )
+
+
+@pytest.mark.parametrize("accept", [True, False])
+def test_notification_changes_apply_only_when_accepted(
+    qtbot: QtBot, accept: bool
+) -> None:
+    window = MainWindow()
+    qtbot.addWidget(window)
+    changes: list[NotificationPreferences] = []
+    window.notification_preferences_changed.connect(changes.append)
+    themes: list[str] = []
+    window.theme_changed.connect(themes.append)
+
+    def choose(dialog: SettingsDialog) -> int:
+        dialog.notify_warnings.setChecked(False)
+        return (
+            QDialog.DialogCode.Accepted.value
+            if accept
+            else QDialog.DialogCode.Rejected.value
+        )
+
+    with patch.object(SettingsDialog, "exec", choose):
+        window.show_settings_dialog()
+    quiet = NotificationPreferences(warnings=False)
+    assert changes == ([quiet] if accept else [])
+    assert window.notification_preferences == (
+        quiet if accept else NotificationPreferences()
+    )
+    assert themes == []
+
+
+def test_unchanged_preferences_are_not_announced(qtbot: QtBot) -> None:
+    window = MainWindow()
+    qtbot.addWidget(window)
+    changes: list[NotificationPreferences] = []
+    window.notification_preferences_changed.connect(changes.append)
+    window.set_notification_preferences(NotificationPreferences())
+    assert changes == []

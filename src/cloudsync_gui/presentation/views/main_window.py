@@ -36,6 +36,7 @@ from cloudsync_gui.domain.models import (
     ConflictPolicy,
     FolderChecker,
     GoogleExportFormat,
+    NotificationPreferences,
     ProviderType,
     SyncStatus,
     TransferProgress,
@@ -118,6 +119,8 @@ class MainWindow(QMainWindow):
     whether to also revoke the service's access."""
     theme_changed = Signal(str)
     """Emitted with the Theme value after the user picks a theme."""
+    notification_preferences_changed = Signal(object)
+    """Emitted with the NotificationPreferences after the user changes them."""
 
     def __init__(
         self,
@@ -152,6 +155,7 @@ class MainWindow(QMainWindow):
         # Running now, or kept in sync by the scheduler between runs.
         self._stoppable_accounts = stoppable_accounts or active_accounts
         self._manage_access_urls = dict(manage_access_urls or {})
+        self._notification_preferences = NotificationPreferences()
         self.setObjectName("mainWindow")
         self.setMinimumSize(MINIMUM_SIZE)
         self.resize(DEFAULT_SIZE)
@@ -743,16 +747,33 @@ class MainWindow(QMainWindow):
         self.theme_actions[theme].setChecked(True)
         self.theme_changed.emit(theme)
 
+    @property
+    def notification_preferences(self) -> NotificationPreferences:
+        """Which desktop notifications the user wants shown."""
+        return self._notification_preferences
+
+    def set_notification_preferences(
+        self, preferences: NotificationPreferences
+    ) -> None:
+        """Keep ``preferences`` as the current ones and announce a change."""
+        if preferences == self._notification_preferences:
+            return
+        self._notification_preferences = preferences
+        self.notification_preferences_changed.emit(preferences)
+
     def show_settings_dialog(self) -> None:
         current = next(
             theme for theme, action in self.theme_actions.items() if action.isChecked()
         )
-        dialog = SettingsDialog(current, self)
+        dialog = SettingsDialog(current, self._notification_preferences, self)
         accepted = dialog.exec() == QDialog.DialogCode.Accepted
-        chosen = dialog.theme
+        chosen, notifications = dialog.theme, dialog.notifications
         _discard(dialog)
-        if accepted and chosen is not current:
+        if not accepted:
+            return
+        if chosen is not current:
             self.set_theme(chosen)
+        self.set_notification_preferences(notifications)
 
     def _create_theme_actions(self) -> dict[Theme, QAction]:
         names = {
