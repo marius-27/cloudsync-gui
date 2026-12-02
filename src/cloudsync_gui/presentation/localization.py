@@ -4,6 +4,8 @@ The source texts are English. Each supported language has a compiled Qt
 catalogue, ``assets/translations/cloudsync_gui_<code>.qm``, built from
 ``translations/cloudsync_gui_<code>.ts`` by ``scripts/update_translations.py``.
 The English catalogue holds only the plural forms ("1 file", "2 files").
+Qt's own texts come from Qt's catalogues, or from ``qt_<code>.qm`` when Qt
+has none for the language.
 
 The language is chosen once, at start-up: a change in the settings applies
 after a restart. Dates, numbers and sizes keep following the system's
@@ -17,7 +19,7 @@ from PySide6.QtCore import QCoreApplication, QLibraryInfo, QLocale, QTranslator
 
 from cloudsync_gui.domain.models import Language
 
-AVAILABLE_LANGUAGES: tuple[Language, ...] = (Language.ENGLISH,)
+AVAILABLE_LANGUAGES: tuple[Language, ...] = (Language.ENGLISH, Language.ROMANIAN)
 """Languages with a catalogue, in the order the settings list them."""
 
 LANGUAGE_NAMES: dict[Language, str] = {
@@ -29,6 +31,8 @@ LANGUAGE_NAMES: dict[Language, str] = {
 FALLBACK_LANGUAGE = Language.ENGLISH
 
 CATALOGUE_PREFIX = "cloudsync_gui"
+QT_CATALOGUE_PREFIX = "qt"
+"""Qt's own texts, for languages Qt has no catalogue for (Romanian)."""
 
 
 def resolve_language(
@@ -59,15 +63,10 @@ def install_translations(app: QCoreApplication, choice: Language) -> Language:
     shipped with Qt, when it has one for the language.
     """
     language = resolve_language(choice, QLocale.system().uiLanguages())
-    ours = QTranslator(app)
-    resource = (
-        files("cloudsync_gui")
-        .joinpath("assets", "translations")
-        .joinpath(f"{CATALOGUE_PREFIX}_{language.value}.qm")
-    )
-    with as_file(resource) as path:
-        if ours.load(str(path)):
-            app.installTranslator(ours)
+    # The translator installed last is asked first: Qt's own catalogue, when
+    # it has one, wins over the texts this application supplies for Qt.
+    for prefix in (QT_CATALOGUE_PREFIX, CATALOGUE_PREFIX):
+        _install_packaged(app, f"{prefix}_{language.value}.qm")
     qt = QTranslator(app)
     if qt.load(
         QLocale(language.value),
@@ -77,3 +76,13 @@ def install_translations(app: QCoreApplication, choice: Language) -> Language:
     ):
         app.installTranslator(qt)
     return language
+
+
+def _install_packaged(app: QCoreApplication, name: str) -> None:
+    resource = files("cloudsync_gui").joinpath("assets", "translations", name)
+    if not resource.is_file():
+        return
+    translator = QTranslator(app)
+    with as_file(resource) as path:
+        if translator.load(str(path)):
+            app.installTranslator(translator)

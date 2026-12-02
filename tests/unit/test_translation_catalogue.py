@@ -71,14 +71,14 @@ def test_no_local_tr_helpers() -> None:
 
 
 def test_counted_texts_use_plural_forms() -> None:
-    """``(s)`` texts take ``%n`` and a count, so each language can agree."""
+    """``(s)`` texts take a count, so each language can agree with it."""
     wrong: list[str] = []
     for path, call, name, _receiver in _calls():
         position, count_position = (0, 2) if name == "tr" else (1, 3)
         if len(call.args) <= position or not _literal(call.args[position]):
             continue
         text = str(ast.literal_eval(call.args[position]))
-        if "(s)" in text and ("%n" not in text or len(call.args) <= count_position):
+        if "(s)" in text and len(call.args) <= count_position:
             wrong.append(f"{_where(path, call)}: {text}")
     assert wrong == []
 
@@ -119,7 +119,8 @@ def test_english_catalogue_has_every_plural_form(english: ET.Element) -> None:
         forms = [form.text or "" for form in translation.findall("numerusform")]
         source = message.findtext("source", "")
         assert translation.get("type") is None, source
-        assert len(forms) == 2 and all("%n" in form for form in forms), source
+        assert len(forms) == 2, source
+        assert all(("%n" in form) == ("%n" in source) for form in forms), source
         assert "(s)" not in "".join(forms), source
 
 
@@ -129,3 +130,55 @@ def test_english_catalogue_keeps_the_placeholders(english: ET.Element) -> None:
         wanted = sorted(re.findall(r"\{\w+\}", source))
         for form in message.iter("numerusform"):
             assert sorted(re.findall(r"\{\w+\}", form.text or "")) == wanted, source
+
+
+PLURAL_FORMS = {"ro": 3}
+"""Plural forms per language, as Qt counts them (Romanian: 1, few, many)."""
+
+TRANSLATED = sorted(
+    language.value for language in AVAILABLE_LANGUAGES if language.value != "en"
+)
+
+
+def _shape(text: str) -> tuple[list[str], bool, bool]:
+    """What a translation must keep: placeholders, the count, an access key."""
+    return (
+        sorted(re.findall(r"\{\w+\}", text)),
+        "%n" in text,
+        re.search(r"&\w", text) is not None,
+    )
+
+
+@pytest.mark.parametrize("code", TRANSLATED)
+def test_catalogue_is_fully_translated(code: str) -> None:
+    root = ET.parse(ROOT / "translations" / f"cloudsync_gui_{code}.ts").getroot()
+    problems: list[str] = []
+    for message in root.iter("message"):
+        source = message.findtext("source", "")
+        translation = message.find("translation")
+        assert translation is not None, source
+        if translation.get("type") is not None:
+            problems.append(f"not translated: {source}")
+            continue
+        if message.get("numerus") == "yes":
+            texts = [form.text or "" for form in translation.findall("numerusform")]
+            if len(texts) != PLURAL_FORMS[code]:
+                problems.append(f"{len(texts)} plural forms: {source}")
+        else:
+            texts = [translation.text or ""]
+        for text in texts:
+            if not text.strip():
+                problems.append(f"empty: {source}")
+            elif _shape(text) != _shape(source):
+                problems.append(f"placeholders differ: {source!r} -> {text!r}")
+    assert problems == []
+
+
+@pytest.mark.parametrize("code", TRANSLATED)
+def test_qt_texts_are_translated(code: str) -> None:
+    root = ET.parse(ROOT / "translations" / f"qt_{code}.ts").getroot()
+    for message in root.iter("message"):
+        source = message.findtext("source", "")
+        text = message.findtext("translation", "")
+        assert text.strip(), source
+        assert _shape(text) == _shape(source), source

@@ -100,25 +100,40 @@
         <source>Quit</source>
         <translation type="unfinished"></translation>
     </message>
-    <message>
-        <source>error</source>
-        <translation type="unfinished"></translation>
+    <message numerus="yes">
+        <source>%n with error(s)</source>
+        <translation>
+            <numerusform>%n with an error</numerusform>
+            <numerusform>%n with errors</numerusform>
+        </translation>
     </message>
-    <message>
-        <source>warning</source>
-        <translation type="unfinished"></translation>
+    <message numerus="yes">
+        <source>%n with warning(s)</source>
+        <translation>
+            <numerusform>%n with a warning</numerusform>
+            <numerusform>%n with warnings</numerusform>
+        </translation>
     </message>
-    <message>
-        <source>working</source>
-        <translation type="unfinished"></translation>
+    <message numerus="yes">
+        <source>%n working</source>
+        <translation>
+            <numerusform>%n working</numerusform>
+            <numerusform>%n working</numerusform>
+        </translation>
     </message>
-    <message>
-        <source>waiting</source>
-        <translation type="unfinished"></translation>
+    <message numerus="yes">
+        <source>%n waiting</source>
+        <translation>
+            <numerusform>%n waiting</numerusform>
+            <numerusform>%n waiting</numerusform>
+        </translation>
     </message>
-    <message>
-        <source>stopped</source>
-        <translation type="unfinished"></translation>
+    <message numerus="yes">
+        <source>%n stopped</source>
+        <translation>
+            <numerusform>%n stopped</numerusform>
+            <numerusform>%n stopped</numerusform>
+        </translation>
     </message>
     <message>
         <source>CloudSync GUI: {details}</source>
@@ -264,10 +279,6 @@ Add one with File &gt; Add Account.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source> items</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Stop when one deleted folder held more than:</source>
         <translation type="unfinished"></translation>
     </message>
@@ -290,6 +301,13 @@ Add one with File &gt; Add Account.</source>
     <message>
         <source>Account:</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source> item(s)</source>
+        <translation>
+            <numerusform> item</numerusform>
+            <numerusform> items</numerusform>
+        </translation>
     </message>
 </context>
 <context>
@@ -750,15 +768,7 @@ Two accounts must never synchronize the same files. Remove one of them and add i
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Con&amp;flicts…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Check &amp;Compatibility…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Export &amp;Logs…</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -794,7 +804,15 @@ Two accounts must never synchronize the same files. Remove one of them and add i
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Con&amp;flicts ({count})…</source>
+        <source>Co&amp;nflicts…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Export Logs…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Co&amp;nflicts ({count})…</source>
         <translation type="unfinished"></translation>
     </message>
     <message numerus="yes">
@@ -1025,7 +1043,7 @@ Two accounts must never synchronize the same files. Remove one of them and add i
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Sign &amp;In Again…</source>
+        <source>Sign In A&amp;gain…</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -1626,21 +1644,33 @@ The application reports some items the client says it skipped, but this is not a
         <source>Last run: nothing to change</source>
         <translation type="unfinished"></translation>
     </message>
-    <message>
-        <source>{count} uploaded</source>
-        <translation type="unfinished"></translation>
+    <message numerus="yes">
+        <source>%n uploaded</source>
+        <translation>
+            <numerusform>%n uploaded</numerusform>
+            <numerusform>%n uploaded</numerusform>
+        </translation>
     </message>
-    <message>
-        <source>{count} downloaded</source>
-        <translation type="unfinished"></translation>
+    <message numerus="yes">
+        <source>%n downloaded</source>
+        <translation>
+            <numerusform>%n downloaded</numerusform>
+            <numerusform>%n downloaded</numerusform>
+        </translation>
     </message>
-    <message>
-        <source>{count} deleted here</source>
-        <translation type="unfinished"></translation>
+    <message numerus="yes">
+        <source>%n deleted here</source>
+        <translation>
+            <numerusform>%n deleted here</numerusform>
+            <numerusform>%n deleted here</numerusform>
+        </translation>
     </message>
-    <message>
-        <source>{count} deleted online</source>
-        <translation type="unfinished"></translation>
+    <message numerus="yes">
+        <source>%n deleted online</source>
+        <translation>
+            <numerusform>%n deleted online</numerusform>
+            <numerusform>%n deleted online</numerusform>
+        </translation>
     </message>
     <message>
         <source>Last run: {parts}</source>

@@ -102,12 +102,20 @@ def test_language_lists_system_and_each_catalogue(qtbot: QtBot) -> None:
         dialog.language_choice.itemData(i)
         for i in range(dialog.language_choice.count())
     ]
-    assert choices == [Language.SYSTEM.value, Language.ENGLISH.value]
+    assert choices == [
+        Language.SYSTEM.value,
+        Language.ENGLISH.value,
+        Language.ROMANIAN.value,
+    ]
     assert dialog.language is Language.SYSTEM
 
 
 def test_language_saved_by_another_version_stays_selected(qtbot: QtBot) -> None:
-    dialog = SettingsDialog(Theme.SYSTEM, language=Language.ROMANIAN)
+    with patch(
+        "cloudsync_gui.presentation.dialogs.settings_dialog.AVAILABLE_LANGUAGES",
+        (Language.ENGLISH,),
+    ):
+        dialog = SettingsDialog(Theme.SYSTEM, language=Language.ROMANIAN)
     qtbot.addWidget(dialog)
     assert dialog.language is Language.ROMANIAN
 

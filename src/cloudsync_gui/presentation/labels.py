@@ -322,28 +322,25 @@ def transfers_label(summary: TransferSummary) -> str:
     """What the last run did, in one line, for an account's card."""
     if summary.is_empty:
         return QCoreApplication.translate("labels", "Last run: nothing to change")
-    parts = [
-        text.format(count=count)
-        for count, text in (
-            (
-                summary.uploaded,
-                QCoreApplication.translate("labels", "{count} uploaded"),
-            ),
-            (
-                summary.downloaded,
-                QCoreApplication.translate("labels", "{count} downloaded"),
-            ),
-            (
-                summary.deleted_locally,
-                QCoreApplication.translate("labels", "{count} deleted here"),
-            ),
-            (
-                summary.deleted_online,
-                QCoreApplication.translate("labels", "{count} deleted online"),
-            ),
-        )
-        if count
-    ]
+    counted: tuple[tuple[int, Callable[[int], str]], ...] = (
+        (
+            summary.uploaded,
+            lambda n: QCoreApplication.translate("labels", "%n uploaded", "", n),
+        ),
+        (
+            summary.downloaded,
+            lambda n: QCoreApplication.translate("labels", "%n downloaded", "", n),
+        ),
+        (
+            summary.deleted_locally,
+            lambda n: QCoreApplication.translate("labels", "%n deleted here", "", n),
+        ),
+        (
+            summary.deleted_online,
+            lambda n: QCoreApplication.translate("labels", "%n deleted online", "", n),
+        ),
+    )
+    parts = [text(count) for count, text in counted if count]
     if summary.bytes_transferred:
         parts.append(data_size(summary.bytes_transferred))
     return QCoreApplication.translate("labels", "Last run: {parts}").format(

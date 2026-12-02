@@ -12,6 +12,11 @@ compiles each catalogue into ``src/cloudsync_gui/assets/translations``, where
 the application loads it. Translations are edited in the ``.ts`` files, by
 hand or with ``pyside6-linguist``; run this script again afterwards.
 
+Qt's own texts (standard buttons, the wizard's buttons, the text fields'
+menu) come from Qt's catalogues, but Qt has none for some languages, such as
+Romanian. ``translations/qt_<code>.ts`` fills that gap: it is written by
+hand, never refreshed from the code, and only compiled.
+
 With ``--check`` nothing is written: the script exits with status 1 when a
 catalogue or a compiled file is not up to date.
 """
@@ -29,7 +34,8 @@ SOURCES = ROOT / "src" / "cloudsync_gui"
 CATALOGUES = ROOT / "translations"
 COMPILED = SOURCES / "assets" / "translations"
 PREFIX = "cloudsync_gui"
-LANGUAGES = ("en",)
+QT_PREFIX = "qt"
+LANGUAGES = ("en", "ro")
 """Language codes with a catalogue; the source texts are English."""
 
 
@@ -70,17 +76,19 @@ def update(catalogues: Path, compiled: Path) -> None:
             check=True,
             capture_output=True,
         )
-        subprocess.run(
-            [
-                _tool("pyside6-lrelease"),
-                str(catalogue),
-                "-qm",
-                str(compiled / f"{PREFIX}_{code}.qm"),
-            ],
-            cwd=ROOT,
-            check=True,
-            capture_output=True,
-        )
+        _compile(catalogue, compiled / f"{PREFIX}_{code}.qm")
+        qt_catalogue = catalogues / f"{QT_PREFIX}_{code}.ts"
+        if qt_catalogue.exists():
+            _compile(qt_catalogue, compiled / f"{QT_PREFIX}_{code}.qm")
+
+
+def _compile(catalogue: Path, target: Path) -> None:
+    subprocess.run(
+        [_tool("pyside6-lrelease"), str(catalogue), "-qm", str(target)],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+    )
 
 
 def stale_files() -> list[str]:
@@ -92,16 +100,20 @@ def stale_files() -> list[str]:
         if CATALOGUES.exists():
             shutil.copytree(CATALOGUES, catalogues)
         update(catalogues, compiled)
-        for code in LANGUAGES:
-            for fresh, kept in (
-                (catalogues / f"{PREFIX}_{code}.ts", CATALOGUES),
-                (compiled / f"{PREFIX}_{code}.qm", COMPILED),
-            ):
-                current = kept / fresh.name
-                if not current.exists() or not filecmp.cmp(
-                    fresh, current, shallow=False
-                ):
-                    stale.append(str(current.relative_to(ROOT)))
+        expected = [
+            (catalogues / f"{PREFIX}_{code}.ts", CATALOGUES) for code in LANGUAGES
+        ] + [(path, COMPILED) for path in sorted(compiled.iterdir())]
+        for fresh, kept in expected:
+            current = kept / fresh.name
+            if not current.exists() or not filecmp.cmp(fresh, current, shallow=False):
+                stale.append(str(current.relative_to(ROOT)))
+        built = {path.name for path in compiled.iterdir()}
+        if COMPILED.exists():
+            stale.extend(
+                str(path.relative_to(ROOT))
+                for path in sorted(COMPILED.iterdir())
+                if path.name not in built
+            )
     return stale
 
 

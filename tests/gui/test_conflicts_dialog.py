@@ -89,10 +89,10 @@ def test_the_window_shows_how_many_wait(qtbot: QtBot) -> None:
     window = MainWindow(list_accounts=lambda: [])
     qtbot.addWidget(window)
     window.show_open_conflicts(3)
-    assert window.conflicts_action.text() == "Con&flicts (3)…"
+    assert window.conflicts_action.text() == "Co&nflicts (3)…"
     assert "3 file(s) were changed on both sides" in window.statusBar().currentMessage()
     window.show_open_conflicts(0)
-    assert window.conflicts_action.text() == "Con&flicts…"
+    assert window.conflicts_action.text() == "Co&nflicts…"
     with qtbot.waitSignal(window.conflicts_requested):
         window.conflicts_action.trigger()
 

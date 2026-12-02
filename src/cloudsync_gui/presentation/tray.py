@@ -71,15 +71,15 @@ class ApplicationTray(QObject):
             status_category(status, scheduled) for status, scheduled in self._accounts()
         )
         category = next((name for name in _COLOURS if counts[name]), "stopped")
-        labels = {
-            "error": self.tr("error"),
-            "warning": self.tr("warning"),
-            "working": self.tr("working"),
-            "waiting": self.tr("waiting"),
-            "stopped": self.tr("stopped"),
+        labels: dict[str, Callable[[int], str]] = {
+            "error": lambda n: self.tr("%n with error(s)", "", n),
+            "warning": lambda n: self.tr("%n with warning(s)", "", n),
+            "working": lambda n: self.tr("%n working", "", n),
+            "waiting": lambda n: self.tr("%n waiting", "", n),
+            "stopped": lambda n: self.tr("%n stopped", "", n),
         }
         details = ", ".join(
-            f"{counts[name]} {label}" for name, label in labels.items() if counts[name]
+            label(counts[name]) for name, label in labels.items() if counts[name]
         )
         self.tray.setToolTip(
             self.tr("CloudSync GUI: {details}").format(details=details)

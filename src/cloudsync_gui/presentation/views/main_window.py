@@ -176,13 +176,13 @@ class MainWindow(QMainWindow):
         self.google_export_action.triggered.connect(self.change_google_export)
         self.conflict_policy_action = QAction(self.tr("Conflict &Policy…"), self)
         self.conflict_policy_action.triggered.connect(self.change_conflict_policy)
-        self.conflicts_action = QAction(self.tr("Con&flicts…"), self)
+        self.conflicts_action = QAction(self.tr("Co&nflicts…"), self)
         self.conflicts_action.triggered.connect(self.conflicts_requested)
         self.compatibility_action = QAction(self.tr("Check &Compatibility…"), self)
         self.compatibility_action.triggered.connect(self.check_compatibility)
         self.sign_in_again_action = self._create_sign_in_again_action()
         self.remove_account_action = self._create_remove_account_action()
-        self.export_logs_action = QAction(self.tr("Export &Logs…"), self)
+        self.export_logs_action = QAction(self.tr("&Export Logs…"), self)
         self.export_logs_action.triggered.connect(self.export_logs)
         self.autostart_action = QAction(self.tr("Start at &Login"), self)
         self.autostart_action.setCheckable(True)
@@ -277,7 +277,7 @@ class MainWindow(QMainWindow):
         """Show how many conflicts await a decision, in the menu and status bar."""
         if count:
             self.conflicts_action.setText(
-                self.tr("Con&flicts ({count})…").format(count=count)
+                self.tr("Co&nflicts ({count})…").format(count=count)
             )
             self.statusBar().showMessage(
                 self.tr(
@@ -288,7 +288,7 @@ class MainWindow(QMainWindow):
                 )
             )
         else:
-            self.conflicts_action.setText(self.tr("Con&flicts…"))
+            self.conflicts_action.setText(self.tr("Co&nflicts…"))
 
     def check_compatibility(self) -> None:
         """Ask which account's items to check for what cannot be synchronized."""
@@ -732,7 +732,7 @@ class MainWindow(QMainWindow):
         return action
 
     def _create_sign_in_again_action(self) -> QAction:
-        action = QAction(self.tr("Sign &In Again…"), self)
+        action = QAction(self.tr("Sign In A&gain…"), self)
         action.triggered.connect(self.sign_in_again)
         return action
 
