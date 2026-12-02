@@ -51,6 +51,26 @@ def is_network_failure(text: str) -> bool:
     return any(marker in text for marker in _NETWORK_MARKERS)
 
 
+_RATE_LIMIT_MARKERS = (
+    "rateLimitExceeded",
+    "RateLimitExceeded",
+    "Rate Limit Exceeded",
+    "Error 429",
+    "Too Many Requests",
+    "Quota exceeded for quota metric",
+)
+"""Google's answers when it slows an account down, as rclone prints them
+(``googleapi: Error 403: User rate limit exceeded., userRateLimitExceeded``,
+``Error 429: Too Many Requests``). rclone's drive backend retries these by
+itself, quietly (debug level); they reach the log only when the retries ran
+out. Not seen live: Google cannot be made to limit an account on demand."""
+
+
+def is_rate_limited(text: str) -> bool:
+    """Whether an rclone log line says Google refused requests for a while."""
+    return any(marker in text for marker in _RATE_LIMIT_MARKERS)
+
+
 _UNEXPORTABLE_DOCUMENT = re.compile(
     r'Skipping unexportable google document "'
     r'(?P<mime>application/vnd\.google-apps\.[a-zA-Z0-9._-]+)"\.'

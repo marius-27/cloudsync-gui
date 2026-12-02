@@ -15,7 +15,7 @@ type TrayAccount = tuple[SyncStatus, bool]
 
 def status_category(status: SyncStatus, scheduled: bool) -> str:
     """The worst condition of one account, including scheduled idle accounts."""
-    if status.offline:
+    if status.offline or status.rate_limited:
         return "warning"  # nothing to do: it is tried again
     if status.state is SyncState.ERROR:
         return "error"

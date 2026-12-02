@@ -49,6 +49,10 @@ from cloudsync_gui.domain.models import (
 
 _log = logging.getLogger(__name__)
 
+RATE_LIMITED_RETRY_SECONDS = 15 * 60
+"""The shortest wait after a run the service refused for a while (rate
+limit): it counts the requests of the last minutes, sometimes of the day."""
+
 NETWORK_SETTLE_SECONDS = 5
 """Wait after the network comes back before retrying: name resolution and
 routes may need a moment after the connection itself."""
@@ -83,6 +87,8 @@ class _Entry:
     """Runs in a row that failed or could not start; 0 after a success."""
     offline: bool = False
     """The last run failed because the service could not be reached."""
+    rate_limited: bool = False
+    """The last run failed because the service refused requests for a while."""
     watched_folder: Path | None = None
     """The folder whose local changes are being reported, if any."""
     last_change_at: datetime | None = None
@@ -292,6 +298,7 @@ class PeriodicScheduler:
         entry.run_ended_at = self._clock()
         entry.failures = entry.failures + 1 if status.state is SyncState.ERROR else 0
         entry.offline = status.state is SyncState.ERROR and status.offline
+        entry.rate_limited = status.state is SyncState.ERROR and status.rate_limited
         if needs_the_user(status):
             # Retrying would only repeat the question; a successful run
             # (after the user signed in or confirmed) resumes the schedule.
@@ -342,6 +349,10 @@ class PeriodicScheduler:
         due = SchedulePolicy.for_account(account).next_run(
             now=now, last_run_at=now, failures=entry.failures
         )
+        if entry.rate_limited:
+            # Asking again soon only prolongs the limit; even an interval
+            # shorter than this waits.
+            due = max(due, now + timedelta(seconds=RATE_LIMITED_RETRY_SECONDS))
         if entry.failures:
             _log.info(
                 "%s failed %d time(s) in a row; trying again in %d s",

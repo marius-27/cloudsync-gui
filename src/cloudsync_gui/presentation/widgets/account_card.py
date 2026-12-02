@@ -44,10 +44,11 @@ INDICATOR_COLOURS = {
 def indicator_kind(status: SyncStatus) -> str:
     """Which colour the state dot has: the worst news first.
 
-    Being offline needs nothing from the user (the engine or the scheduler
-    tries again), so it is a warning, even when a run failed for it.
+    Being offline or slowed down by the service needs nothing from the user
+    (the engine or the scheduler tries again), so it is a warning, even when
+    a run failed for it.
     """
-    if status.offline:
+    if status.offline or status.rate_limited:
         return "warning"
     if status.state is SyncState.ERROR:
         return "error"

@@ -42,10 +42,11 @@ ALLOWED_TRANSITIONS: dict[SyncState, frozenset[SyncState]] = {
 }
 """For each state, the states it may move to next."""
 
-_MAY_BE_OFFLINE = frozenset(
+_ENGINE_REPORTED = frozenset(
     {SyncState.STARTING, SyncState.IDLE, SyncState.SYNCING, SyncState.ERROR}
 )
-"""States reported while an engine runs (or starts) or after it failed."""
+"""States reported while an engine runs (or starts) or after it failed: the
+only ones that can be offline or rate limited."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -84,6 +85,11 @@ class SyncStatus:
     down. A failed run is retried; a continuous engine keeps running and
     tries again by itself, so an active state can be offline too. A stopped
     engine reports nothing, so it is never offline."""
+    rate_limited: bool = False
+    """The service slowed the account down: it refused requests for a while
+    (HTTP 429, Google's "rate limit exceeded"). The engine waits and tries
+    again by itself; a run that failed for it is retried later than other
+    failures. Like ``offline``, only engine-reported states have it."""
 
     def __post_init__(self) -> None:
         if self.last_sync_at is not None and self.last_sync_at.tzinfo is None:
@@ -102,9 +108,13 @@ class SyncStatus:
             raise DomainValidationError(
                 "Only an error state can exceed the deletion limit"
             )
-        if self.offline and self.state not in _MAY_BE_OFFLINE:
+        if self.offline and self.state not in _ENGINE_REPORTED:
             raise DomainValidationError(
                 f"A {self.state} synchronization cannot be offline"
+            )
+        if self.rate_limited and self.state not in _ENGINE_REPORTED:
+            raise DomainValidationError(
+                f"A {self.state} synchronization cannot be rate limited"
             )
 
     @property
@@ -132,7 +142,8 @@ class SyncStatus:
             sign_in_required=False,
             reconciliation_required=False,
             deletion_limit_exceeded=False,
-            offline=self.offline and state in _MAY_BE_OFFLINE,
+            offline=self.offline and state in _ENGINE_REPORTED,
+            rate_limited=self.rate_limited and state in _ENGINE_REPORTED,
         )
 
     def finish_sync(self, finished_at: datetime) -> Self:
@@ -142,7 +153,11 @@ class SyncStatus:
                 f"Only a running sync can finish, not one in state {self.state}"
             )
         return replace(
-            self, state=SyncState.IDLE, last_sync_at=finished_at, offline=False
+            self,
+            state=SyncState.IDLE,
+            last_sync_at=finished_at,
+            offline=False,
+            rate_limited=False,
         )
 
     def fail(
@@ -153,14 +168,15 @@ class SyncStatus:
         reconciliation_required: bool = False,
         deletion_limit_exceeded: bool = False,
         offline: bool = False,
+        rate_limited: bool = False,
     ) -> Self:
         """Return the status after a failure described by ``message``.
 
         ``sign_in_required`` marks failures only a new sign-in can fix, and
         ``reconciliation_required`` those only a confirmed initial
         reconciliation can, and ``deletion_limit_exceeded`` a run stopped
-        at the deletion limit, and ``offline`` one that could not reach the
-        service.
+        at the deletion limit, ``offline`` one that could not reach the
+        service, and ``rate_limited`` one the service slowed down.
         """
         self._check_transition(SyncState.ERROR)
         return replace(
@@ -171,6 +187,7 @@ class SyncStatus:
             reconciliation_required=reconciliation_required,
             deletion_limit_exceeded=deletion_limit_exceeded,
             offline=offline,
+            rate_limited=rate_limited,
         )
 
     def _check_transition(self, state: SyncState) -> None:

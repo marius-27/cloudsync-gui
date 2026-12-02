@@ -1484,12 +1484,20 @@ Aplicația raportează unele elemente pe care clientul spune că le-a omis, dar 
         <translation>Fără conexiune</translation>
     </message>
     <message>
+        <source>Slowed down</source>
+        <translation>Încetinit</translation>
+    </message>
+    <message>
         <source>&apos;{name}&apos;: {error}</source>
         <translation>„{name}”: {error}</translation>
     </message>
     <message>
         <source>&apos;{name}&apos; cannot reach the service right now; it tries again by itself.</source>
         <translation>„{name}” nu poate accesa serviciul acum; reîncearcă singur.</translation>
+    </message>
+    <message>
+        <source>&apos;{name}&apos; is being slowed down by the service; it goes on by itself.</source>
+        <translation>„{name}” este încetinit de serviciu; continuă singur.</translation>
     </message>
     <message>
         <source>&apos;{name}&apos;: {warning}</source>

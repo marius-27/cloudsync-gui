@@ -1452,11 +1452,19 @@ The application reports some items the client says it skipped, but this is not a
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Slowed down</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>&apos;{name}&apos;: {error}</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>&apos;{name}&apos; cannot reach the service right now; it tries again by itself.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&apos;{name}&apos; is being slowed down by the service; it goes on by itself.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

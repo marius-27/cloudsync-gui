@@ -13,6 +13,7 @@ from cloudsync_gui.domain.contracts import (
     CancelPreview,
     CompatibilityCallback,
     CompatibilityCheckingProvider,
+    CredentialStoreError,
     FolderListCallback,
     ForcingProvider,
     PreviewCallback,
@@ -117,6 +118,7 @@ from cloudsync_gui.infrastructure.providers.google_drive.output import (
     failure_detail,
     is_authentication_failure,
     is_network_failure,
+    is_rate_limited,
     lock_found,
     mass_deletion,
     needs_resync,
@@ -143,6 +145,21 @@ SIGN_IN_EXPIRED = (
 )
 
 OFFLINE = "Google Drive could not be reached. Check the internet connection."
+
+RATE_LIMITED = (
+    "Google Drive is refusing requests from this account for a while (rate "
+    "limit). Synchronization is tried again later."
+)
+
+SHARED_CLIENT_HINT = (
+    " rclone's shared Google client is limited often; your own Google OAuth "
+    "client avoids that (add the account again to use one)."
+)
+
+SLOWED_DOWN = (
+    "Google Drive refused some requests for a while (rate limit); the run "
+    "finished, but more slowly."
+)
 
 MASS_DELETION = (
     "The two-way synchronization stopped without changing anything: {count} "
@@ -333,6 +350,7 @@ class _Run:
     """The signature of the filter rules the listings are made with."""
     sign_in_lost: bool = False
     offline: bool = False
+    rate_limited: bool = False
     mass_deletion: MassDeletion | None = None
     access: AccessFailure | None = None
     state_lost: bool = False
@@ -812,6 +830,8 @@ class GoogleDriveProvider(
             run.sign_in_lost = True
         if is_network_failure(line.text):
             run.offline = True
+        if is_rate_limited(line.text):
+            run.rate_limited = True
         deletion = mass_deletion(line.text)
         if deletion is not None:
             run.mass_deletion = deletion
@@ -888,6 +908,8 @@ class GoogleDriveProvider(
                 except OSError as error:
                     _log.error("Could not record the check file: %s", error)
             warnings: list[str] = []
+            if run is not None and run.rate_limited:
+                warnings.append(SLOWED_DOWN)
             if run is not None and run.unexportable_type:
                 warnings.append(
                     "At least one Google document could not be exported "
@@ -947,10 +969,23 @@ class GoogleDriveProvider(
             (run is not None and run.offline)
             or any(map(is_network_failure, result.error_output))
         )
+        rate_limited = (
+            not sign_in_required
+            and not offline
+            and result.exit_status is not ExitStatus.STOPPED
+            and (
+                (run is not None and run.rate_limited)
+                or any(map(is_rate_limited, result.error_output))
+            )
+        )
         if sign_in_required:
             message = SIGN_IN_EXPIRED
         elif offline:
             message = OFFLINE
+        elif rate_limited:
+            message = RATE_LIMITED
+            if self._uses_shared_client(account_id):
+                message += SHARED_CLIENT_HINT
         elif run is not None and run.state_lost and run.workdir is not None:
             message = STATE_LOST
             reconciliation_required = True
@@ -1007,6 +1042,7 @@ class GoogleDriveProvider(
                     reconciliation_required=reconciliation_required,
                     deletion_limit_exceeded=deletion_limit_exceeded,
                     offline=offline,
+                    rate_limited=rate_limited,
                 )
             )
         else:
@@ -1019,8 +1055,17 @@ class GoogleDriveProvider(
                     reconciliation_required=reconciliation_required,
                     deletion_limit_exceeded=deletion_limit_exceeded,
                     offline=offline,
+                    rate_limited=rate_limited,
                 )
             )
+
+    def _uses_shared_client(self, account_id: AccountId) -> bool:
+        """Whether the account signs in with rclone's shared Google client."""
+        try:
+            return self._config_store.client(account_id) is None
+        except (OSError, ValueError, CredentialStoreError) as error:
+            _log.warning("Could not read the account's Google client: %s", error)
+            return False
 
     def _report_conflicts(self, account_id: AccountId, run: _Run) -> None:
         found = run.conflicts.result()

@@ -83,6 +83,7 @@ from cloudsync_gui.infrastructure.providers.onedrive.output import (
     is_network_failure,
     is_network_restored,
     is_resync_request,
+    is_throttled,
     parse_quota,
     safe_backup,
     unsupported_item_notice,
@@ -745,7 +746,8 @@ class OneDriveProvider(
     def _follow_reachability(
         self, account_id: AccountId, status: SyncStatus, text: str
     ) -> SyncStatus:
-        """Mark the account offline while the client cannot reach OneDrive.
+        """Mark the account offline while the client cannot reach OneDrive,
+        and rate limited while Microsoft slows it down.
 
         In ``--monitor`` the client keeps running and tries again itself,
         so the account stays active; the mark goes once it says the
@@ -758,6 +760,15 @@ class OneDriveProvider(
                 self._book.set(status)
         elif is_network_restored(text) and status.offline:
             status = replace(status, offline=False)
+            self._book.set(status)
+        elif (
+            is_throttled(text)
+            and status.state in _REPORTED_ONLINE_OR_NOT
+            and not status.rate_limited
+        ):
+            # The client waits as long as Microsoft asks, then goes on; the
+            # mark goes at the end of the cycle.
+            status = replace(status, rate_limited=True)
             self._book.set(status)
         return status
 

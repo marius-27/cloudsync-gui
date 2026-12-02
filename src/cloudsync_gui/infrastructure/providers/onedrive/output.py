@@ -123,6 +123,23 @@ def is_network_restored(text: str) -> bool:
     return _NETWORK_RESTORED in text
 
 
+_THROTTLED_MARKERS = (
+    "Handling a Microsoft Graph API HTTP 429 Response Code (Too Many Requests)",
+    "when attempting to query the Microsoft Graph API Service - retrying "
+    "applicable request in 30 seconds",
+)
+"""Client v2.5.12 messages (onedrive.d) when Microsoft refuses requests for
+a while: HTTP 429 (printed with ``--verbose`` only, which the application
+uses), and 500/502/503/504, retried after 30 s. The client waits for as long
+as Microsoft asks (``Retry-After``) and tries again for about a year, so a
+run is slowed down, never stopped, by it."""
+
+
+def is_throttled(text: str) -> bool:
+    """Whether a client log line says Microsoft is slowing it down."""
+    return any(marker in text for marker in _THROTTLED_MARKERS)
+
+
 _RESYNC_MARKERS = ("--resync is required", "--resync is needed")
 """The client v2.5.12 asks for a full resynchronization with messages such as
 "An application configuration change has been detected where a --resync is
