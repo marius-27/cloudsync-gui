@@ -30,6 +30,7 @@ from cloudsync_gui.infrastructure.providers.google_drive import (
     transfers_using,
 )
 from cloudsync_gui.infrastructure.providers.google_drive.provider import (
+    LEFT_RUNNING,
     SIGN_IN_EXPIRED,
 )
 from tests.unit.infrastructure.google_drive.test_provider import NOW, RCLONE, Harness
@@ -252,7 +253,9 @@ class TestProviderDownload:
         assert "private settings" in (status.error_message or "")
         assert harness.runner.runs == []
 
-    def test_a_leftover_rclone_transfer_blocks_the_run(self, harness: Harness) -> None:
+    def test_a_leftover_rclone_transfer_is_asked_to_stop(
+        self, harness: Harness
+    ) -> None:
         account = signed_in_downloader(harness)
         config = harness.store.config_file(account.id)
         harness.processes.append(
@@ -264,9 +267,64 @@ class TestProviderDownload:
         )
         harness.provider.sync_now(account)
 
-        message = harness.provider.get_status(account).error_message or ""
-        assert "4242" in message
+        status = harness.provider.get_status(account)
+        assert status.state is SyncState.ERROR
+        assert status.error_message == LEFT_RUNNING.format(pid=4242)
+        assert harness.stopped == [4242]
         assert harness.runner.runs == []
+
+        harness.processes.clear()  # it ended on SIGTERM
+        harness.provider.sync_now(account)
+        assert len(harness.runner.runs) == 1
+
+    def test_every_leftover_transfer_is_asked_to_stop(self, harness: Harness) -> None:
+        account = signed_in_downloader(harness)
+        config = str(harness.store.config_file(account.id))
+        harness.processes.extend(
+            [
+                RunningProcess(
+                    11, Path("/usr/bin/rclone"), ("rclone", "--config", config, "copy")
+                ),
+                RunningProcess(
+                    12, Path("/usr/bin/rclone"), ("rclone", "--config", config, "sync")
+                ),
+                # Not this account's, and not a transfer: left alone.
+                RunningProcess(
+                    13,
+                    Path("/usr/bin/rclone"),
+                    (
+                        "rclone",
+                        "--config",
+                        "/home/u/.config/rclone/rclone.conf",
+                        "sync",
+                    ),
+                ),
+                RunningProcess(
+                    14, Path("/usr/bin/rclone"), ("rclone", "--config", config, "about")
+                ),
+            ]
+        )
+        harness.provider.sync_now(account)
+        assert harness.stopped == [11, 12]
+
+    def test_a_living_window_s_rclone_is_not_stopped(self, tmp_path: Path) -> None:
+        first, second = Harness(tmp_path), Harness(tmp_path)
+        account = signed_in_downloader(first)
+        first.provider.sync_now(account)  # holds the account's lock
+        second.processes.append(
+            RunningProcess(
+                31,
+                Path("/usr/bin/rclone"),
+                (
+                    "rclone",
+                    "--config",
+                    str(second.store.config_file(account.id)),
+                    "copy",
+                ),
+            )
+        )
+        second.provider.sync_now(account)
+        assert second.stopped == []
 
     def test_unreadable_proc_does_not_block(self, harness: Harness) -> None:
         def broken() -> list[RunningProcess]:

@@ -57,6 +57,7 @@ from cloudsync_gui.infrastructure.processes.inspection import (
     RunningProcess,
     list_processes,
 )
+from cloudsync_gui.infrastructure.processes.orphans import Terminator, ask_to_stop
 from cloudsync_gui.infrastructure.providers.google_drive.backups import (
     default_backup_root,
     new_backup_dir,
@@ -205,6 +206,12 @@ NOT_TWO_WAY = "Only two-way accounts have a first, full synchronization."
 NOTHING_TO_FORCE = (
     "Only two-way synchronizations delete files, so only they can stop at the "
     "deletion limit."
+)
+
+LEFT_RUNNING = (
+    "An rclone process ({pid}) was still transferring this account's files, left "
+    "running when CloudSync GUI ended unexpectedly. It was asked to stop, so "
+    "synchronization can run again shortly."
 )
 
 LOCK_FILE_NAME = ".cloudsync.lock"
@@ -403,8 +410,10 @@ class GoogleDriveProvider(
         find_processes: ProcessLister = list_processes,
         stop_grace_period: float = STOP_GRACE_PERIOD,
         two_way_stop_grace_period: float = TWO_WAY_STOP_GRACE_PERIOD,
+        terminate: Terminator = ask_to_stop,
     ) -> None:
         self._runner = runner
+        self._terminate = terminate
         self._config_store = config_store
         self._detect = detect
         self._detection: RcloneDetection | None = None
@@ -799,7 +808,14 @@ class GoogleDriveProvider(
         )
 
     def _claim(self, prepared: _Plan) -> Lock | _Refusal:
-        """Take the account's lock, unless another rclone works on it."""
+        """Take the account's lock, unless another rclone works on it.
+
+        Such an rclone uses the account's own configuration while this
+        application holds the account's lock, so no living window of it
+        owns the process: it was left running by one that ended unexpectedly
+        and is asked to stop, as Stop would (D36). On SIGTERM rclone ends
+        cleanly; the next run then finds the account free.
+        """
         files, workdir = prepared.files, prepared.workdir
         try:
             lock = try_lock(files.config_file.parent / LOCK_FILE_NAME)
@@ -824,11 +840,9 @@ class GoogleDriveProvider(
         )
         if others:
             lock.release()
-            return _Refusal(
-                f"Another rclone process ({others[0].pid}) is already transferring "
-                "this account's files, perhaps one left running by an earlier "
-                "session. Stop it before synchronizing.",
-            )
+            for other in others:
+                self._terminate(other.pid)
+            return _Refusal(LEFT_RUNNING.format(pid=others[0].pid))
         if workdir is not None and processes is not None:
             # No bisync can be running on this account now: any lock file
             # left in its state is from a run that was killed or crashed.

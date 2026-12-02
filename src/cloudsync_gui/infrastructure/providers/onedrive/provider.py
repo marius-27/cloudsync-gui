@@ -29,6 +29,7 @@ from cloudsync_gui.domain.models import (
     EngineInfo,
     PreviewFailure,
     ProviderType,
+    RetryPolicy,
     StorageResult,
     StorageUsage,
     SyncConflict,
@@ -36,6 +37,7 @@ from cloudsync_gui.domain.models import (
     SyncState,
     SyncStatus,
     TransferProgress,
+    needs_the_user,
     paths_overlap,
 )
 from cloudsync_gui.infrastructure.background import Background, in_thread
@@ -52,6 +54,7 @@ from cloudsync_gui.infrastructure.processes import (
     ProcessRunner,
     ProcessSpec,
 )
+from cloudsync_gui.infrastructure.processes.orphans import Terminator, ask_to_stop
 from cloudsync_gui.infrastructure.providers.onedrive.commands import (
     OneDriveCommandBuilder,
 )
@@ -147,11 +150,27 @@ _REPORTED_ONLINE_OR_NOT = (SyncState.STARTING, SyncState.IDLE, SyncState.SYNCING
 type CommandChoice = Callable[[OneDriveCommandBuilder, Path], ProcessSpec]
 """Which client command a run uses: continuous monitor or a single sync."""
 
+
+def _monitor(builder: OneDriveCommandBuilder, config_dir: Path) -> ProcessSpec:
+    return builder.monitor(config_dir)
+
+
 SIGN_IN_EXPIRED = (
     "The sign-in of this account has expired or was revoked. Sign in again."
 )
 
 OFFLINE = "OneDrive could not be reached. Check the internet connection."
+
+LEFT_RUNNING = (
+    "A OneDrive client (process {pid}) was still working on this account, left "
+    "running when CloudSync GUI ended unexpectedly. It was asked to stop, so "
+    "synchronization can run again shortly."
+)
+
+RESTARTING = "It is started again automatically."
+"""Added to the error of a continuous client that ended unexpectedly. The
+wait is only logged: a message that stays the same from one failure to the
+next is notified once, not after every attempt."""
 
 TOKEN_FILE_NAME = "refresh_token"
 """Written by the client into the config directory after a successful login."""
@@ -218,8 +237,12 @@ class OneDriveProvider(
         stop_grace_period: float = STOP_GRACE_PERIOD,
         find_instances: InstanceFinder = running_instances,
         background: Background = in_thread,
+        restart_policy: RetryPolicy | None = None,
+        terminate: Terminator = ask_to_stop,
     ) -> None:
         self._runner = runner
+        self._restart_policy = restart_policy or RetryPolicy()
+        self._terminate = terminate
         self._background = background
         self._find_instances = find_instances
         self._locks: dict[AccountId, Lock] = {}
@@ -261,6 +284,13 @@ class OneDriveProvider(
         recorded as applied once it has run without asking for a resync."""
         self._quiet_timers: dict[AccountId, Cancel] = {}
         """For activity between cycles, which has no end message."""
+        self._supervised: dict[AccountId, CloudAccount] = {}
+        """Accounts kept in sync continuously (``--monitor``): a client that
+        ends without being asked to is started again."""
+        self._restart_failures: dict[AccountId, int] = {}
+        """Unexpected ends in a row of each supervised client; 0 once one of
+        its cycles completes."""
+        self._restart_timers: dict[AccountId, Cancel] = {}
 
     @property
     def provider_type(self) -> ProviderType:
@@ -283,8 +313,15 @@ class OneDriveProvider(
         Problems found before the client is started (no client, not signed
         in, a configuration change that needs a resync) put the account into
         the error state with an explanation instead of starting anything.
+
+        The account is then kept running: if the client ends unexpectedly
+        (it crashed, or was killed), it is started again after a wait that
+        grows with each failure in a row, until the user stops it or a
+        problem needs the user (FR-04, D36).
         """
-        self._run(account, lambda builder, confdir: builder.monitor(confdir))
+        self._stop_supervising(account.id)  # a start counts failures from zero
+        self._supervised[account.id] = account
+        self._run(account, _monitor)
 
     def sync_now(self, account: CloudAccount) -> None:
         """Run ``onedrive --sync`` once: one full synchronization, then exit.
@@ -293,6 +330,7 @@ class OneDriveProvider(
         ends without error the account is stopped again, with the time of
         this synchronization as its last one.
         """
+        self._stop_supervising(account.id)
         self._run(account, lambda builder, confdir: builder.sync_once(confdir))
 
     def reconcile(self, account: CloudAccount) -> None:
@@ -304,6 +342,7 @@ class OneDriveProvider(
         ``name-computer-safeBackup-1.ext`` (the client's ``safeBackup``).
         Once it completes, regular runs and the monitor may follow.
         """
+        self._stop_supervising(account.id)
         self._run(
             account,
             lambda builder, confdir: builder.sync_once(confdir),
@@ -319,6 +358,7 @@ class OneDriveProvider(
         trash (D24). A continuous account is started again afterwards by
         the application, without ``--force``.
         """
+        self._stop_supervising(account.id)
         self._run(
             account,
             lambda builder, confdir: builder.sync_once(confdir, force=True),
@@ -534,6 +574,57 @@ class OneDriveProvider(
             sign_in_required=refusal.sign_in_required,
             reconciliation_required=refusal.reconciliation_required,
         )
+        self._plan_restart(account.id)
+
+    def _plan_restart(self, account_id: AccountId) -> None:
+        """Start a supervised client again later, if the failure allows it."""
+        account = self._supervised.get(account_id)
+        status = self._book.get(account_id)
+        if account is None or status.state is not SyncState.ERROR:
+            return
+        if needs_the_user(status) or status.deletion_limit_exceeded:
+            # Starting again would only repeat the question.
+            self._stop_supervising(account_id)
+            return
+        failures = self._restart_failures.get(account_id, 0) + 1
+        self._restart_failures[account_id] = failures
+        delay = self._restart_policy.delay_after(failures)
+        _log.warning(
+            "OneDrive for %s failed (%d in a row); starting it again in %d s",
+            account_id,
+            failures,
+            delay,
+        )
+        self._book.set(
+            replace(
+                status,
+                error_message=f"{status.error_message} {RESTARTING}",
+                restart_pending=True,
+            )
+        )
+        self._cancel_restart(account_id)
+        self._restart_timers[account_id] = self._schedule(
+            delay, lambda: self._restart(account_id)
+        )
+
+    def _restart(self, account_id: AccountId) -> None:
+        self._restart_timers.pop(account_id, None)
+        account = self._supervised.get(account_id)
+        if account is None or not self._book.get(account_id).restart_pending:
+            return  # stopped or started by the user meanwhile
+        _log.info("Starting OneDrive for %s again", account_id)
+        self._run(account, _monitor)
+
+    def _cancel_restart(self, account_id: AccountId) -> None:
+        cancel = self._restart_timers.pop(account_id, None)
+        if cancel is not None:
+            cancel()
+
+    def _stop_supervising(self, account_id: AccountId) -> bool:
+        """Forget that the account is kept running; whether it was."""
+        self._cancel_restart(account_id)
+        self._restart_failures.pop(account_id, None)
+        return self._supervised.pop(account_id, None) is not None
 
     def _prepare(
         self, account: CloudAccount, *, reconcile: bool
@@ -591,10 +682,13 @@ class OneDriveProvider(
         )
 
     def _claim(self, account: CloudAccount, config_dir: Path) -> Lock | _Refusal:
-        """Take the account's lock, unless another client works on it."""
-        conflict = self._conflict(account, config_dir)
-        if conflict is not None:
-            return _Refusal(conflict)
+        """Take the account's lock, unless another client works on it.
+
+        Other clients are looked for while holding the lock: one working on
+        the account's own settings then cannot belong to a living window of
+        this application. It was left running by one that ended
+        unexpectedly, and is asked to stop (D36).
+        """
         try:
             lock = try_lock(config_dir / LOCK_FILE_NAME)
         except OSError as error:
@@ -603,11 +697,25 @@ class OneDriveProvider(
             return _Refusal(
                 "This account is being synchronized by another CloudSync GUI window."
             )
+        conflict = self._conflict(account, config_dir)
+        if conflict is not None:
+            lock.release()
+            return _Refusal(conflict)
         return lock
 
     def stop_sync(self, account: CloudAccount) -> None:
         handle = self._processes.get(account.id)
         status = self.get_status(account)
+        if self._stop_supervising(account.id) and status.restart_pending:
+            # It was waiting to be started again: it no longer is.
+            self._book.set(
+                SyncStatus(
+                    account_id=account.id,
+                    last_sync_at=status.last_sync_at,
+                    last_transfers=status.last_transfers,
+                )
+            )
+            return
         if handle is None or not status.can_transition_to(SyncState.STOPPING):
             return
         self._book.set(status.transition_to(SyncState.STOPPING))
@@ -654,6 +762,7 @@ class OneDriveProvider(
             if status.can_transition_to(SyncState.SYNCING):
                 self._book.set(status.transition_to(SyncState.SYNCING))
         elif event is OneDriveEvent.SYNC_COMPLETED:
+            self._restart_failures.pop(account_id, None)  # it works again
             self._in_cycle.discard(account_id)
             self._cancel_quiet_timer(account_id)
             if status.state is SyncState.SYNCING:
@@ -678,11 +787,8 @@ class OneDriveProvider(
         own = config_dir.resolve()
         for instance in instances:
             if instance.config_dir.resolve() == own:
-                return (
-                    f"Another OneDrive client (process {instance.pid}) is already "
-                    "using this account, perhaps one left running by an earlier "
-                    "session. Stop it before synchronizing."
-                )
+                self._terminate(instance.pid)
+                return LEFT_RUNNING.format(pid=instance.pid)
         folder = account.sync_target.local_path.resolve()
         for instance in instances:
             try:
@@ -810,9 +916,14 @@ class OneDriveProvider(
 
         stopped_at_limit = account_id in self._stopped_at_limit
         self._stopped_at_limit.discard(account_id)
+        # A monitor only ends when asked to: anything else is unexpected.
+        ended_unexpectedly = (
+            account_id in self._supervised
+            and result.exit_status is not ExitStatus.STOPPED
+        )
         if result.exit_status is ExitStatus.STOPPED or (
             # The refusal counts even if the client exited with 0.
-            result.succeeded and not stopped_at_limit
+            result.succeeded and not stopped_at_limit and not ended_unexpectedly
         ):
             # The process is gone either way; keep only the last sync time
             # and what the last cycle did (or the unfinished one, if stopped).
@@ -835,6 +946,11 @@ class OneDriveProvider(
         reason = {
             ExitStatus.FAILED_TO_START: "The OneDrive client could not be started.",
             ExitStatus.CRASHED: "The OneDrive client stopped unexpectedly.",
+            ExitStatus.NORMAL: (
+                "The OneDrive client ended by itself."
+                if result.exit_code == 0
+                else f"The OneDrive client exited with code {result.exit_code}."
+            ),
         }.get(
             result.exit_status,
             f"The OneDrive client exited with code {result.exit_code}.",
@@ -871,6 +987,11 @@ class OneDriveProvider(
                     offline=offline,
                 )
             )
+        if account_id in self._resync_requested:
+            # Only a confirmed full comparison can follow, not a new start.
+            self._stop_supervising(account_id)
+        else:
+            self._plan_restart(account_id)
 
     def _record_applied_rules(
         self, account_id: AccountId, result: ProcessResult

@@ -101,7 +101,8 @@ def test_quiet_wait_ends_with_the_process(harness: Harness) -> None:
     run = harness.runner.last
     run.emit("[M] Local item deleted: x.txt")
     run.finish(ProcessResult(exit_status=ExitStatus.CRASHED))
-    assert harness.scheduler.pending == []
+    # Only the restart of the crashed monitor is planned (D36).
+    assert [delay for delay, _ in harness.scheduler.pending] == [60]
     assert harness.state() is SyncState.ERROR
 
 

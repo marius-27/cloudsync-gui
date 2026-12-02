@@ -53,6 +53,8 @@ class Harness:
         self.store = RcloneConfigStore(root / "config", root / "state", root / "cache")
         self.changes: list[SyncStatus] = []
         self.processes: list[RunningProcess] = []
+        self.stopped: list[int] = []
+        """Processes the provider asked to stop (never real ones)."""
         self.backup_root = root / "data" / "backups"
         self.protected = root / "protected"
         self.provider = GoogleDriveProvider(
@@ -64,6 +66,7 @@ class Harness:
             backup_root=self.backup_root,
             protected_folders=[self.protected],
             find_processes=lambda: self.processes,
+            terminate=self.stopped.append,
         )
         self.root = root
 

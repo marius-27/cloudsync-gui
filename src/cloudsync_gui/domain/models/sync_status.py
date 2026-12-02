@@ -90,6 +90,10 @@ class SyncStatus:
     (HTTP 429, Google's "rate limit exceeded"). The engine waits and tries
     again by itself; a run that failed for it is retried later than other
     failures. Like ``offline``, only engine-reported states have it."""
+    restart_pending: bool = False
+    """A continuous engine ended unexpectedly and is started again by itself
+    after a wait; stopping the account cancels that. Only an error state
+    can have it."""
 
     def __post_init__(self) -> None:
         if self.last_sync_at is not None and self.last_sync_at.tzinfo is None:
@@ -115,6 +119,10 @@ class SyncStatus:
         if self.rate_limited and self.state not in _ENGINE_REPORTED:
             raise DomainValidationError(
                 f"A {self.state} synchronization cannot be rate limited"
+            )
+        if self.restart_pending and self.state is not SyncState.ERROR:
+            raise DomainValidationError(
+                "Only an error state can wait to be started again"
             )
 
     @property
@@ -142,6 +150,7 @@ class SyncStatus:
             sign_in_required=False,
             reconciliation_required=False,
             deletion_limit_exceeded=False,
+            restart_pending=False,
             offline=self.offline and state in _ENGINE_REPORTED,
             rate_limited=self.rate_limited and state in _ENGINE_REPORTED,
         )
@@ -188,6 +197,7 @@ class SyncStatus:
             deletion_limit_exceeded=deletion_limit_exceeded,
             offline=offline,
             rate_limited=rate_limited,
+            restart_pending=False,
         )
 
     def _check_transition(self, state: SyncState) -> None:

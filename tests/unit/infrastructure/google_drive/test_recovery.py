@@ -176,6 +176,7 @@ class TestProvider:
         harness.provider.sync_now(account)
 
         assert "31337" in (harness.provider.get_status(account).error_message or "")
+        assert harness.stopped == [31337]  # asked to stop, as Stop would
         assert lock.exists()  # it belongs to a process that is still there
         assert harness.runner.runs == []
         harness.processes.clear()

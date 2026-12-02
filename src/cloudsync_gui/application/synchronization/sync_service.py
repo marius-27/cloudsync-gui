@@ -299,17 +299,24 @@ class SyncService:
         """Ask every running synchronization to stop; returns those asked.
 
         Stopping takes a moment (each engine finishes cleanly first): follow
-        the statuses to know when they have all ended.
+        the statuses to know when they have all ended. Engines waiting to be
+        started again are stopped too; they end at once, so they are not
+        among those returned.
         """
+        profiles = list(profiles)
         running = self.active(profiles)
-        for profile in running:
+        for profile in profiles:
             self.stop(profile.account)
         return running
 
     def stop(self, account: CloudAccount) -> None:
-        """Stop synchronizing ``account``. Does nothing if it is not active."""
+        """Stop synchronizing ``account``, or cancel its restart (D36).
+
+        Does nothing if it is neither active nor waiting to be started again.
+        """
         provider = self._resolve_provider(account.provider)
-        if provider.get_status(account).is_active:
+        status = provider.get_status(account)
+        if status.is_active or status.restart_pending:
             provider.stop_sync(account)
 
     def status(self, account: CloudAccount) -> SyncStatus:
