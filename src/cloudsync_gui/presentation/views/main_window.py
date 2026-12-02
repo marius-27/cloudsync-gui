@@ -58,11 +58,12 @@ from cloudsync_gui.presentation.dialogs.folder_selection_dialog import ListFolde
 from cloudsync_gui.presentation.dialogs.provider_limitations_dialog import (
     ProviderLimitationsDialog,
 )
+from cloudsync_gui.presentation.dialogs.settings_dialog import SettingsDialog
 from cloudsync_gui.presentation.labels import provider_label
 from cloudsync_gui.presentation.themes import Theme, apply_theme
 from cloudsync_gui.presentation.views.activity import ActivityPage, LoadHistory
 from cloudsync_gui.presentation.views.dashboard import DashboardPage
-from cloudsync_gui.presentation.views.pages import Page, PlaceholderPage
+from cloudsync_gui.presentation.views.pages import Page, PlaceholderPage, SettingsPage
 
 DEFAULT_SIZE = QSize(960, 640)
 MINIMUM_SIZE = QSize(720, 480)
@@ -742,6 +743,17 @@ class MainWindow(QMainWindow):
         self.theme_actions[theme].setChecked(True)
         self.theme_changed.emit(theme)
 
+    def show_settings_dialog(self) -> None:
+        current = next(
+            theme for theme, action in self.theme_actions.items() if action.isChecked()
+        )
+        dialog = SettingsDialog(current, self)
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        chosen = dialog.theme
+        _discard(dialog)
+        if accepted and chosen is not current:
+            self.set_theme(chosen)
+
     def _create_theme_actions(self) -> dict[Theme, QAction]:
         names = {
             Theme.SYSTEM: self.tr("&System"),
@@ -835,6 +847,8 @@ class MainWindow(QMainWindow):
         }
         self.dashboard = DashboardPage()
         self.activity_page = ActivityPage(self._load_history, self._list_accounts)
+        self.settings_page = SettingsPage()
+        self.settings_page.edit_requested.connect(self.show_settings_dialog)
         self.dashboard.start_requested.connect(self.start_sync_requested)
         self.dashboard.stop_requested.connect(self.stop_sync_requested)
         self.dashboard.open_folder_requested.connect(self.open_local_folder)
@@ -857,6 +871,7 @@ class MainWindow(QMainWindow):
             widget = {
                 Page.DASHBOARD: self.dashboard,
                 Page.ACTIVITY: self.activity_page,
+                Page.SETTINGS: self.settings_page,
             }.get(page)
             self.pages.addWidget(
                 widget if widget is not None else PlaceholderPage(message)
