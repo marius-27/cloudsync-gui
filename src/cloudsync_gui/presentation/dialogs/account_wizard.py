@@ -68,14 +68,16 @@ def suggest_folder(provider: ProviderType, home: Path, taken: set[Path]) -> Path
 
 def direction_labels() -> dict[SyncDirection, str]:
     """User-facing, translatable descriptions of each direction."""
-
-    def tr(text: str) -> str:
-        return QCoreApplication.translate("AccountWizard", text)
-
     return {
-        SyncDirection.BIDIRECTIONAL: tr("Two-way: keep both sides the same"),
-        SyncDirection.DOWNLOAD_ONLY: tr("Download only: never change online files"),
-        SyncDirection.UPLOAD_ONLY: tr("Upload only: never delete online files"),
+        SyncDirection.BIDIRECTIONAL: QCoreApplication.translate(
+            "AccountWizard", "Two-way: keep both sides the same"
+        ),
+        SyncDirection.DOWNLOAD_ONLY: QCoreApplication.translate(
+            "AccountWizard", "Download only: never change online files"
+        ),
+        SyncDirection.UPLOAD_ONLY: QCoreApplication.translate(
+            "AccountWizard", "Upload only: never delete online files"
+        ),
     }
 
 

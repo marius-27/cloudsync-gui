@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
 from cloudsync_gui.domain.models import (
     CloudAccount,
+    NotificationPreferences,
     SyncState,
     SyncStatus,
     TransferSummary,
@@ -92,3 +93,53 @@ def test_unavailable_tray_does_not_attempt_notification(
     ):
         notifications.on_status(status)
     show.assert_not_called()
+
+
+def test_each_kind_follows_its_preference(
+    qapp: QApplication, google_account: CloudAccount
+) -> None:
+    tray = QSystemTrayIcon()
+    chosen = [NotificationPreferences(errors=False, warnings=False, completed=False)]
+    notifications = DesktopNotifications(
+        tray, lambda _: google_account, preferences=lambda: chosen[0]
+    )
+    failure = SyncStatus(
+        account_id=google_account.id, state=SyncState.ERROR, error_message="boom"
+    )
+    changed = SyncStatus(
+        account_id=google_account.id,
+        state=SyncState.IDLE,
+        last_sync_at=NOW,
+        last_transfers=TransferSummary(uploaded=1),
+    )
+    warning = replace(
+        changed, last_sync_at=NOW + timedelta(seconds=1), warning_message="skipped"
+    )
+    with (
+        patch.object(QSystemTrayIcon, "supportsMessages", return_value=True),
+        patch.object(QSystemTrayIcon, "isSystemTrayAvailable", return_value=True),
+        patch.object(tray, "showMessage") as show,
+    ):
+        for status in (failure, changed, warning):
+            notifications.on_status(status)
+        show.assert_not_called()
+
+        # Turning a kind back on does not replay what was already seen.
+        chosen[0] = NotificationPreferences()
+        notifications.on_status(warning)
+        show.assert_not_called()
+
+        for kind, icon in (
+            ("errors", QSystemTrayIcon.MessageIcon.Critical),
+            ("warnings", QSystemTrayIcon.MessageIcon.Warning),
+            ("completed", QSystemTrayIcon.MessageIcon.Information),
+        ):
+            show.reset_mock()
+            only = {name: name == kind for name in ("errors", "warnings", "completed")}
+            chosen[0] = NotificationPreferences(**only)
+            fresh = DesktopNotifications(
+                tray, lambda _: google_account, preferences=lambda: chosen[0]
+            )
+            for each in (failure, changed, warning):
+                fresh.on_status(each)
+            assert [call.args[2] for call in show.call_args_list] == [icon], kind

@@ -36,6 +36,8 @@ from cloudsync_gui.domain.models import (
     ConflictPolicy,
     FolderChecker,
     GoogleExportFormat,
+    Language,
+    NotificationPreferences,
     ProviderType,
     SyncStatus,
     TransferProgress,
@@ -58,11 +60,12 @@ from cloudsync_gui.presentation.dialogs.folder_selection_dialog import ListFolde
 from cloudsync_gui.presentation.dialogs.provider_limitations_dialog import (
     ProviderLimitationsDialog,
 )
+from cloudsync_gui.presentation.dialogs.settings_dialog import SettingsDialog
 from cloudsync_gui.presentation.labels import provider_label
 from cloudsync_gui.presentation.themes import Theme, apply_theme
 from cloudsync_gui.presentation.views.activity import ActivityPage, LoadHistory
 from cloudsync_gui.presentation.views.dashboard import DashboardPage
-from cloudsync_gui.presentation.views.pages import Page, PlaceholderPage
+from cloudsync_gui.presentation.views.pages import Page, PlaceholderPage, SettingsPage
 
 DEFAULT_SIZE = QSize(960, 640)
 MINIMUM_SIZE = QSize(720, 480)
@@ -117,6 +120,10 @@ class MainWindow(QMainWindow):
     whether to also revoke the service's access."""
     theme_changed = Signal(str)
     """Emitted with the Theme value after the user picks a theme."""
+    notification_preferences_changed = Signal(object)
+    """Emitted with the NotificationPreferences after the user changes them."""
+    language_changed = Signal(object)
+    """Emitted with the Language the user chose; it applies after a restart."""
 
     def __init__(
         self,
@@ -151,6 +158,8 @@ class MainWindow(QMainWindow):
         # Running now, or kept in sync by the scheduler between runs.
         self._stoppable_accounts = stoppable_accounts or active_accounts
         self._manage_access_urls = dict(manage_access_urls or {})
+        self._notification_preferences = NotificationPreferences()
+        self._language = Language.SYSTEM
         self.setObjectName("mainWindow")
         self.setMinimumSize(MINIMUM_SIZE)
         self.resize(DEFAULT_SIZE)
@@ -167,13 +176,13 @@ class MainWindow(QMainWindow):
         self.google_export_action.triggered.connect(self.change_google_export)
         self.conflict_policy_action = QAction(self.tr("Conflict &Policy…"), self)
         self.conflict_policy_action.triggered.connect(self.change_conflict_policy)
-        self.conflicts_action = QAction(self.tr("Con&flicts…"), self)
+        self.conflicts_action = QAction(self.tr("Co&nflicts…"), self)
         self.conflicts_action.triggered.connect(self.conflicts_requested)
         self.compatibility_action = QAction(self.tr("Check &Compatibility…"), self)
         self.compatibility_action.triggered.connect(self.check_compatibility)
         self.sign_in_again_action = self._create_sign_in_again_action()
         self.remove_account_action = self._create_remove_account_action()
-        self.export_logs_action = QAction(self.tr("Export &Logs…"), self)
+        self.export_logs_action = QAction(self.tr("&Export Logs…"), self)
         self.export_logs_action.triggered.connect(self.export_logs)
         self.autostart_action = QAction(self.tr("Start at &Login"), self)
         self.autostart_action.setCheckable(True)
@@ -268,16 +277,18 @@ class MainWindow(QMainWindow):
         """Show how many conflicts await a decision, in the menu and status bar."""
         if count:
             self.conflicts_action.setText(
-                self.tr("Con&flicts ({count})…").format(count=count)
+                self.tr("Co&nflicts ({count})…").format(count=count)
             )
             self.statusBar().showMessage(
                 self.tr(
-                    "{count} file(s) were changed on both sides and need a "
-                    "decision: File > Conflicts."
-                ).format(count=count)
+                    "%n file(s) were changed on both sides and need a "
+                    "decision: File > Conflicts.",
+                    "",
+                    count,
+                )
             )
         else:
-            self.conflicts_action.setText(self.tr("Con&flicts…"))
+            self.conflicts_action.setText(self.tr("Co&nflicts…"))
 
     def check_compatibility(self) -> None:
         """Ask which account's items to check for what cannot be synchronized."""
@@ -332,9 +343,11 @@ class MainWindow(QMainWindow):
             self,
             self.tr("Quit CloudSync GUI?"),
             self.tr(
-                "{count} account(s) are synchronizing. They will be stopped "
-                "cleanly first, which can take a few seconds."
-            ).format(count=len(running)),
+                "%n account(s) are synchronizing. They will be stopped "
+                "cleanly first, which can take a few seconds.",
+                "",
+                len(running),
+            ),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -719,7 +732,7 @@ class MainWindow(QMainWindow):
         return action
 
     def _create_sign_in_again_action(self) -> QAction:
-        action = QAction(self.tr("Sign &In Again…"), self)
+        action = QAction(self.tr("Sign In A&gain…"), self)
         action.triggered.connect(self.sign_in_again)
         return action
 
@@ -741,6 +754,50 @@ class MainWindow(QMainWindow):
             apply_theme(app, theme)
         self.theme_actions[theme].setChecked(True)
         self.theme_changed.emit(theme)
+
+    @property
+    def notification_preferences(self) -> NotificationPreferences:
+        """Which desktop notifications the user wants shown."""
+        return self._notification_preferences
+
+    def set_notification_preferences(
+        self, preferences: NotificationPreferences
+    ) -> None:
+        """Keep ``preferences`` as the current ones and announce a change."""
+        if preferences == self._notification_preferences:
+            return
+        self._notification_preferences = preferences
+        self.notification_preferences_changed.emit(preferences)
+
+    @property
+    def language(self) -> Language:
+        """The language the user chose for the next start."""
+        return self._language
+
+    def set_language(self, language: Language) -> None:
+        """Keep ``language`` as the chosen one and announce a change."""
+        if language is self._language:
+            return
+        self._language = language
+        self.language_changed.emit(language)
+
+    def show_settings_dialog(self) -> None:
+        current = next(
+            theme for theme, action in self.theme_actions.items() if action.isChecked()
+        )
+        dialog = SettingsDialog(
+            current, self._notification_preferences, self, language=self._language
+        )
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        chosen, notifications = dialog.theme, dialog.notifications
+        language = dialog.language
+        _discard(dialog)
+        if not accepted:
+            return
+        if chosen is not current:
+            self.set_theme(chosen)
+        self.set_notification_preferences(notifications)
+        self.set_language(language)
 
     def _create_theme_actions(self) -> dict[Theme, QAction]:
         names = {
@@ -835,6 +892,8 @@ class MainWindow(QMainWindow):
         }
         self.dashboard = DashboardPage()
         self.activity_page = ActivityPage(self._load_history, self._list_accounts)
+        self.settings_page = SettingsPage()
+        self.settings_page.edit_requested.connect(self.show_settings_dialog)
         self.dashboard.start_requested.connect(self.start_sync_requested)
         self.dashboard.stop_requested.connect(self.stop_sync_requested)
         self.dashboard.open_folder_requested.connect(self.open_local_folder)
@@ -857,6 +916,7 @@ class MainWindow(QMainWindow):
             widget = {
                 Page.DASHBOARD: self.dashboard,
                 Page.ACTIVITY: self.activity_page,
+                Page.SETTINGS: self.settings_page,
             }.get(page)
             self.pages.addWidget(
                 widget if widget is not None else PlaceholderPage(message)

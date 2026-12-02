@@ -16,7 +16,7 @@ def test_onedrive_counts_items_in_a_deleted_folder(qtbot: QtBot) -> None:
     qtbot.addWidget(dialog)
     assert dialog.limit.value() == 100  # D21
     assert (dialog.limit.minimum(), dialog.limit.maximum()) == (1, 100_000)
-    assert dialog.limit.suffix() == " items"
+    assert dialog.limit.suffix() == " item(s)"  # the catalogues agree it
 
 
 def explanation(dialog: DeletionLimitDialog) -> str:

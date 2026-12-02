@@ -93,7 +93,7 @@ def test_tray_updates_counts_and_icon(qtbot: QtBot) -> None:
         ]
     )
     tray.refresh_status()
-    assert "1 error" in tray.tray.toolTip()
+    assert "1 with error" in tray.tray.toolTip()
     assert "1 waiting" in tray.tray.toolTip()
     assert not tray.tray.icon().isNull()
 

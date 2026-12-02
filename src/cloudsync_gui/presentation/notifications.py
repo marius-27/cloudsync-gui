@@ -5,21 +5,33 @@ from collections.abc import Callable
 from PySide6.QtCore import QObject
 from PySide6.QtWidgets import QSystemTrayIcon
 
-from cloudsync_gui.domain.models import AccountId, CloudAccount, SyncState, SyncStatus
+from cloudsync_gui.domain.models import (
+    AccountId,
+    CloudAccount,
+    NotificationPreferences,
+    SyncState,
+    SyncStatus,
+)
 
 
 class DesktopNotifications(QObject):
-    """Notify once per problem; avoid routine empty-sync notifications."""
+    """Notify once per problem; avoid routine empty-sync notifications.
+
+    Preferences only decide what is shown: problems are still tracked while
+    their kind is turned off, so turning it back on does not replay them.
+    """
 
     def __init__(
         self,
         tray: QSystemTrayIcon,
         account_of: Callable[[AccountId], CloudAccount | None],
         parent: QObject | None = None,
+        preferences: Callable[[], NotificationPreferences] = NotificationPreferences,
     ) -> None:
         super().__init__(parent)
         self._tray = tray
         self._account_of = account_of
+        self._preferences = preferences
         self._previous: dict[AccountId, SyncStatus] = {}
         self._errors: dict[AccountId, tuple[object, ...]] = {}
         self._warnings: dict[AccountId, str] = {}
@@ -62,9 +74,12 @@ class DesktopNotifications(QObject):
                     message = self.tr(
                         "Synchronization failed. Open CloudSync GUI for details."
                     )
-                self._show(
-                    account.display_name, message, QSystemTrayIcon.MessageIcon.Critical
-                )
+                if self._preferences().errors:
+                    self._show(
+                        account.display_name,
+                        message,
+                        QSystemTrayIcon.MessageIcon.Critical,
+                    )
             return
 
         if (
@@ -72,18 +87,20 @@ class DesktopNotifications(QObject):
             and self._warnings.get(status.account_id) != status.warning_message
         ):
             self._warnings[status.account_id] = status.warning_message
-            self._show(
-                account.display_name,
-                self.tr(
-                    "Synchronization has a warning. Open CloudSync GUI for details."
-                ),
-                QSystemTrayIcon.MessageIcon.Warning,
-            )
+            if self._preferences().warnings:
+                self._show(
+                    account.display_name,
+                    self.tr(
+                        "Synchronization has a warning. Open CloudSync GUI for details."
+                    ),
+                    QSystemTrayIcon.MessageIcon.Warning,
+                )
         elif (
             completed
             and not status.warning_message
             and status.last_transfers is not None
             and not status.last_transfers.is_empty
+            and self._preferences().completed
         ):
             self._show(
                 account.display_name,

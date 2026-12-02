@@ -34,7 +34,9 @@ class DeletionLimitDialog(QDialog):
         default = default_deletion_limit(provider)
 
         if provider is ProviderType.ONEDRIVE:
-            self.limit.setSuffix(self.tr(" items"))
+            # The word agrees with the number ("1 item", "20 de elemente").
+            self.limit.valueChanged.connect(self._show_item_suffix)
+            self._show_item_suffix(self.limit.value())
             label = self.tr("Stop when one deleted folder held more than:")
             text = self.tr(
                 "When a folder deleted on this computer held more items than "
@@ -76,3 +78,6 @@ class DeletionLimitDialog(QDialog):
     @property
     def chosen_limit(self) -> int:
         return self.limit.value()
+
+    def _show_item_suffix(self, value: int) -> None:
+        self.limit.setSuffix(self.tr(" item(s)", "", value))

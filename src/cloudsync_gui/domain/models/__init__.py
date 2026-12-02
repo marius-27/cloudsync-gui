@@ -88,6 +88,12 @@ from cloudsync_gui.domain.models.selection import (
     selection_problem,
     supports_selection,
 )
+from cloudsync_gui.domain.models.settings import (
+    ApplicationSettings,
+    Language,
+    NotificationPreferences,
+    Theme,
+)
 from cloudsync_gui.domain.models.storage import (
     AccountStorage,
     LocalUsage,
@@ -117,6 +123,7 @@ __all__ = [
     "AccountId",
     "AccountProfile",
     "AccountStorage",
+    "ApplicationSettings",
     "CloudAccount",
     "CompatibilityFailure",
     "CompatibilityIssue",
@@ -136,7 +143,9 @@ __all__ = [
     "FolderRules",
     "FolderState",
     "GoogleExportFormat",
+    "Language",
     "LocalUsage",
+    "NotificationPreferences",
     "OAuthClient",
     "PreviewAction",
     "PreviewFailure",
@@ -157,6 +166,7 @@ __all__ = [
     "SyncState",
     "SyncStatus",
     "SyncTarget",
+    "Theme",
     "TransferProgress",
     "TransferSummary",
     "default_deletion_limit",
