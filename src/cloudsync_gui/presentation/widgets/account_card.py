@@ -25,7 +25,7 @@ from cloudsync_gui.presentation.labels import (
     mode_label,
     progress_label,
     provider_label,
-    state_label,
+    status_label,
     transfers_label,
 )
 
@@ -42,7 +42,13 @@ INDICATOR_COLOURS = {
 
 
 def indicator_kind(status: SyncStatus) -> str:
-    """Which colour the state dot has: the worst news first."""
+    """Which colour the state dot has: the worst news first.
+
+    Being offline needs nothing from the user (the engine or the scheduler
+    tries again), so it is a warning, even when a run failed for it.
+    """
+    if status.offline:
+        return "warning"
     if status.state is SyncState.ERROR:
         return "error"
     if status.warning_message:
@@ -163,7 +169,7 @@ class AccountCard(QFrame):
     def set_status(self, status: SyncStatus) -> None:
         """Refresh the card to reflect ``status``."""
         self._status = status
-        self.state_label.setText(state_label(status.state))
+        self.state_label.setText(status_label(status))
         kind = indicator_kind(status)
         self.indicator.setProperty("kind", kind)
         self.indicator.setStyleSheet(f"color: {INDICATOR_COLOURS[kind]};")

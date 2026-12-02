@@ -87,6 +87,7 @@ from cloudsync_gui.infrastructure.locations import (
 from cloudsync_gui.infrastructure.logs import LOGGER_NAME, configure_logging
 from cloudsync_gui.infrastructure.logs.export import export_logs
 from cloudsync_gui.infrastructure.mounts import mount_point_of
+from cloudsync_gui.infrastructure.network import NetworkWatcher
 from cloudsync_gui.infrastructure.permissions import (
     InsecureLocationError,
     enforce_private_trees,
@@ -351,6 +352,8 @@ def main() -> int:
         max_parallel=MAX_PARALLEL_RUNS,
     )
     status_listeners.append(scheduler.on_status)
+    # A run that failed offline is retried as soon as the network is back.
+    NetworkWatcher(scheduler.on_network_available, app)
     # Remembers whether each folder had files at its last good run.
     empty_folders = EmptyFolderGuard(
         JsonFolderHistory(),

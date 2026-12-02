@@ -60,6 +60,13 @@ def state_label(state: SyncState) -> str:
     return texts[state]
 
 
+def status_label(status: SyncStatus) -> str:
+    """The state shown on an account's card: "Offline" when unreachable."""
+    if status.offline:
+        return QCoreApplication.translate("labels", "Offline")
+    return state_label(status.state)
+
+
 def status_message(account_name: str, status: SyncStatus) -> str:
     """One sentence about an account's synchronization, for the status bar.
 
@@ -74,6 +81,11 @@ def status_message(account_name: str, status: SyncStatus) -> str:
         return QCoreApplication.translate("labels", "'{name}': {error}").format(
             name=account_name, error=status.error_message
         )
+    if status.offline:
+        return QCoreApplication.translate(
+            "labels",
+            "'{name}' cannot reach the service right now; it tries again by itself.",
+        ).format(name=account_name)
     if status.warning_message:
         return QCoreApplication.translate("labels", "'{name}': {warning}").format(
             name=account_name, warning=status.warning_message

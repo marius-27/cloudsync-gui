@@ -1448,7 +1448,15 @@ The application reports some items the client says it skipped, but this is not a
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Offline</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>&apos;{name}&apos;: {error}</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&apos;{name}&apos; cannot reach the service right now; it tries again by itself.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

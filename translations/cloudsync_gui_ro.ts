@@ -1480,8 +1480,16 @@ Aplicația raportează unele elemente pe care clientul spune că le-a omis, dar 
         <translation>Eroare</translation>
     </message>
     <message>
+        <source>Offline</source>
+        <translation>Fără conexiune</translation>
+    </message>
+    <message>
         <source>&apos;{name}&apos;: {error}</source>
         <translation>„{name}”: {error}</translation>
+    </message>
+    <message>
+        <source>&apos;{name}&apos; cannot reach the service right now; it tries again by itself.</source>
+        <translation>„{name}” nu poate accesa serviciul acum; reîncearcă singur.</translation>
     </message>
     <message>
         <source>&apos;{name}&apos;: {warning}</source>

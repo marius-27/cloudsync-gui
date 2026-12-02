@@ -116,6 +116,7 @@ from cloudsync_gui.infrastructure.providers.google_drive.output import (
     duplicate_notice,
     failure_detail,
     is_authentication_failure,
+    is_network_failure,
     lock_found,
     mass_deletion,
     needs_resync,
@@ -140,6 +141,8 @@ _log = logging.getLogger(__name__)
 SIGN_IN_EXPIRED = (
     "The Google sign-in of this account has expired or was revoked. Sign in again."
 )
+
+OFFLINE = "Google Drive could not be reached. Check the internet connection."
 
 MASS_DELETION = (
     "The two-way synchronization stopped without changing anything: {count} "
@@ -329,6 +332,7 @@ class _Run:
     filters: str | None = None
     """The signature of the filter rules the listings are made with."""
     sign_in_lost: bool = False
+    offline: bool = False
     mass_deletion: MassDeletion | None = None
     access: AccessFailure | None = None
     state_lost: bool = False
@@ -806,6 +810,8 @@ class GoogleDriveProvider(
             return
         if is_authentication_failure(line.text):
             run.sign_in_lost = True
+        if is_network_failure(line.text):
+            run.offline = True
         deletion = mass_deletion(line.text)
         if deletion is not None:
             run.mass_deletion = deletion
@@ -935,8 +941,16 @@ class GoogleDriveProvider(
         )
         reconciliation_required = False
         deletion_limit_exceeded = False
+        offline = (
+            not sign_in_required and result.exit_status is not ExitStatus.STOPPED
+        ) and (
+            (run is not None and run.offline)
+            or any(map(is_network_failure, result.error_output))
+        )
         if sign_in_required:
             message = SIGN_IN_EXPIRED
+        elif offline:
+            message = OFFLINE
         elif run is not None and run.state_lost and run.workdir is not None:
             message = STATE_LOST
             reconciliation_required = True
@@ -992,6 +1006,7 @@ class GoogleDriveProvider(
                     sign_in_required=sign_in_required,
                     reconciliation_required=reconciliation_required,
                     deletion_limit_exceeded=deletion_limit_exceeded,
+                    offline=offline,
                 )
             )
         else:
@@ -1003,6 +1018,7 @@ class GoogleDriveProvider(
                     sign_in_required=sign_in_required,
                     reconciliation_required=reconciliation_required,
                     deletion_limit_exceeded=deletion_limit_exceeded,
+                    offline=offline,
                 )
             )
 

@@ -98,6 +98,31 @@ def is_authentication_failure(text: str) -> bool:
     return any(marker in text for marker in _AUTHENTICATION_MARKERS)
 
 
+_NETWORK_MARKERS = (
+    "Unable to reach the Microsoft OneDrive API service",
+    "Cannot connect to the Microsoft OneDrive Service",
+    "Microsoft OneDrive service is not reachable",
+    "Internet connectivity to Microsoft OneDrive service has been interrupted",
+)
+"""Client v2.5.12 messages for an unreachable service (main.d, onedrive.d).
+``--sync`` started with the network cut off printed the first two and
+exited with 1; ``--monitor`` prints the others and keeps trying itself."""
+
+_NETWORK_RESTORED = (
+    "Internet connectivity to Microsoft OneDrive service has been restored"
+)
+
+
+def is_network_failure(text: str) -> bool:
+    """Whether a client log line says OneDrive could not be reached."""
+    return any(marker in text for marker in _NETWORK_MARKERS)
+
+
+def is_network_restored(text: str) -> bool:
+    """Whether the client says it reaches OneDrive again (``--monitor``)."""
+    return _NETWORK_RESTORED in text
+
+
 _RESYNC_MARKERS = ("--resync is required", "--resync is needed")
 """The client v2.5.12 asks for a full resynchronization with messages such as
 "An application configuration change has been detected where a --resync is

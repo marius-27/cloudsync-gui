@@ -80,6 +80,8 @@ from cloudsync_gui.infrastructure.providers.onedrive.output import (
     free_space,
     is_authentication_failure,
     is_big_delete,
+    is_network_failure,
+    is_network_restored,
     is_resync_request,
     parse_quota,
     safe_backup,
@@ -137,12 +139,17 @@ DELETION_LIMIT_REACHED = (
     "before synchronizing again."
 )
 
+_REPORTED_ONLINE_OR_NOT = (SyncState.STARTING, SyncState.IDLE, SyncState.SYNCING)
+"""States in which a running client's reachability is shown."""
+
 type CommandChoice = Callable[[OneDriveCommandBuilder, Path], ProcessSpec]
 """Which client command a run uses: continuous monitor or a single sync."""
 
 SIGN_IN_EXPIRED = (
     "The sign-in of this account has expired or was revoked. Sign in again."
 )
+
+OFFLINE = "OneDrive could not be reached. Check the internet connection."
 
 TOKEN_FILE_NAME = "refresh_token"
 """Written by the client into the config directory after a successful login."""
@@ -234,6 +241,9 @@ class OneDriveProvider(
         self._detection: ClientDetection | None = None
         self._processes: dict[AccountId, ProcessHandle] = {}
         self._sign_in_lost: set[AccountId] = set()
+        self._unreachable: set[AccountId] = set()
+        """Accounts whose client said, during this run, it could not reach
+        OneDrive."""
         self._resync_requested: set[AccountId] = set()
         self._stopped_at_limit: set[AccountId] = set()
         """Accounts whose client refused to delete above the limit."""
@@ -490,6 +500,7 @@ class OneDriveProvider(
             self._resyncing.discard(account.id)
         self._applying[account.id] = prepared.rules_signature
         self._sign_in_lost.discard(account.id)
+        self._unreachable.discard(account.id)
         self._resync_requested.discard(account.id)
         self._stopped_at_limit.discard(account.id)
         if reconcile and target.direction is SyncDirection.BIDIRECTIONAL:
@@ -616,6 +627,8 @@ class OneDriveProvider(
                 ),
             )
             self._book.set(status)
+        if status is not None:
+            status = self._follow_reachability(account_id, status, line.text)
         if event is None or status is None:
             return
 
@@ -729,8 +742,29 @@ class OneDriveProvider(
         if cancel is not None:
             cancel()
 
+    def _follow_reachability(
+        self, account_id: AccountId, status: SyncStatus, text: str
+    ) -> SyncStatus:
+        """Mark the account offline while the client cannot reach OneDrive.
+
+        In ``--monitor`` the client keeps running and tries again itself,
+        so the account stays active; the mark goes once it says the
+        connection is back, or at the end of its next cycle.
+        """
+        if is_network_failure(text):
+            self._unreachable.add(account_id)
+            if status.state in _REPORTED_ONLINE_OR_NOT and not status.offline:
+                status = replace(status, offline=True)
+                self._book.set(status)
+        elif is_network_restored(text) and status.offline:
+            status = replace(status, offline=False)
+            self._book.set(status)
+        return status
+
     def _on_finished(self, account_id: AccountId, result: ProcessResult) -> None:
         self._processes.pop(account_id, None)
+        unreachable = account_id in self._unreachable
+        self._unreachable.discard(account_id)
         if self._on_progress is not None:
             self._on_progress(account_id, None)
         self._cancel_quiet_timer(account_id)
@@ -781,8 +815,11 @@ class OneDriveProvider(
         )
         message = f"{reason} {details}" if details else reason
         sign_in_required = account_id in self._sign_in_lost
+        offline = unreachable and not sign_in_required
         if sign_in_required:
             message = SIGN_IN_EXPIRED
+        elif offline:
+            message = OFFLINE
         elif account_id in self._resync_requested:
             message = RESYNC_REQUIRED
         elif stopped_at_limit:
@@ -794,6 +831,7 @@ class OneDriveProvider(
                     message,
                     sign_in_required=sign_in_required,
                     deletion_limit_exceeded=deletion_limit_exceeded,
+                    offline=offline,
                 )
             )
         else:
@@ -804,6 +842,7 @@ class OneDriveProvider(
                     error_message=message,
                     sign_in_required=sign_in_required,
                     deletion_limit_exceeded=deletion_limit_exceeded,
+                    offline=offline,
                 )
             )
 
