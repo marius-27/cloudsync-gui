@@ -130,6 +130,7 @@ from cloudsync_gui.infrastructure.providers.google_drive.storage import (
 )
 from cloudsync_gui.infrastructure.providers.statuses import (
     ConflictListener,
+    DryRunProblems,
     ProgressListener,
     StatusBook,
     StatusListener,
@@ -479,7 +480,11 @@ class GoogleDriveProvider(
         """
         prepared = self._prepare(account, reconcile=None)
         if isinstance(prepared, _Refusal):
-            on_done(PreviewFailure(prepared.message))
+            on_done(
+                PreviewFailure(
+                    prepared.message, sign_in_required=prepared.sign_in_required
+                )
+            )
             return lambda: None
         claimed = self._claim(prepared)
         if isinstance(claimed, _Refusal):
@@ -488,6 +493,9 @@ class GoogleDriveProvider(
 
         towards = {DOWNLOAD: "local", UPLOAD: "online"}.get(prepared.operation)
         reader = DryRunReader(towards)
+        seen = DryRunProblems(
+            reader.feed, is_authentication_failure, is_network_failure
+        )
         cancelled = False
 
         def finished(result: ProcessResult) -> None:
@@ -497,15 +505,24 @@ class GoogleDriveProvider(
             if result.succeeded:
                 on_done(reader.result())
                 return
-            details = failure_detail(result.error_output)
-            on_done(PreviewFailure(f"The dry run did not complete. {details}".strip()))
+            if seen.sign_in_lost or any(
+                map(is_authentication_failure, result.error_output)
+            ):
+                on_done(PreviewFailure(SIGN_IN_EXPIRED, sign_in_required=True))
+            elif seen.offline:
+                on_done(PreviewFailure(OFFLINE, offline=True))
+            else:
+                details = failure_detail(result.error_output)
+                on_done(
+                    PreviewFailure(f"The dry run did not complete. {details}".strip())
+                )
 
         _log.info(
             "Previewing the Google Drive %s for %s", prepared.operation.name, account.id
         )
         handle = self._runner.start(
             replace(prepared.spec, arguments=(*prepared.spec.arguments, "--dry-run")),
-            on_output=lambda line: reader.feed(line.text),
+            on_output=lambda line: seen.feed(line.text),
             on_finished=finished,
         )
 

@@ -93,6 +93,7 @@ from cloudsync_gui.infrastructure.providers.onedrive.remote_folders import (
 )
 from cloudsync_gui.infrastructure.providers.statuses import (
     ConflictListener,
+    DryRunProblems,
     ProgressListener,
     StatusBook,
     StatusListener,
@@ -432,7 +433,11 @@ class OneDriveProvider(
         """
         prepared = self._prepare(account, reconcile=True)
         if isinstance(prepared, _Refusal):
-            on_done(PreviewFailure(prepared.message))
+            on_done(
+                PreviewFailure(
+                    prepared.message, sign_in_required=prepared.sign_in_required
+                )
+            )
             return lambda: None
         claimed = self._claim(account, prepared.config_dir)
         if isinstance(claimed, _Refusal):
@@ -440,6 +445,9 @@ class OneDriveProvider(
             return lambda: None
 
         reader = DryRunReader()
+        seen = DryRunProblems(
+            reader.feed, is_authentication_failure, is_network_failure
+        )
         cancelled = False
 
         def finished(result: ProcessResult) -> None:
@@ -449,15 +457,22 @@ class OneDriveProvider(
             if result.succeeded:
                 on_done(reader.result())
                 return
-            details = result.error_output[-1] if result.error_output else ""
-            on_done(PreviewFailure(f"The dry run did not complete. {details}".strip()))
+            if seen.sign_in_lost:
+                on_done(PreviewFailure(SIGN_IN_EXPIRED, sign_in_required=True))
+            elif seen.offline:
+                on_done(PreviewFailure(OFFLINE, offline=True))
+            else:
+                details = result.error_output[-1] if result.error_output else ""
+                on_done(
+                    PreviewFailure(f"The dry run did not complete. {details}".strip())
+                )
 
         _log.info("Previewing OneDrive for %s", account.id)
         handle = self._runner.start(
             OneDriveCommandBuilder(prepared.executable).sync_once(
                 prepared.config_dir, dry_run=True, resync=prepared.resync
             ),
-            on_output=lambda line: reader.feed(line.text),
+            on_output=lambda line: seen.feed(line.text),
             on_finished=finished,
         )
 

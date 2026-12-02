@@ -1234,6 +1234,10 @@ The application reports some items the client says it skipped, but this is not a
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Sign In…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>What would change could not be checked: {reason}</source>
         <translation type="unfinished"></translation>
     </message>

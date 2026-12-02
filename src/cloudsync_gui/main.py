@@ -615,7 +615,8 @@ def main() -> int:
         )
         return session, ""
 
-    def sign_in(profile: AccountProfile, *, renew: bool = False) -> None:
+    def sign_in(profile: AccountProfile, *, renew: bool = False) -> bool:
+        """Sign the account in through the user; whether it worked."""
         name = profile.display_name
         prepared = authorization_for(profile, renew=renew)
         if isinstance(prepared, str):
@@ -626,7 +627,7 @@ def main() -> int:
                     "MainWindow", "Account '{name}' cannot be signed in: {reason}"
                 ).format(name=name, reason=prepared),
             )
-            return
+            return False
 
         session, placeholder = prepared
         result = window.sign_in(profile, session, response_placeholder=placeholder)
@@ -654,6 +655,7 @@ def main() -> int:
                 "unencrypted, readable only by you.",
             )
         window.statusBar().showMessage(message.format(name=name))
+        return result.signed_in
 
     def remove_account(profile: AccountProfile, revoke: bool) -> None:
         def revoked(result: RevocationResult) -> None:
@@ -1013,7 +1015,15 @@ def main() -> int:
             dialog.show_compatibility(CompatibilityFailure(str(error)))
         accepted = dialog.exec() == ReconciliationDialog.DialogCode.Accepted
         confirmed = dialog.confirmed
+        wants_sign_in = dialog.wants_sign_in
         dialog.deleteLater()
+        if wants_sign_in:
+            # The dry run found the sign-in expired: renew it, then ask again
+            # with a dry run that can answer.
+            if sign_in(profile, renew=True):
+                asked_to_reconcile.discard(profile.id)
+                offer_reconciliation(status)
+            return
         if not (accepted and confirmed):
             return
         try:

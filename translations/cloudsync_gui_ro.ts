@@ -1266,6 +1266,10 @@ Aplicația raportează unele elemente pe care clientul spune că le-a omis, dar 
         <translation>Pornește prima sincronizare</translation>
     </message>
     <message>
+        <source>Sign In…</source>
+        <translation>Autentificare…</translation>
+    </message>
+    <message>
         <source>What would change could not be checked: {reason}</source>
         <translation>Nu s-a putut verifica ce s-ar schimba: {reason}</translation>
     </message>
