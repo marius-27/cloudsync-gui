@@ -66,8 +66,9 @@ cloudsync-gui
 
 The archive is local and its checksum is not verified by the development
 recipe. See [the Arch package instructions](packaging/arch/README.md) for
-dependency checks, package tests and removal. Installation and dependency
-resolution in a clean Arch system have not yet been verified.
+dependency checks, package tests and removal. The package and its dependencies were tested in an isolated CachyOS root;
+post-install hooks, a full clean Arch installation and a graphical desktop
+session still need verification.
 
 ## Python environment
 

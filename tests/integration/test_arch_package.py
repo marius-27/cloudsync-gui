@@ -17,6 +17,8 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import QApplication
 
 from tests.integration.test_application_termination import (
     World,
@@ -79,6 +81,7 @@ def test_package_installs_programs_metadata_and_assets(installed: Path) -> None:
         "python-keyring",
         "python-pynacl",
         "pyside6",
+        "qt6-svg",
         "python-tomli-w",
         "python-watchdog",
     ):
@@ -94,6 +97,17 @@ def test_package_installs_programs_metadata_and_assets(installed: Path) -> None:
     assert (
         installed / "usr/share/metainfo/io.github.marius_27.cloudsync_gui.metainfo.xml"
     ).is_file()
+
+
+def test_packaged_icon_can_be_rendered(installed: Path, qapp: QApplication) -> None:
+    site = (
+        installed
+        / "usr/lib"
+        / f"python{sys.version_info.major}.{sys.version_info.minor}"
+        / "site-packages"
+    )
+    icon = QIcon(str(site / "cloudsync_gui/assets/cloudsync-gui.svg"))
+    assert not icon.pixmap(32, 32).isNull()
 
 
 def test_installed_application_synchronizes_and_stops_cleanly(

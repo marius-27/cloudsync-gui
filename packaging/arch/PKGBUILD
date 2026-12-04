@@ -7,7 +7,7 @@ arch=('any')
 url='https://github.com/marius-27/cloudsync-gui'
 license=('GPL-3.0-or-later')
 depends=('python>=3.14' 'python-keyring>=25.7.0' 'python-pynacl>=1.6.2'
-         'pyside6>=6.12.0' 'python-tomli-w>=1.2.0' 'python-watchdog>=7.1.1')
+         'pyside6>=6.12.0' 'qt6-svg' 'python-tomli-w>=1.2.0' 'python-watchdog>=7.1.1')
 makedepends=('python-build' 'python-installer' 'python-uv-build>=0.13.9' 'python-uv-build<0.14')
 optdepends=('onedrive: OneDrive synchronization'
             'rclone: Google Drive synchronization'
