@@ -119,3 +119,83 @@ def test_installed_application_synchronizes_and_stops_cleanly(
     assert exit_code == 0, output
     assert "SIGTERM received: quitting" in output
     assert world.client_events() == ["monitor", f"signal {signal.SIGTERM}"]
+
+
+def test_removing_package_preserves_user_data(installed: Path, tmp_path: Path) -> None:
+    """Use pacman on a disposable root, not on the host's package database."""
+    for executable in ("pacman", "fakeroot"):
+        if shutil.which(executable) is None:
+            pytest.fail(f"{executable} is required for the Arch uninstall test")
+    root = tmp_path / "root"
+    root.mkdir()
+    db = root / "var/lib/pacman"
+    cache = root / "var/cache/pacman/pkg"
+    hooks = root / "etc/pacman.d/hooks"
+    for directory in (db, cache, hooks):
+        directory.mkdir(parents=True)
+    config = tmp_path / "pacman.conf"
+    config.write_text("[options]\nArchitecture = x86_64\nSigLevel = Never\n")
+    data = {
+        "home/test/.config/cloudsync-gui/accounts.toml": b"account configuration",
+        "home/test/.config/cloudsync-gui/onedrive/account/config": b"account token",
+        "home/test/.local/share/cloudsync-gui/backups/kept.txt": b"backup",
+        "home/test/.local/state/cloudsync-gui/activity.db": b"activity",
+        "home/test/Cloud/file.txt": b"synchronized data",
+        "home/test/.config/autostart/cloudsync-gui-managed.desktop": b"autostart",
+        (
+            "home/test/.local/share/applications/cloudsync-gui-managed.desktop"
+        ): b"launcher",
+    }
+    for relative, content in data.items():
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+    package = next(installed.parent.glob("*.pkg.tar.zst"))
+    assert not (installed / ".INSTALL").exists()
+    assert not (installed / "usr/share/libalpm/hooks").exists()
+    common = [
+        "fakeroot",
+        "pacman",
+        "--root",
+        str(root),
+        "--dbpath",
+        str(db),
+        "--cachedir",
+        str(cache),
+        "--hookdir",
+        str(hooks),
+        "--logfile",
+        str(root / "pacman.log"),
+        "--config",
+        str(config),
+        "--noconfirm",
+        "--noscriptlet",
+    ]
+    subprocess.run(
+        [*common, "--upgrade", "--nodeps", "--nodeps", str(package)],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert (root / "usr/bin/cloudsync-gui").is_file()
+    subprocess.run(
+        [*common, "--remove", "cloudsync-gui"],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert not (root / "usr/bin/cloudsync-gui").exists()
+    assert not (root / "usr/share/applications/cloudsync-gui.desktop").exists()
+    assert not (
+        root
+        / "usr/lib"
+        / f"python{sys.version_info.major}.{sys.version_info.minor}"
+        / "site-packages/cloudsync_gui"
+    ).exists()
+    assert not (
+        root / "usr/share/icons/hicolor/scalable/apps/cloudsync-gui.svg"
+    ).exists()
+    for relative, content in data.items():
+        assert (root / relative).read_bytes() == content

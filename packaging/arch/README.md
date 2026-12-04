@@ -32,3 +32,13 @@ This test requires `makepkg`, `bsdtar`, `uv`, and the PKGBUILD's Python build
 requirements. It uses `makepkg --nodeps` and the test environment's runtime
 libraries; it does not install the package or verify dependency resolution in a
 clean Arch system.
+
+To remove the Arch package, first stop CloudSync GUI and its synchronization,
+then run `sudo pacman -R cloudsync-gui`. Pacman removes the packaged program
+and its desktop entry but leaves the user's accounts, credentials, settings,
+backups and synchronized files in place. If enabled from the application, the
+separate user-managed autostart and application entries also remain; disable
+**Start at Login** before removing the package and remove any unwanted
+`cloudsync-gui-managed.desktop` entries from `~/.config/autostart/` and
+`~/.local/share/applications/` afterward. Keep user data and backups unless you
+have decided to delete them yourself.
