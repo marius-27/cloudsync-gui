@@ -357,6 +357,11 @@ class MainWindow(QMainWindow):
         self.quit_requested.emit()
         return True
 
+    def quit_without_asking(self) -> None:
+        """Quitting was decided elsewhere (the system asked the application
+        to end): close once the accounts have stopped, never to the tray."""
+        self._quitting = True
+
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt name
         if self._quitting:
             if self._active_accounts():

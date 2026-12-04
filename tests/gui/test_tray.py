@@ -1,12 +1,19 @@
 """Tray actions reuse the window's normal, safe quit workflow."""
 
+from datetime import UTC, datetime
 from unittest.mock import patch
 
 import pytest
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 from pytestqt.qtbot import QtBot
 
-from cloudsync_gui.domain.models import AccountId, SyncState, SyncStatus
+from cloudsync_gui.domain.models import (
+    AccountId,
+    AccountProfile,
+    CloudAccount,
+    SyncState,
+    SyncStatus,
+)
 from cloudsync_gui.presentation.tray import ApplicationTray, status_category
 from cloudsync_gui.presentation.views import MainWindow
 
@@ -125,4 +132,26 @@ def test_explicit_quit_can_close_window_with_tray(qtbot: QtBot) -> None:
     with patch.object(QApplication, "quit") as quit_app:
         assert window.request_quit()
     quit_app.assert_called_once()
+    assert window.close()
+
+
+def test_a_quit_decided_elsewhere_closes_instead_of_hiding(
+    qtbot: QtBot, onedrive_account: CloudAccount
+) -> None:
+    """The system asked the application to end (D36): no question, and the
+    window waits for the accounts to stop rather than going to the tray."""
+    running = [AccountProfile(account=onedrive_account, created_at=datetime.now(UTC))]
+    active = True
+    window = MainWindow(
+        tray_available=lambda: True,
+        active_accounts=lambda: running if active else [],
+    )
+    qtbot.addWidget(window)
+    window.show()
+    with patch("PySide6.QtWidgets.QMessageBox.question") as question:
+        window.quit_without_asking()
+        assert not window.close()  # still stopping
+    question.assert_not_called()
+    assert window.isVisible()
+    active = False
     assert window.close()
