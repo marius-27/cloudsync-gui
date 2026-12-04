@@ -84,3 +84,7 @@ services.
 
 The [benchmark methodology](methodology.md) defines measurement boundaries,
 controls, repetition and reporting. It does not contain measured results.
+
+A [local rclone tooling baseline](results/local-rclone-2026-12-05.md) records
+actual tmpfs copies. It is not a cloud or application comparison; cloud
+benchmark results remain unmeasured.
