@@ -45,6 +45,12 @@ arguments = sys.argv[1:]
 state = {state!r}
 if not any(marker in arguments for marker in {runs!r}):
     sys.exit(0)  # a helper command (listing, checks): nothing to simulate
+for account in {accounts!r}:
+    # Each account's own notes, found by its directory in the arguments.
+    if any(account in arg.split(os.sep) for arg in arguments):
+        state = os.path.join(state, account)
+        os.makedirs(state, exist_ok=True)
+        break
 mode_file = os.path.join(state, "mode")
 mode = open(mode_file).read().strip() if os.path.exists(mode_file) else "ok"
 continuous = any(marker in arguments for marker in {continuous!r})
@@ -76,6 +82,7 @@ def simulated_engine(
     continuous: Sequence[str],
     lines: Mapping[str, Sequence[str]],
     stream: str = "stdout",
+    accounts: Sequence[str] = (),
 ) -> Path:
     """Write the simulated engine at ``path``, noting into ``state``.
 
@@ -83,6 +90,8 @@ def simulated_engine(
     end at once, successfully); ``continuous`` those of a run that keeps
     watching for changes; ``lines`` what the engine prints in each mode,
     on ``stream`` (rclone logs to stderr, the OneDrive client to stdout).
+    A run given a path with one of ``accounts`` as a directory name notes
+    into ``state/<account>`` instead, so accounts can be told apart.
     """
     state.mkdir(parents=True, exist_ok=True)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -95,6 +104,7 @@ def simulated_engine(
             lines={mode: list(text) for mode, text in lines.items()},
             failures=FAILURES,
             stream=stream,
+            accounts=tuple(accounts),
         )
     )
     path.chmod(0o755)
