@@ -13,6 +13,7 @@ from cloudsync_gui.domain.contracts import (
     CancelPreview,
     CompatibilityCallback,
     CompatibilityCheckingProvider,
+    CredentialStoreError,
     FolderListCallback,
     ForcingProvider,
     PreviewCallback,
@@ -56,6 +57,7 @@ from cloudsync_gui.infrastructure.processes.inspection import (
     RunningProcess,
     list_processes,
 )
+from cloudsync_gui.infrastructure.processes.orphans import Terminator, ask_to_stop
 from cloudsync_gui.infrastructure.providers.google_drive.backups import (
     default_backup_root,
     new_backup_dir,
@@ -105,6 +107,13 @@ from cloudsync_gui.infrastructure.providers.google_drive.filters import (
 from cloudsync_gui.infrastructure.providers.google_drive.instances import (
     transfers_using,
 )
+from cloudsync_gui.infrastructure.providers.google_drive.interruptions import (
+    ended_by_itself,
+    interrupted_run,
+    mark_run_ended,
+    mark_run_started,
+    set_aside_partials,
+)
 from cloudsync_gui.infrastructure.providers.google_drive.output import (
     AccessFailure,
     BisyncConflictReader,
@@ -116,6 +125,8 @@ from cloudsync_gui.infrastructure.providers.google_drive.output import (
     duplicate_notice,
     failure_detail,
     is_authentication_failure,
+    is_network_failure,
+    is_rate_limited,
     lock_found,
     mass_deletion,
     needs_resync,
@@ -127,6 +138,7 @@ from cloudsync_gui.infrastructure.providers.google_drive.storage import (
 )
 from cloudsync_gui.infrastructure.providers.statuses import (
     ConflictListener,
+    DryRunProblems,
     ProgressListener,
     StatusBook,
     StatusListener,
@@ -139,6 +151,23 @@ _log = logging.getLogger(__name__)
 
 SIGN_IN_EXPIRED = (
     "The Google sign-in of this account has expired or was revoked. Sign in again."
+)
+
+OFFLINE = "Google Drive could not be reached. Check the internet connection."
+
+RATE_LIMITED = (
+    "Google Drive is refusing requests from this account for a while (rate "
+    "limit). Synchronization is tried again later."
+)
+
+SHARED_CLIENT_HINT = (
+    " rclone's shared Google client is limited often; your own Google OAuth "
+    "client avoids that (add the account again to use one)."
+)
+
+SLOWED_DOWN = (
+    "Google Drive refused some requests for a while (rate limit); the run "
+    "finished, but more slowly."
 )
 
 MASS_DELETION = (
@@ -184,6 +213,12 @@ NOT_TWO_WAY = "Only two-way accounts have a first, full synchronization."
 NOTHING_TO_FORCE = (
     "Only two-way synchronizations delete files, so only they can stop at the "
     "deletion limit."
+)
+
+LEFT_RUNNING = (
+    "An rclone process ({pid}) was still transferring this account's files, left "
+    "running when CloudSync GUI ended unexpectedly. It was asked to stop, so "
+    "synchronization can run again shortly."
 )
 
 LOCK_FILE_NAME = ".cloudsync.lock"
@@ -309,6 +344,8 @@ class _Plan:
     side: the first run, or the first one since the check was introduced."""
     filters: str | None = None
     """The signature of the run's filter rules (D29); None: no filters."""
+    account_id: AccountId | None = None
+    local_folder: Path | None = None
 
 
 @dataclass(slots=True)
@@ -329,6 +366,8 @@ class _Run:
     filters: str | None = None
     """The signature of the filter rules the listings are made with."""
     sign_in_lost: bool = False
+    offline: bool = False
+    rate_limited: bool = False
     mass_deletion: MassDeletion | None = None
     access: AccessFailure | None = None
     state_lost: bool = False
@@ -336,6 +375,10 @@ class _Run:
     carries_check_file: bool = False
     unexportable_type: str | None = None
     duplicate_path: str | None = None
+    set_aside: str | None = None
+    """Unfinished downloads of an earlier, interrupted run moved away."""
+    state_dir: Path | None = None
+    """The account's configuration directory, where the run is noted."""
     transfers: TransferReader = field(default_factory=lambda: TransferReader(None))
     progress: ProgressReader = field(default_factory=ProgressReader)
     """What the run carried and deleted (stage 16)."""
@@ -380,8 +423,10 @@ class GoogleDriveProvider(
         find_processes: ProcessLister = list_processes,
         stop_grace_period: float = STOP_GRACE_PERIOD,
         two_way_stop_grace_period: float = TWO_WAY_STOP_GRACE_PERIOD,
+        terminate: Terminator = ask_to_stop,
     ) -> None:
         self._runner = runner
+        self._terminate = terminate
         self._config_store = config_store
         self._detect = detect
         self._detection: RcloneDetection | None = None
@@ -399,6 +444,8 @@ class GoogleDriveProvider(
         self._stop_grace_period = stop_grace_period
         self._two_way_stop_grace_period = two_way_stop_grace_period
         self._runs: dict[AccountId, _Run] = {}
+        self._set_aside: dict[AccountId, str] = {}
+        """What was set aside before each account's next run (D36)."""
 
     @property
     def provider_type(self) -> ProviderType:
@@ -457,7 +504,11 @@ class GoogleDriveProvider(
         """
         prepared = self._prepare(account, reconcile=None)
         if isinstance(prepared, _Refusal):
-            on_done(PreviewFailure(prepared.message))
+            on_done(
+                PreviewFailure(
+                    prepared.message, sign_in_required=prepared.sign_in_required
+                )
+            )
             return lambda: None
         claimed = self._claim(prepared)
         if isinstance(claimed, _Refusal):
@@ -466,6 +517,9 @@ class GoogleDriveProvider(
 
         towards = {DOWNLOAD: "local", UPLOAD: "online"}.get(prepared.operation)
         reader = DryRunReader(towards)
+        seen = DryRunProblems(
+            reader.feed, is_authentication_failure, is_network_failure
+        )
         cancelled = False
 
         def finished(result: ProcessResult) -> None:
@@ -475,15 +529,24 @@ class GoogleDriveProvider(
             if result.succeeded:
                 on_done(reader.result())
                 return
-            details = failure_detail(result.error_output)
-            on_done(PreviewFailure(f"The dry run did not complete. {details}".strip()))
+            if seen.sign_in_lost or any(
+                map(is_authentication_failure, result.error_output)
+            ):
+                on_done(PreviewFailure(SIGN_IN_EXPIRED, sign_in_required=True))
+            elif seen.offline:
+                on_done(PreviewFailure(OFFLINE, offline=True))
+            else:
+                details = failure_detail(result.error_output)
+                on_done(
+                    PreviewFailure(f"The dry run did not complete. {details}".strip())
+                )
 
         _log.info(
             "Previewing the Google Drive %s for %s", prepared.operation.name, account.id
         )
         handle = self._runner.start(
             replace(prepared.spec, arguments=(*prepared.spec.arguments, "--dry-run")),
-            on_output=lambda line: reader.feed(line.text),
+            on_output=lambda line: seen.feed(line.text),
             on_finished=finished,
         )
 
@@ -535,6 +598,13 @@ class GoogleDriveProvider(
                     account, _Refusal(f"Could not create the check file: {error}")
                 )
                 return
+        try:
+            # Removed when rclone ends by itself; left by one that is killed.
+            mark_run_started(
+                prepared.files.config_file.parent, account.sync_target.local_path
+            )
+        except OSError as error:
+            _log.warning("Could not note the run in progress: %s", error)
         operation = prepared.operation
         _log.info("Starting the Google Drive %s for %s", operation.name, account.id)
         self._book.set(self.get_status(account).transition_to(SyncState.SYNCING))
@@ -553,6 +623,8 @@ class GoogleDriveProvider(
             prepared.sign_in,
             filters=prepared.filters,
             carries_check_file=prepared.carries_check_file,
+            set_aside=self._set_aside.pop(account.id, None),
+            state_dir=prepared.files.config_file.parent,
             transfers=TransferReader(
                 {DOWNLOAD: "local", UPLOAD: "online"}.get(operation)
             ),
@@ -757,10 +829,19 @@ class GoogleDriveProvider(
             sign_in=sign_in,
             carries_check_file=carries_check_file,
             filters=signature,
+            account_id=account.id,
+            local_folder=local_folder,
         )
 
     def _claim(self, prepared: _Plan) -> Lock | _Refusal:
-        """Take the account's lock, unless another rclone works on it."""
+        """Take the account's lock, unless another rclone works on it.
+
+        Such an rclone uses the account's own configuration while this
+        application holds the account's lock, so no living window of it
+        owns the process: it was left running by one that ended unexpectedly
+        and is asked to stop, as Stop would (D36). On SIGTERM rclone ends
+        cleanly; the next run then finds the account free.
+        """
         files, workdir = prepared.files, prepared.workdir
         try:
             lock = try_lock(files.config_file.parent / LOCK_FILE_NAME)
@@ -785,11 +866,9 @@ class GoogleDriveProvider(
         )
         if others:
             lock.release()
-            return _Refusal(
-                f"Another rclone process ({others[0].pid}) is already transferring "
-                "this account's files, perhaps one left running by an earlier "
-                "session. Stop it before synchronizing.",
-            )
+            for other in others:
+                self._terminate(other.pid)
+            return _Refusal(LEFT_RUNNING.format(pid=others[0].pid))
         if workdir is not None and processes is not None:
             # No bisync can be running on this account now: any lock file
             # left in its state is from a run that was killed or crashed.
@@ -797,7 +876,47 @@ class GoogleDriveProvider(
                 remove_stale_locks(workdir)
             except OSError as error:
                 _log.warning("Could not remove a stale bisync lock: %s", error)
+        if processes is not None:
+            # Likewise, no rclone writes into the folder now.
+            refusal = self._clear_interrupted_run(prepared)
+            if refusal is not None:
+                lock.release()
+                return refusal
         return lock
+
+    def _clear_interrupted_run(self, prepared: _Plan) -> _Refusal | None:
+        """Set aside the unfinished downloads of a run that was killed (D36).
+
+        Only the account's own folder is searched, and only after a run of
+        the account did not end by itself.
+        """
+        state_dir = prepared.files.config_file.parent
+        interrupted = interrupted_run(state_dir)
+        folder = prepared.local_folder
+        if interrupted is None or folder is None or prepared.account_id is None:
+            return None
+        if interrupted.local_folder in (None, folder) and folder.is_dir():
+            backup_dir = new_backup_dir(
+                self._backup_root, prepared.account_id, self._clock()
+            )
+            try:
+                moved = set_aside_partials(folder, backup_dir)
+            except OSError as error:
+                _log.error("Could not set aside unfinished downloads: %s", error)
+                return _Refusal(
+                    "An interrupted run left unfinished downloads in the folder, "
+                    f"and they could not be moved away: {error}"
+                )
+            if moved:
+                self._set_aside[prepared.account_id] = (
+                    f"An interrupted run had left {len(moved)} unfinished "
+                    f"download(s) in the folder; they were moved to {backup_dir}."
+                )
+        try:
+            mark_run_ended(state_dir)
+        except OSError as error:
+            _log.warning("Could not clear the note of the interrupted run: %s", error)
+        return None
 
     def _on_output(self, account_id: AccountId, line: OutputLine) -> None:
         """Remember what the run reports: only its last lines reach the end."""
@@ -806,6 +925,10 @@ class GoogleDriveProvider(
             return
         if is_authentication_failure(line.text):
             run.sign_in_lost = True
+        if is_network_failure(line.text):
+            run.offline = True
+        if is_rate_limited(line.text):
+            run.rate_limited = True
         deletion = mass_deletion(line.text)
         if deletion is not None:
             run.mass_deletion = deletion
@@ -831,6 +954,11 @@ class GoogleDriveProvider(
     def _on_finished(self, account_id: AccountId, result: ProcessResult) -> None:
         run = self._runs.pop(account_id, None)
         if run is not None:
+            if run.state_dir is not None and ended_by_itself(result):
+                try:
+                    mark_run_ended(run.state_dir)
+                except OSError as error:
+                    _log.warning("Could not clear the note of the run: %s", error)
             run.lock.release()
             # Whatever the outcome: the versions may already be renamed.
             self._report_conflicts(account_id, run)
@@ -882,6 +1010,10 @@ class GoogleDriveProvider(
                 except OSError as error:
                     _log.error("Could not record the check file: %s", error)
             warnings: list[str] = []
+            if run is not None and run.set_aside is not None:
+                warnings.append(run.set_aside)
+            if run is not None and run.rate_limited:
+                warnings.append(SLOWED_DOWN)
             if run is not None and run.unexportable_type:
                 warnings.append(
                     "At least one Google document could not be exported "
@@ -935,8 +1067,29 @@ class GoogleDriveProvider(
         )
         reconciliation_required = False
         deletion_limit_exceeded = False
+        offline = (
+            not sign_in_required and result.exit_status is not ExitStatus.STOPPED
+        ) and (
+            (run is not None and run.offline)
+            or any(map(is_network_failure, result.error_output))
+        )
+        rate_limited = (
+            not sign_in_required
+            and not offline
+            and result.exit_status is not ExitStatus.STOPPED
+            and (
+                (run is not None and run.rate_limited)
+                or any(map(is_rate_limited, result.error_output))
+            )
+        )
         if sign_in_required:
             message = SIGN_IN_EXPIRED
+        elif offline:
+            message = OFFLINE
+        elif rate_limited:
+            message = RATE_LIMITED
+            if self._uses_shared_client(account_id):
+                message += SHARED_CLIENT_HINT
         elif run is not None and run.state_lost and run.workdir is not None:
             message = STATE_LOST
             reconciliation_required = True
@@ -992,6 +1145,8 @@ class GoogleDriveProvider(
                     sign_in_required=sign_in_required,
                     reconciliation_required=reconciliation_required,
                     deletion_limit_exceeded=deletion_limit_exceeded,
+                    offline=offline,
+                    rate_limited=rate_limited,
                 )
             )
         else:
@@ -1003,8 +1158,18 @@ class GoogleDriveProvider(
                     sign_in_required=sign_in_required,
                     reconciliation_required=reconciliation_required,
                     deletion_limit_exceeded=deletion_limit_exceeded,
+                    offline=offline,
+                    rate_limited=rate_limited,
                 )
             )
+
+    def _uses_shared_client(self, account_id: AccountId) -> bool:
+        """Whether the account signs in with rclone's shared Google client."""
+        try:
+            return self._config_store.client(account_id) is None
+        except (OSError, ValueError, CredentialStoreError) as error:
+            _log.warning("Could not read the account's Google client: %s", error)
+            return False
 
     def _report_conflicts(self, account_id: AccountId, run: _Run) -> None:
         found = run.conflicts.result()

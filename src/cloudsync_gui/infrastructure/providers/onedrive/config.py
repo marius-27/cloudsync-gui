@@ -268,9 +268,16 @@ class OneDriveConfigStore:
             self.config_dir(account_id) / TWO_WAY_MARKER_NAME, str(sync_dir)
         )
 
-    def forget_two_way(self, account_id: AccountId) -> None:
-        """After a one-way period, two-way runs must be confirmed again."""
-        (self.config_dir(account_id) / TWO_WAY_MARKER_NAME).unlink(missing_ok=True)
+    def forget_two_way(self, account_id: AccountId) -> bool:
+        """Two-way runs must be confirmed again: after a one-way period, or
+        once the client's record of earlier runs is lost. Whether the first
+        two-way run had been done."""
+        marker = self.config_dir(account_id) / TWO_WAY_MARKER_NAME
+        try:
+            marker.unlink()
+        except FileNotFoundError:
+            return False
+        return True
 
     def remove(self, account_id: AccountId) -> None:
         """Delete the account's whole configuration directory.

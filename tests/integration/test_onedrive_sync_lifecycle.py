@@ -74,6 +74,11 @@ def exit_request(*_):
     print("Aborting further file upload due to application exit request", flush=True)
     sys.exit(0)
 signal.signal(signal.SIGTERM, exit_request)
+# Like the client, which creates its database on its first run.
+import sqlite3
+database = sqlite3.connect(os.path.join(confdir, "items.sqlite3"))
+database.execute("CREATE TABLE IF NOT EXISTS item (driveId TEXT, id TEXT)")
+database.close()
 print("Starting a sync with Microsoft OneDrive", flush=True)
 print("Downloading file: Documents/report.docx ... done", flush=True)
 print("Sync with Microsoft OneDrive is complete", flush=True)

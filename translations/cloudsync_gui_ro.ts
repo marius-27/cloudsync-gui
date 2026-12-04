@@ -1266,6 +1266,10 @@ Aplicația raportează unele elemente pe care clientul spune că le-a omis, dar 
         <translation>Pornește prima sincronizare</translation>
     </message>
     <message>
+        <source>Sign In…</source>
+        <translation>Autentificare…</translation>
+    </message>
+    <message>
         <source>What would change could not be checked: {reason}</source>
         <translation>Nu s-a putut verifica ce s-ar schimba: {reason}</translation>
     </message>
@@ -1480,8 +1484,24 @@ Aplicația raportează unele elemente pe care clientul spune că le-a omis, dar 
         <translation>Eroare</translation>
     </message>
     <message>
+        <source>Offline</source>
+        <translation>Fără conexiune</translation>
+    </message>
+    <message>
+        <source>Slowed down</source>
+        <translation>Încetinit</translation>
+    </message>
+    <message>
         <source>&apos;{name}&apos;: {error}</source>
         <translation>„{name}”: {error}</translation>
+    </message>
+    <message>
+        <source>&apos;{name}&apos; cannot reach the service right now; it tries again by itself.</source>
+        <translation>„{name}” nu poate accesa serviciul acum; reîncearcă singur.</translation>
+    </message>
+    <message>
+        <source>&apos;{name}&apos; is being slowed down by the service; it goes on by itself.</source>
+        <translation>„{name}” este încetinit de serviciu; continuă singur.</translation>
     </message>
     <message>
         <source>&apos;{name}&apos;: {warning}</source>

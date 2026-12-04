@@ -68,3 +68,7 @@ class PreviewFailure:
     """Why the dry run gave no answer."""
 
     message: str
+    sign_in_required: bool = False
+    """Only signing in again lets a run (and its dry run) go on."""
+    offline: bool = False
+    """The service could not be reached; trying again later may work."""

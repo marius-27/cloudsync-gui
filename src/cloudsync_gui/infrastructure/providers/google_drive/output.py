@@ -28,6 +28,49 @@ def is_authentication_failure(text: str) -> bool:
     return any(marker in text for marker in _AUTHENTICATION_MARKERS)
 
 
+_NETWORK_MARKERS = (
+    "dial tcp",
+    "no such host",
+    "network is unreachable",
+    "connection refused",
+    "connection reset by peer",
+    "i/o timeout",
+    "TLS handshake timeout",
+    "cannot assign requested address",
+    "server misbehaving",
+)
+"""Go's network errors as rclone v1.76.0 reports them, for example
+``couldn't fetch token: Post "https://oauth2.googleapis.com/token": dial tcp
+…: connect: cannot assign requested address`` (seen with the network cut
+off). A token that cannot be fetched for this reason is not an expired
+sign-in: rclone asks for "config reconnect" only when Google refuses it."""
+
+
+def is_network_failure(text: str) -> bool:
+    """Whether an rclone log line says Google could not be reached."""
+    return any(marker in text for marker in _NETWORK_MARKERS)
+
+
+_RATE_LIMIT_MARKERS = (
+    "rateLimitExceeded",
+    "RateLimitExceeded",
+    "Rate Limit Exceeded",
+    "Error 429",
+    "Too Many Requests",
+    "Quota exceeded for quota metric",
+)
+"""Google's answers when it slows an account down, as rclone prints them
+(``googleapi: Error 403: User rate limit exceeded., userRateLimitExceeded``,
+``Error 429: Too Many Requests``). rclone's drive backend retries these by
+itself, quietly (debug level); they reach the log only when the retries ran
+out. Not seen live: Google cannot be made to limit an account on demand."""
+
+
+def is_rate_limited(text: str) -> bool:
+    """Whether an rclone log line says Google refused requests for a while."""
+    return any(marker in text for marker in _RATE_LIMIT_MARKERS)
+
+
 _UNEXPORTABLE_DOCUMENT = re.compile(
     r'Skipping unexportable google document "'
     r'(?P<mime>application/vnd\.google-apps\.[a-zA-Z0-9._-]+)"\.'

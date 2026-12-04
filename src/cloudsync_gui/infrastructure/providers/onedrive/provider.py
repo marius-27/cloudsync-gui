@@ -29,6 +29,7 @@ from cloudsync_gui.domain.models import (
     EngineInfo,
     PreviewFailure,
     ProviderType,
+    RetryPolicy,
     StorageResult,
     StorageUsage,
     SyncConflict,
@@ -36,6 +37,7 @@ from cloudsync_gui.domain.models import (
     SyncState,
     SyncStatus,
     TransferProgress,
+    needs_the_user,
     paths_overlap,
 )
 from cloudsync_gui.infrastructure.background import Background, in_thread
@@ -52,6 +54,7 @@ from cloudsync_gui.infrastructure.processes import (
     ProcessRunner,
     ProcessSpec,
 )
+from cloudsync_gui.infrastructure.processes.orphans import Terminator, ask_to_stop
 from cloudsync_gui.infrastructure.providers.onedrive.commands import (
     OneDriveCommandBuilder,
 )
@@ -59,6 +62,12 @@ from cloudsync_gui.infrastructure.providers.onedrive.config import (
     DATABASE_FILE_NAME,
     OneDriveConfig,
     OneDriveConfigStore,
+)
+from cloudsync_gui.infrastructure.providers.onedrive.database import (
+    DAMAGED_SUFFIX,
+    DatabaseHealth,
+    check_database,
+    set_aside,
 )
 from cloudsync_gui.infrastructure.providers.onedrive.detection import (
     ClientDetection,
@@ -80,7 +89,11 @@ from cloudsync_gui.infrastructure.providers.onedrive.output import (
     free_space,
     is_authentication_failure,
     is_big_delete,
+    is_database_damaged,
+    is_network_failure,
+    is_network_restored,
     is_resync_request,
+    is_throttled,
     parse_quota,
     safe_backup,
     unsupported_item_notice,
@@ -90,6 +103,7 @@ from cloudsync_gui.infrastructure.providers.onedrive.remote_folders import (
 )
 from cloudsync_gui.infrastructure.providers.statuses import (
     ConflictListener,
+    DryRunProblems,
     ProgressListener,
     StatusBook,
     StatusListener,
@@ -129,6 +143,35 @@ SELECTION_CHANGED = (
     "stay on this computer and are no longer synchronized."
 )
 
+RECORD_LOST = (
+    "The OneDrive client's record of what was already synchronized for this "
+    "account is missing. Without it, a two-way synchronization merges this "
+    "computer's folder with OneDrive again, as the first one did: files "
+    "deleted on one side since then come back. It starts only once you have "
+    "confirmed it."
+)
+
+RECORD_DAMAGED = (
+    "The OneDrive client's record of what was already synchronized for this "
+    "account was damaged. It was set aside as {name}"
+    + DAMAGED_SUFFIX
+    + ", and nothing was deleted."
+)
+
+RECORD_DAMAGED_TWO_WAY = (
+    RECORD_DAMAGED
+    + " The next two-way synchronization merges this computer's folder with "
+    "OneDrive again, as the first one did: files deleted on one side since "
+    "then come back. It starts only once you have confirmed it."
+)
+
+RECORD_REBUILT = RECORD_DAMAGED + " This run rebuilds it."
+
+RECORD_NOT_SET_ASIDE = (
+    "The OneDrive client's record of what was already synchronized for this "
+    "account is damaged, and could not be set aside: {error}"
+)
+
 DELETION_LIMIT_REACHED = (
     "OneDrive stopped without deleting anything online: a folder removed from "
     "this computer holds more items than this account's deletion limit, and "
@@ -137,12 +180,33 @@ DELETION_LIMIT_REACHED = (
     "before synchronizing again."
 )
 
+_REPORTED_ONLINE_OR_NOT = (SyncState.STARTING, SyncState.IDLE, SyncState.SYNCING)
+"""States in which a running client's reachability is shown."""
+
 type CommandChoice = Callable[[OneDriveCommandBuilder, Path], ProcessSpec]
 """Which client command a run uses: continuous monitor or a single sync."""
+
+
+def _monitor(builder: OneDriveCommandBuilder, config_dir: Path) -> ProcessSpec:
+    return builder.monitor(config_dir)
+
 
 SIGN_IN_EXPIRED = (
     "The sign-in of this account has expired or was revoked. Sign in again."
 )
+
+OFFLINE = "OneDrive could not be reached. Check the internet connection."
+
+LEFT_RUNNING = (
+    "A OneDrive client (process {pid}) was still working on this account, left "
+    "running when CloudSync GUI ended unexpectedly. It was asked to stop, so "
+    "synchronization can run again shortly."
+)
+
+RESTARTING = "It is started again automatically."
+"""Added to the error of a continuous client that ended unexpectedly. The
+wait is only logged: a message that stays the same from one failure to the
+next is notified once, not after every attempt."""
 
 TOKEN_FILE_NAME = "refresh_token"
 """Written by the client into the config directory after a successful login."""
@@ -158,6 +222,8 @@ class _Refusal:
     message: str
     sign_in_required: bool = False
     reconciliation_required: bool = False
+    retry: bool = True
+    """False: starting again by itself would only meet the same problem."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -169,6 +235,16 @@ class _Prepared:
     resync: bool
     """The chosen folders changed: only a confirmed ``--resync`` may run."""
     rules_signature: str
+
+
+@dataclass(frozen=True, slots=True)
+class _Damage:
+    """What a run that met a damaged database leaves for the user."""
+
+    message: str
+    set_aside: bool
+    """False: the damaged database could not be moved and still blocks."""
+    reconciliation_required: bool
 
 
 def utc_now() -> datetime:
@@ -209,8 +285,12 @@ class OneDriveProvider(
         stop_grace_period: float = STOP_GRACE_PERIOD,
         find_instances: InstanceFinder = running_instances,
         background: Background = in_thread,
+        restart_policy: RetryPolicy | None = None,
+        terminate: Terminator = ask_to_stop,
     ) -> None:
         self._runner = runner
+        self._restart_policy = restart_policy or RetryPolicy()
+        self._terminate = terminate
         self._background = background
         self._find_instances = find_instances
         self._locks: dict[AccountId, Lock] = {}
@@ -234,7 +314,13 @@ class OneDriveProvider(
         self._detection: ClientDetection | None = None
         self._processes: dict[AccountId, ProcessHandle] = {}
         self._sign_in_lost: set[AccountId] = set()
+        self._unreachable: set[AccountId] = set()
+        """Accounts whose client said, during this run, it could not reach
+        OneDrive."""
         self._resync_requested: set[AccountId] = set()
+        self._database_damaged: set[AccountId] = set()
+        """Accounts whose client said, during this run, its database is
+        damaged (D36)."""
         self._stopped_at_limit: set[AccountId] = set()
         """Accounts whose client refused to delete above the limit."""
         self._in_cycle: set[AccountId] = set()
@@ -249,6 +335,13 @@ class OneDriveProvider(
         recorded as applied once it has run without asking for a resync."""
         self._quiet_timers: dict[AccountId, Cancel] = {}
         """For activity between cycles, which has no end message."""
+        self._supervised: dict[AccountId, CloudAccount] = {}
+        """Accounts kept in sync continuously (``--monitor``): a client that
+        ends without being asked to is started again."""
+        self._restart_failures: dict[AccountId, int] = {}
+        """Unexpected ends in a row of each supervised client; 0 once one of
+        its cycles completes."""
+        self._restart_timers: dict[AccountId, Cancel] = {}
 
     @property
     def provider_type(self) -> ProviderType:
@@ -271,8 +364,15 @@ class OneDriveProvider(
         Problems found before the client is started (no client, not signed
         in, a configuration change that needs a resync) put the account into
         the error state with an explanation instead of starting anything.
+
+        The account is then kept running: if the client ends unexpectedly
+        (it crashed, or was killed), it is started again after a wait that
+        grows with each failure in a row, until the user stops it or a
+        problem needs the user (FR-04, D36).
         """
-        self._run(account, lambda builder, confdir: builder.monitor(confdir))
+        self._stop_supervising(account.id)  # a start counts failures from zero
+        self._supervised[account.id] = account
+        self._run(account, _monitor)
 
     def sync_now(self, account: CloudAccount) -> None:
         """Run ``onedrive --sync`` once: one full synchronization, then exit.
@@ -281,6 +381,7 @@ class OneDriveProvider(
         ends without error the account is stopped again, with the time of
         this synchronization as its last one.
         """
+        self._stop_supervising(account.id)
         self._run(account, lambda builder, confdir: builder.sync_once(confdir))
 
     def reconcile(self, account: CloudAccount) -> None:
@@ -292,6 +393,7 @@ class OneDriveProvider(
         ``name-computer-safeBackup-1.ext`` (the client's ``safeBackup``).
         Once it completes, regular runs and the monitor may follow.
         """
+        self._stop_supervising(account.id)
         self._run(
             account,
             lambda builder, confdir: builder.sync_once(confdir),
@@ -307,6 +409,7 @@ class OneDriveProvider(
         trash (D24). A continuous account is started again afterwards by
         the application, without ``--force``.
         """
+        self._stop_supervising(account.id)
         self._run(
             account,
             lambda builder, confdir: builder.sync_once(confdir, force=True),
@@ -421,14 +524,26 @@ class OneDriveProvider(
         """
         prepared = self._prepare(account, reconcile=True)
         if isinstance(prepared, _Refusal):
-            on_done(PreviewFailure(prepared.message))
+            on_done(
+                PreviewFailure(
+                    prepared.message, sign_in_required=prepared.sign_in_required
+                )
+            )
             return lambda: None
         claimed = self._claim(account, prepared.config_dir)
         if isinstance(claimed, _Refusal):
             on_done(PreviewFailure(claimed.message))
             return lambda: None
+        settled = self._settle_database(account, prepared.config_dir, reconcile=True)
+        if isinstance(settled, _Refusal):
+            claimed.release()
+            on_done(PreviewFailure(settled.message))
+            return lambda: None
 
         reader = DryRunReader()
+        seen = DryRunProblems(
+            reader.feed, is_authentication_failure, is_network_failure
+        )
         cancelled = False
 
         def finished(result: ProcessResult) -> None:
@@ -438,15 +553,22 @@ class OneDriveProvider(
             if result.succeeded:
                 on_done(reader.result())
                 return
-            details = result.error_output[-1] if result.error_output else ""
-            on_done(PreviewFailure(f"The dry run did not complete. {details}".strip()))
+            if seen.sign_in_lost:
+                on_done(PreviewFailure(SIGN_IN_EXPIRED, sign_in_required=True))
+            elif seen.offline:
+                on_done(PreviewFailure(OFFLINE, offline=True))
+            else:
+                details = result.error_output[-1] if result.error_output else ""
+                on_done(
+                    PreviewFailure(f"The dry run did not complete. {details}".strip())
+                )
 
         _log.info("Previewing OneDrive for %s", account.id)
         handle = self._runner.start(
             OneDriveCommandBuilder(prepared.executable).sync_once(
                 prepared.config_dir, dry_run=True, resync=prepared.resync
             ),
-            on_output=lambda line: reader.feed(line.text),
+            on_output=lambda line: seen.feed(line.text),
             on_finished=finished,
         )
 
@@ -477,6 +599,20 @@ class OneDriveProvider(
         if isinstance(lock, _Refusal):
             self._refuse(account, lock)
             return
+        settled = self._settle_database(
+            account, prepared.config_dir, reconcile=reconcile
+        )
+        if isinstance(settled, _Refusal):
+            lock.release()
+            self._refuse(account, settled)
+            return
+        if settled:
+            self._book.set(
+                replace(
+                    self.get_status(account),
+                    warning_message=RECORD_REBUILT.format(name=DATABASE_FILE_NAME),
+                )
+            )
         self._locks[account.id] = lock
 
         target = account.sync_target
@@ -490,7 +626,9 @@ class OneDriveProvider(
             self._resyncing.discard(account.id)
         self._applying[account.id] = prepared.rules_signature
         self._sign_in_lost.discard(account.id)
+        self._unreachable.discard(account.id)
         self._resync_requested.discard(account.id)
+        self._database_damaged.discard(account.id)
         self._stopped_at_limit.discard(account.id)
         if reconcile and target.direction is SyncDirection.BIDIRECTIONAL:
             self._reconciling[account.id] = target.local_path
@@ -507,6 +645,60 @@ class OneDriveProvider(
             sign_in_required=refusal.sign_in_required,
             reconciliation_required=refusal.reconciliation_required,
         )
+        if refusal.retry:
+            self._plan_restart(account.id)
+        else:
+            self._stop_supervising(account.id)
+
+    def _plan_restart(self, account_id: AccountId) -> None:
+        """Start a supervised client again later, if the failure allows it."""
+        account = self._supervised.get(account_id)
+        status = self._book.get(account_id)
+        if account is None or status.state is not SyncState.ERROR:
+            return
+        if needs_the_user(status) or status.deletion_limit_exceeded:
+            # Starting again would only repeat the question.
+            self._stop_supervising(account_id)
+            return
+        failures = self._restart_failures.get(account_id, 0) + 1
+        self._restart_failures[account_id] = failures
+        delay = self._restart_policy.delay_after(failures)
+        _log.warning(
+            "OneDrive for %s failed (%d in a row); starting it again in %d s",
+            account_id,
+            failures,
+            delay,
+        )
+        self._book.set(
+            replace(
+                status,
+                error_message=f"{status.error_message} {RESTARTING}",
+                restart_pending=True,
+            )
+        )
+        self._cancel_restart(account_id)
+        self._restart_timers[account_id] = self._schedule(
+            delay, lambda: self._restart(account_id)
+        )
+
+    def _restart(self, account_id: AccountId) -> None:
+        self._restart_timers.pop(account_id, None)
+        account = self._supervised.get(account_id)
+        if account is None or not self._book.get(account_id).restart_pending:
+            return  # stopped or started by the user meanwhile
+        _log.info("Starting OneDrive for %s again", account_id)
+        self._run(account, _monitor)
+
+    def _cancel_restart(self, account_id: AccountId) -> None:
+        cancel = self._restart_timers.pop(account_id, None)
+        if cancel is not None:
+            cancel()
+
+    def _stop_supervising(self, account_id: AccountId) -> bool:
+        """Forget that the account is kept running; whether it was."""
+        self._cancel_restart(account_id)
+        self._restart_failures.pop(account_id, None)
+        return self._supervised.pop(account_id, None) is not None
 
     def _prepare(
         self, account: CloudAccount, *, reconcile: bool
@@ -563,11 +755,49 @@ class OneDriveProvider(
             rules_signature=written.rules_signature,
         )
 
+    def _settle_database(
+        self, account: CloudAccount, config_dir: Path, *, reconcile: bool
+    ) -> _Refusal | bool:
+        """Check the client's database before a run, with the lock held (D36).
+
+        A damaged database is set aside, and then counts as missing. A
+        two-way account whose database is missing has lost its record of
+        earlier runs: its next run merges both sides again, so it must be
+        confirmed like a first one. Returns why nothing may run, or whether
+        a damaged database was set aside for this run to rebuild.
+        """
+        database = config_dir / DATABASE_FILE_NAME
+        health = check_database(database)
+        damaged = health is DatabaseHealth.DAMAGED
+        if damaged:
+            try:
+                set_aside(database)
+            except OSError as error:
+                return _Refusal(RECORD_NOT_SET_ASIDE.format(error=error), retry=False)
+        elif health is not DatabaseHealth.ABSENT:
+            return False
+        try:
+            merged_before = self._config_store.forget_two_way(account.id)
+        except OSError as error:
+            return _Refusal(f"Could not update the account's settings: {error}")
+        if not merged_before or reconcile:
+            # Never merged yet (or one-way), or this run is the confirmed merge.
+            return damaged
+        message = (
+            RECORD_DAMAGED_TWO_WAY.format(name=DATABASE_FILE_NAME)
+            if damaged
+            else RECORD_LOST
+        )
+        return _Refusal(message, reconciliation_required=True)
+
     def _claim(self, account: CloudAccount, config_dir: Path) -> Lock | _Refusal:
-        """Take the account's lock, unless another client works on it."""
-        conflict = self._conflict(account, config_dir)
-        if conflict is not None:
-            return _Refusal(conflict)
+        """Take the account's lock, unless another client works on it.
+
+        Other clients are looked for while holding the lock: one working on
+        the account's own settings then cannot belong to a living window of
+        this application. It was left running by one that ended
+        unexpectedly, and is asked to stop (D36).
+        """
         try:
             lock = try_lock(config_dir / LOCK_FILE_NAME)
         except OSError as error:
@@ -576,11 +806,25 @@ class OneDriveProvider(
             return _Refusal(
                 "This account is being synchronized by another CloudSync GUI window."
             )
+        conflict = self._conflict(account, config_dir)
+        if conflict is not None:
+            lock.release()
+            return _Refusal(conflict)
         return lock
 
     def stop_sync(self, account: CloudAccount) -> None:
         handle = self._processes.get(account.id)
         status = self.get_status(account)
+        if self._stop_supervising(account.id) and status.restart_pending:
+            # It was waiting to be started again: it no longer is.
+            self._book.set(
+                SyncStatus(
+                    account_id=account.id,
+                    last_sync_at=status.last_sync_at,
+                    last_transfers=status.last_transfers,
+                )
+            )
+            return
         if handle is None or not status.can_transition_to(SyncState.STOPPING):
             return
         self._book.set(status.transition_to(SyncState.STOPPING))
@@ -594,6 +838,8 @@ class OneDriveProvider(
             self._sign_in_lost.add(account_id)
         if is_resync_request(line.text):
             self._resync_requested.add(account_id)
+        if is_database_damaged(line.text):
+            self._database_damaged.add(account_id)
         if is_big_delete(line.text):
             self._stopped_at_limit.add(account_id)
         self._report_conflict(account_id, line.text)
@@ -616,6 +862,8 @@ class OneDriveProvider(
                 ),
             )
             self._book.set(status)
+        if status is not None:
+            status = self._follow_reachability(account_id, status, line.text)
         if event is None or status is None:
             return
 
@@ -625,6 +873,7 @@ class OneDriveProvider(
             if status.can_transition_to(SyncState.SYNCING):
                 self._book.set(status.transition_to(SyncState.SYNCING))
         elif event is OneDriveEvent.SYNC_COMPLETED:
+            self._restart_failures.pop(account_id, None)  # it works again
             self._in_cycle.discard(account_id)
             self._cancel_quiet_timer(account_id)
             if status.state is SyncState.SYNCING:
@@ -649,11 +898,8 @@ class OneDriveProvider(
         own = config_dir.resolve()
         for instance in instances:
             if instance.config_dir.resolve() == own:
-                return (
-                    f"Another OneDrive client (process {instance.pid}) is already "
-                    "using this account, perhaps one left running by an earlier "
-                    "session. Stop it before synchronizing."
-                )
+                self._terminate(instance.pid)
+                return LEFT_RUNNING.format(pid=instance.pid)
         folder = account.sync_target.local_path.resolve()
         for instance in instances:
             try:
@@ -729,17 +975,56 @@ class OneDriveProvider(
         if cancel is not None:
             cancel()
 
+    def _follow_reachability(
+        self, account_id: AccountId, status: SyncStatus, text: str
+    ) -> SyncStatus:
+        """Mark the account offline while the client cannot reach OneDrive,
+        and rate limited while Microsoft slows it down.
+
+        In ``--monitor`` the client keeps running and tries again itself,
+        so the account stays active; the mark goes once it says the
+        connection is back, or at the end of its next cycle.
+        """
+        if is_network_failure(text):
+            self._unreachable.add(account_id)
+            if status.state in _REPORTED_ONLINE_OR_NOT and not status.offline:
+                status = replace(status, offline=True)
+                self._book.set(status)
+        elif is_network_restored(text) and status.offline:
+            status = replace(status, offline=False)
+            self._book.set(status)
+        elif (
+            is_throttled(text)
+            and status.state in _REPORTED_ONLINE_OR_NOT
+            and not status.rate_limited
+        ):
+            # The client waits as long as Microsoft asks, then goes on; the
+            # mark goes at the end of the cycle.
+            status = replace(status, rate_limited=True)
+            self._book.set(status)
+        return status
+
     def _on_finished(self, account_id: AccountId, result: ProcessResult) -> None:
         self._processes.pop(account_id, None)
+        unreachable = account_id in self._unreachable
+        self._unreachable.discard(account_id)
         if self._on_progress is not None:
             self._on_progress(account_id, None)
         self._cancel_quiet_timer(account_id)
         self._in_cycle.discard(account_id)
+        reconciled_folder = self._reconciling.pop(account_id, None)
+        damaged = account_id in self._database_damaged
+        self._database_damaged.discard(account_id)
+        damage: _Damage | None = None
+        if damaged:
+            # The client asks for --resync, but even that cannot remove a
+            # damaged database: it is set aside instead, before the lock goes.
+            self._resync_requested.discard(account_id)
+            damage = self._set_aside_after_run(account_id, reconciled_folder)
         lock = self._locks.pop(account_id, None)
         if lock is not None:
             lock.release()
         status = self._book.get(account_id)
-        reconciled_folder = self._reconciling.pop(account_id, None)
         if reconciled_folder is not None and result.succeeded:
             # Only a complete run counts; a stopped one is confirmed again.
             try:
@@ -750,9 +1035,14 @@ class OneDriveProvider(
 
         stopped_at_limit = account_id in self._stopped_at_limit
         self._stopped_at_limit.discard(account_id)
+        # A monitor only ends when asked to: anything else is unexpected.
+        ended_unexpectedly = (
+            account_id in self._supervised
+            and result.exit_status is not ExitStatus.STOPPED
+        )
         if result.exit_status is ExitStatus.STOPPED or (
             # The refusal counts even if the client exited with 0.
-            result.succeeded and not stopped_at_limit
+            result.succeeded and not stopped_at_limit and not ended_unexpectedly
         ):
             # The process is gone either way; keep only the last sync time
             # and what the last cycle did (or the unfinished one, if stopped).
@@ -775,25 +1065,44 @@ class OneDriveProvider(
         reason = {
             ExitStatus.FAILED_TO_START: "The OneDrive client could not be started.",
             ExitStatus.CRASHED: "The OneDrive client stopped unexpectedly.",
+            ExitStatus.NORMAL: (
+                "The OneDrive client ended by itself."
+                if result.exit_code == 0
+                else f"The OneDrive client exited with code {result.exit_code}."
+            ),
         }.get(
             result.exit_status,
             f"The OneDrive client exited with code {result.exit_code}.",
         )
         message = f"{reason} {details}" if details else reason
         sign_in_required = account_id in self._sign_in_lost
+        offline = unreachable and not sign_in_required
         if sign_in_required:
             message = SIGN_IN_EXPIRED
+        elif offline:
+            message = OFFLINE
+        elif damage is not None:
+            message = damage.message
         elif account_id in self._resync_requested:
             message = RESYNC_REQUIRED
         elif stopped_at_limit:
             message = DELETION_LIMIT_REACHED
         deletion_limit_exceeded = stopped_at_limit and not sign_in_required
+        # Merging both sides again must be confirmed first.
+        reconciliation_required = (
+            damage is not None
+            and damage.reconciliation_required
+            and not sign_in_required
+            and not offline
+        )
         if status.is_active:
             self._book.set(
                 status.fail(
                     message,
                     sign_in_required=sign_in_required,
+                    reconciliation_required=reconciliation_required,
                     deletion_limit_exceeded=deletion_limit_exceeded,
+                    offline=offline,
                 )
             )
         else:
@@ -803,9 +1112,56 @@ class OneDriveProvider(
                     state=SyncState.ERROR,
                     error_message=message,
                     sign_in_required=sign_in_required,
+                    reconciliation_required=reconciliation_required,
                     deletion_limit_exceeded=deletion_limit_exceeded,
+                    offline=offline,
                 )
             )
+        if account_id in self._resync_requested or (
+            damage is not None and not damage.set_aside
+        ):
+            # Only a confirmed full comparison can follow, not a new start;
+            # or the damaged database is still in the way.
+            self._stop_supervising(account_id)
+        else:
+            self._plan_restart(account_id)
+
+    def _set_aside_after_run(
+        self, account_id: AccountId, reconciled_folder: Path | None
+    ) -> _Damage:
+        """Set aside the database the client said is damaged (D36).
+
+        A two-way account then has to confirm a merge again, unless it was
+        never merged: this run was that merge (``reconciled_folder``), or
+        the account is one-way, and the next run simply rebuilds it.
+        """
+        database = self._config_store.config_dir(account_id) / DATABASE_FILE_NAME
+        try:
+            set_aside(database)
+        except OSError as error:
+            _log.error("Could not set the OneDrive database aside: %s", error)
+            return _Damage(
+                RECORD_NOT_SET_ASIDE.format(error=error),
+                set_aside=False,
+                reconciliation_required=False,
+            )
+        try:
+            merged_before = self._config_store.forget_two_way(account_id)
+        except OSError as error:
+            _log.error("Could not forget the first two-way run: %s", error)
+            merged_before = True  # its marker stays; asking again is safer
+        if merged_before or reconciled_folder is not None:
+            return _Damage(
+                RECORD_DAMAGED_TWO_WAY.format(name=DATABASE_FILE_NAME),
+                set_aside=True,
+                reconciliation_required=True,
+            )
+        return _Damage(
+            RECORD_DAMAGED.format(name=DATABASE_FILE_NAME)
+            + " It is rebuilt by the next run.",
+            set_aside=True,
+            reconciliation_required=False,
+        )
 
     def _record_applied_rules(
         self, account_id: AccountId, result: ProcessResult

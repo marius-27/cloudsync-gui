@@ -1,6 +1,5 @@
 """OneDrive accounts synchronizing only some folders (D26, D28)."""
 
-import sqlite3
 from dataclasses import replace
 from pathlib import Path
 
@@ -20,12 +19,12 @@ from cloudsync_gui.infrastructure.processes import (
 )
 from cloudsync_gui.infrastructure.providers.onedrive import OneDriveCommandBuilder
 from cloudsync_gui.infrastructure.providers.onedrive.config import (
-    DATABASE_FILE_NAME,
     SYNC_LIST_FILE_NAME,
 )
 from cloudsync_gui.infrastructure.providers.onedrive.provider import (
     SELECTION_CHANGED,
 )
+from tests.onedrive_database import create_client_database
 from tests.unit.infrastructure.onedrive.test_provider import Harness
 
 OK = ProcessResult(exit_status=ExitStatus.NORMAL, exit_code=0)
@@ -41,6 +40,17 @@ def harness(tmp_path: Path) -> Harness:
     return harness
 
 
+@pytest.fixture
+def new_account(tmp_path: Path) -> Harness:
+    """Never synchronized: no database yet. One-way, so its first run needs
+    no confirmation (a two-way one with a database is ``harness``)."""
+    harness = Harness(tmp_path)
+    harness.sign_in(first_two_way_done=False)
+    target = replace(harness.account.sync_target, direction=SyncDirection.DOWNLOAD_ONLY)
+    harness.account = replace(harness.account, sync_target=target)
+    return harness
+
+
 def choose(harness: Harness, selection: SelectiveSync) -> None:
     target = replace(harness.account.sync_target, selection=selection)
     harness.account = replace(harness.account, sync_target=target)
@@ -48,8 +58,7 @@ def choose(harness: Harness, selection: SelectiveSync) -> None:
 
 def synced(harness: Harness) -> None:
     """The client has run before: it has a database."""
-    path = harness.store.config_dir(harness.account.id) / DATABASE_FILE_NAME
-    sqlite3.connect(path).close()
+    create_client_database(harness.store.config_dir(harness.account.id))
 
 
 def run(
@@ -60,8 +69,9 @@ def run(
 
 
 def test_a_new_account_starts_with_its_folders_without_a_resync(
-    harness: Harness,
+    new_account: Harness,
 ) -> None:
+    harness = new_account
     choose(harness, WORK)
     harness.provider.sync_now(harness.account)
     arguments = harness.runner.last.spec.arguments
@@ -127,9 +137,10 @@ def test_a_failed_comparison_is_asked_for_again(harness: Harness) -> None:
 
 
 def test_a_normal_run_stopped_still_counts_its_rules_as_applied(
-    harness: Harness,
+    new_account: Harness,
 ) -> None:
     """The client checks its rules when it starts: if it ran, it took them."""
+    harness = new_account
     choose(harness, WORK)
     run(harness, "start_sync", STOPPED)  # a new account's monitor, stopped
     synced(harness)
@@ -138,7 +149,8 @@ def test_a_normal_run_stopped_still_counts_its_rules_as_applied(
     assert harness.state() is not SyncState.ERROR
 
 
-def test_rules_the_client_refused_are_not_counted(harness: Harness) -> None:
+def test_rules_the_client_refused_are_not_counted(new_account: Harness) -> None:
+    harness = new_account
     choose(harness, WORK)
     harness.provider.sync_now(harness.account)
     harness.runner.last.emit(
@@ -181,8 +193,9 @@ def test_resync_is_only_built_on_request(tmp_path: Path) -> None:
 
 
 def test_rules_are_not_counted_when_the_client_asked_for_a_resync_and_was_stopped(
-    harness: Harness,
+    new_account: Harness,
 ) -> None:
+    harness = new_account
     choose(harness, WORK)
     harness.provider.start_sync(harness.account)
     harness.runner.last.emit(

@@ -150,6 +150,14 @@ class ReconciliationDialog(QDialog):
             self.tr("Start First Synchronization"),
             QDialogButtonBox.ButtonRole.AcceptRole,
         )
+        self.sign_in_button = self._buttons.addButton(
+            self.tr("Sign In…"), QDialogButtonBox.ButtonRole.ActionRole
+        )
+        self.sign_in_button.setAutoDefault(False)
+        self.sign_in_button.hide()
+        self.sign_in_button.clicked.connect(self._sign_in)
+        self._wants_sign_in = False
+        self._sign_in_required = False
         cancel = self._buttons.button(QDialogButtonBox.StandardButton.Cancel)
         cancel.setDefault(True)
         self.start_button.setAutoDefault(False)
@@ -170,6 +178,11 @@ class ReconciliationDialog(QDialog):
     def confirmed(self) -> bool:
         return self.understood.isChecked()
 
+    @property
+    def wants_sign_in(self) -> bool:
+        """The dialog was closed to sign in again first."""
+        return self._wants_sign_in
+
     def preview_started(self, cancel: Callable[[], None]) -> None:
         """A dry run is going; ``cancel`` stops it if the dialog closes."""
         self._cancel_preview = cancel
@@ -178,11 +191,18 @@ class ReconciliationDialog(QDialog):
         """Show what the first run would do, then allow starting it.
 
         If the dry run failed, the reason is shown; the user may still
-        start (the explanation above holds) or cancel.
+        start (the explanation above holds) or cancel. A sign-in that expired
+        is the exception: the run would fail the same way, so only signing
+        in again is offered.
         """
         self._cancel_preview = None
         self._preview_done = True
-        if isinstance(result, PreviewFailure):
+        if isinstance(result, PreviewFailure) and result.sign_in_required:
+            self._sign_in_required = True
+            self.preview_label.setText(escape(result.message))
+            self.sign_in_button.show()
+            self.sign_in_button.setDefault(True)
+        elif isinstance(result, PreviewFailure):
             self.preview_label.setText(
                 self.tr("What would change could not be checked: {reason}").format(
                     reason=escape(result.message)
@@ -219,7 +239,14 @@ class ReconciliationDialog(QDialog):
         self._cancel_preview = self._cancel_check = None
         super().done(result)
 
+    def _sign_in(self) -> None:
+        self._wants_sign_in = True
+        self.reject()
+
     def _update_start_button(self) -> None:
         self.start_button.setEnabled(
-            self._preview_done and self._compatibility_done and self.confirmed
+            self._preview_done
+            and self._compatibility_done
+            and self.confirmed
+            and not self._sign_in_required
         )

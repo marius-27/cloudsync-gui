@@ -10,6 +10,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
+from signal import Signals
 
 from PySide6.QtCore import QCoreApplication, QSignalBlocker, QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox, QSystemTrayIcon
@@ -87,6 +88,7 @@ from cloudsync_gui.infrastructure.locations import (
 from cloudsync_gui.infrastructure.logs import LOGGER_NAME, configure_logging
 from cloudsync_gui.infrastructure.logs.export import export_logs
 from cloudsync_gui.infrastructure.mounts import mount_point_of
+from cloudsync_gui.infrastructure.network import NetworkWatcher
 from cloudsync_gui.infrastructure.permissions import (
     InsecureLocationError,
     enforce_private_trees,
@@ -136,6 +138,7 @@ from cloudsync_gui.infrastructure.providers.onedrive import (
 from cloudsync_gui.infrastructure.providers.onedrive.provider import (
     STOP_GRACE_PERIOD,
 )
+from cloudsync_gui.infrastructure.termination import TerminationSignals
 from cloudsync_gui.infrastructure.timers import qt_schedule
 from cloudsync_gui.infrastructure.watching import WatchdogChangeMonitor
 from cloudsync_gui.presentation.application import configure_application
@@ -351,6 +354,8 @@ def main() -> int:
         max_parallel=MAX_PARALLEL_RUNS,
     )
     status_listeners.append(scheduler.on_status)
+    # A run that failed offline is retried as soon as the network is back.
+    NetworkWatcher(scheduler.on_network_available, app)
     # Remembers whether each folder had files at its last good run.
     empty_folders = EmptyFolderGuard(
         JsonFolderHistory(),
@@ -612,7 +617,8 @@ def main() -> int:
         )
         return session, ""
 
-    def sign_in(profile: AccountProfile, *, renew: bool = False) -> None:
+    def sign_in(profile: AccountProfile, *, renew: bool = False) -> bool:
+        """Sign the account in through the user; whether it worked."""
         name = profile.display_name
         prepared = authorization_for(profile, renew=renew)
         if isinstance(prepared, str):
@@ -623,7 +629,7 @@ def main() -> int:
                     "MainWindow", "Account '{name}' cannot be signed in: {reason}"
                 ).format(name=name, reason=prepared),
             )
-            return
+            return False
 
         session, placeholder = prepared
         result = window.sign_in(profile, session, response_placeholder=placeholder)
@@ -651,6 +657,7 @@ def main() -> int:
                 "unencrypted, readable only by you.",
             )
         window.statusBar().showMessage(message.format(name=name))
+        return result.signed_in
 
     def remove_account(profile: AccountProfile, revoke: bool) -> None:
         def revoked(result: RevocationResult) -> None:
@@ -907,8 +914,14 @@ def main() -> int:
         scheduler.disable(profile.id)
         sync.stop(profile.account)
 
+    quitting = False
+
     def quit_gracefully() -> None:
         """Stop every synchronization cleanly, then quit when all ended."""
+        nonlocal quitting
+        if quitting:
+            return
+        quitting = True
         scheduler.disable_all()
         stopping = sync.stop_all(list_accounts())
         window.statusBar().showMessage(
@@ -919,15 +932,29 @@ def main() -> int:
         def quit_when_done(_: SyncStatus | None = None) -> None:
             if not sync.active(stopping):
                 app.quit()
+                # Asked during a dialog shown before the event loop started:
+                # quit() ends only the loops already running, so the main
+                # one is ended again once it runs.
+                QTimer.singleShot(0, app.quit)
 
         status_listeners.append(quit_when_done)
+
+        def quit_anyway() -> None:
+            # exit(), not quit(): the window refuses to close while accounts
+            # are still active, and Qt 6 then cancels quit(). Whatever still
+            # runs is stopped by the process runner on aboutToQuit.
+            log.warning("Quitting although synchronization did not report its end")
+            app.exit(0)
+
         # Engines that ignore the request are killed after their grace
         # period; this is only the last resort if something never reports.
         longest_grace = max(STOP_GRACE_PERIOD, TWO_WAY_STOP_GRACE_PERIOD)
-        QTimer.singleShot(int((longest_grace + 5) * 1000), app.quit)
+        QTimer.singleShot(int((longest_grace + 5) * 1000), quit_anyway)
         quit_when_done()
 
     def start_automatically() -> None:
+        if quitting:
+            return
         try:
             profiles = accounts.list_all()
         except AccountStorageError:
@@ -1010,7 +1037,15 @@ def main() -> int:
             dialog.show_compatibility(CompatibilityFailure(str(error)))
         accepted = dialog.exec() == ReconciliationDialog.DialogCode.Accepted
         confirmed = dialog.confirmed
+        wants_sign_in = dialog.wants_sign_in
         dialog.deleteLater()
+        if wants_sign_in:
+            # The dry run found the sign-in expired: renew it, then ask again
+            # with a dry run that can answer.
+            if sign_in(profile, renew=True):
+                asked_to_reconcile.discard(profile.id)
+                offer_reconciliation(status)
+            return
         if not (accepted and confirmed):
             return
         try:
@@ -1186,6 +1221,23 @@ def main() -> int:
     window.start_sync_requested.connect(start_sync)
     window.stop_sync_requested.connect(stop_sync)
     window.quit_requested.connect(quit_gracefully)
+
+    def terminate(signum: int) -> None:
+        """The system asks the application to end: quit as the user would,
+        without asking (D36)."""
+        name = Signals(signum).name
+        if quitting:
+            # Hurrying would kill engines inside their grace period, which
+            # can leave a two-way run half done; SIGKILL remains for that.
+            log.warning("%s received again: already stopping cleanly", name)
+            return
+        log.info("%s received: quitting", name)
+        window.quit_without_asking()
+        quit_gracefully()
+
+    termination = TerminationSignals(parent=app)
+    termination.received.connect(terminate)
+    termination.install()
     window.direction_change_requested.connect(change_direction)
     window.interval_change_requested.connect(change_interval)
     window.deletion_limit_change_requested.connect(change_deletion_limit)

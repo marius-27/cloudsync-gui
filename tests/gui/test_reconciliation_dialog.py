@@ -243,3 +243,26 @@ def test_closing_stops_both_checks(qtbot: QtBot) -> None:
     dialog.compatibility_started(lambda: stopped.append("compatibility"))
     dialog.reject()
     assert stopped == ["preview", "compatibility"]
+
+
+def test_an_expired_sign_in_offers_only_signing_in(qtbot: QtBot) -> None:
+    dialog = open_dialog(qtbot)
+    assert dialog.sign_in_button.isHidden()
+    dialog.understood.setChecked(True)
+    dialog.show_preview(
+        PreviewFailure("The Google sign-in has expired <b>", sign_in_required=True)
+    )
+    assert not dialog.start_button.isEnabled()  # the run would fail the same way
+    assert not dialog.sign_in_button.isHidden()
+    assert "&lt;b&gt;" in dialog.preview_label.text()
+
+    dialog.sign_in_button.click()
+    assert dialog.wants_sign_in
+    assert dialog.result() == ReconciliationDialog.DialogCode.Rejected
+
+
+def test_other_failures_do_not_offer_signing_in(qtbot: QtBot) -> None:
+    dialog = open_dialog(qtbot)
+    dialog.show_preview(PreviewFailure("unreachable", offline=True))
+    assert dialog.sign_in_button.isHidden()
+    assert not dialog.wants_sign_in

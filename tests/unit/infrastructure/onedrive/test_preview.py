@@ -98,7 +98,9 @@ def test_problems_before_the_client_starts_are_reported_at_once(
 ) -> None:
     harness = Harness(tmp_path)  # not signed in
     results, _ = start(harness)
-    assert results == [PreviewFailure("This account is not signed in yet.")]
+    assert results == [
+        PreviewFailure("This account is not signed in yet.", sign_in_required=True)
+    ]
     assert harness.runner.runs == []
 
 

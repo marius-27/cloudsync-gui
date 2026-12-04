@@ -27,7 +27,8 @@ soon as that one ends. Runs the user starts are counted but never wait.
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
+from functools import partial
 from pathlib import Path
 
 from cloudsync_gui.application.errors import (
@@ -47,6 +48,14 @@ from cloudsync_gui.domain.models import (
 )
 
 _log = logging.getLogger(__name__)
+
+RATE_LIMITED_RETRY_SECONDS = 15 * 60
+"""The shortest wait after a run the service refused for a while (rate
+limit): it counts the requests of the last minutes, sometimes of the day."""
+
+NETWORK_SETTLE_SECONDS = 5
+"""Wait after the network comes back before retrying: name resolution and
+routes may need a moment after the connection itself."""
 
 type Cancel = Callable[[], None]
 type Schedule = Callable[[float, Callable[[], None]], Cancel]
@@ -76,6 +85,10 @@ class _Entry:
     """The last run needs the user (sign-in, reconciliation); no timer."""
     failures: int = 0
     """Runs in a row that failed or could not start; 0 after a success."""
+    offline: bool = False
+    """The last run failed because the service could not be reached."""
+    rate_limited: bool = False
+    """The last run failed because the service refused requests for a while."""
     watched_folder: Path | None = None
     """The folder whose local changes are being reported, if any."""
     last_change_at: datetime | None = None
@@ -284,6 +297,8 @@ class PeriodicScheduler:
         entry.running = False
         entry.run_ended_at = self._clock()
         entry.failures = entry.failures + 1 if status.state is SyncState.ERROR else 0
+        entry.offline = status.state is SyncState.ERROR and status.offline
+        entry.rate_limited = status.state is SyncState.ERROR and status.rate_limited
         if needs_the_user(status):
             # Retrying would only repeat the question; a successful run
             # (after the user signed in or confirmed) resumes the schedule.
@@ -303,6 +318,25 @@ class PeriodicScheduler:
                     self._clock(),
                 )
 
+    def on_network_available(self) -> None:
+        """The computer is online again: retry soon the runs it stopped.
+
+        Without this a retry would wait out its backoff (up to the policy's
+        longest delay) although the network is back. The failures in a row
+        are kept: if the service still cannot be reached, the waits go on
+        growing.
+        """
+        now = self._clock()
+        for account_id, entry in list(self._entries.items()):
+            if entry.running or entry.waiting_for_user or not entry.offline:
+                continue
+            _log.info("Network is back: retrying %s soon", account_id)
+            self._cancel_timer(entry)
+            entry.next_run_at = now + timedelta(seconds=NETWORK_SETTLE_SECONDS)
+            entry.cancel = self._schedule(
+                NETWORK_SETTLE_SECONDS, partial(self._fire, account_id)
+            )
+
     def _plan(self, account_id: AccountId, entry: _Entry) -> None:
         account = self._accounts(account_id)
         if account is None:
@@ -315,6 +349,10 @@ class PeriodicScheduler:
         due = SchedulePolicy.for_account(account).next_run(
             now=now, last_run_at=now, failures=entry.failures
         )
+        if entry.rate_limited:
+            # Asking again soon only prolongs the limit; even an interval
+            # shorter than this waits.
+            due = max(due, now + timedelta(seconds=RATE_LIMITED_RETRY_SECONDS))
         if entry.failures:
             _log.info(
                 "%s failed %d time(s) in a row; trying again in %d s",

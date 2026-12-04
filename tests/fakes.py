@@ -77,6 +77,10 @@ class FakeProvider(CloudProvider):
     def get_status(self, account: CloudAccount) -> SyncStatus:
         return self._statuses.get(account.id, SyncStatus(account_id=account.id))
 
+    def set_status(self, status: SyncStatus) -> None:
+        """As if the engine had reported ``status``."""
+        self._statuses[status.account_id] = status
+
 
 class FakeReconcilingProvider(FakeProvider, ReconcilingProvider):
     """A fake provider whose two-way runs start with a reconciliation."""

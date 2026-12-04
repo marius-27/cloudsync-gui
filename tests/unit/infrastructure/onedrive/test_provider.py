@@ -33,6 +33,7 @@ from cloudsync_gui.infrastructure.providers.onedrive.instances import (
     OneDriveInstance,
 )
 from tests.fakes import FakeProcessRunner, FakeScheduler
+from tests.onedrive_database import create_client_database
 
 EXECUTABLE = Path("/usr/bin/onedrive")
 INSTALLED = ClientDetection(
@@ -69,6 +70,8 @@ class Harness:
         self.scheduler = FakeScheduler()
         self.store = OneDriveConfigStore(root / "config")
         self.changes: list[SyncStatus] = []
+        self.stopped: list[int] = []
+        """Processes the provider asked to stop (never real ones)."""
         times: Iterator[datetime] = (START + timedelta(minutes=i) for i in range(100))
         self.provider = OneDriveProvider(
             self.runner,
@@ -79,6 +82,7 @@ class Harness:
             protected_folders=(root / "private",),
             schedule=self.scheduler,
             find_instances=lambda: self.instances,
+            terminate=self.stopped.append,
         )
         self.instances: list[OneDriveInstance] = []
         self.account = CloudAccount(
@@ -97,6 +101,8 @@ class Harness:
         directory.mkdir(parents=True, exist_ok=True)
         (directory / TOKEN_FILE_NAME).write_text("token")
         if first_two_way_done:
+            # That run left the client's database behind.
+            create_client_database(directory)
             self.store.mark_two_way_ready(
                 self.account.id, self.account.sync_target.local_path
             )
@@ -240,21 +246,23 @@ class TestStopAndExit:
         assert harness.state() is SyncState.STOPPED
 
     def test_client_error_is_explained(self, harness: Harness) -> None:
-        harness.provider.start_sync(harness.account)
+        harness.provider.sync_now(harness.account)
         run = harness.runner.last
-        run.emit("ERROR: Invalid refresh token", OutputStream.STDERR)
+        run.emit("ERROR: The local file system returned an error", OutputStream.STDERR)
         run.finish(
             ProcessResult(
                 exit_status=ExitStatus.NORMAL,
                 exit_code=1,
-                error_output=("ERROR: Invalid refresh token",),
+                error_output=("ERROR: The local file system returned an error",),
             )
         )
 
         assert harness.state() is SyncState.ERROR
         assert harness.status().error_message == (
-            "The OneDrive client exited with code 1. ERROR: Invalid refresh token"
+            "The OneDrive client exited with code 1. "
+            "ERROR: The local file system returned an error"
         )
+        assert not harness.status().restart_pending  # a single run is not kept up
 
     @pytest.mark.parametrize(
         ("exit_status", "reason"),

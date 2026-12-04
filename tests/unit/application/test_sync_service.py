@@ -19,6 +19,7 @@ from cloudsync_gui.domain.models import (
     EngineInfo,
     ProviderType,
     SyncState,
+    SyncStatus,
 )
 from tests.fakes import FakeProvider
 
@@ -229,3 +230,50 @@ def test_active_and_stop_all(
     assert onedrive.calls[-1] == ("stop", onedrive_account.id)
     assert service.active([running, idle]) == []
     assert service.stop_all([running, idle]) == []
+
+
+def waiting_for_restart(account: CloudAccount) -> SyncStatus:
+    """A continuous engine that ended unexpectedly, to be started again."""
+    failed = SyncStatus(account_id=account.id, state=SyncState.STARTING).fail(
+        "The OneDrive client stopped unexpectedly."
+    )
+    return replace(failed, restart_pending=True)
+
+
+def test_stop_cancels_a_pending_restart(
+    service: SyncService, onedrive: FakeProvider, onedrive_account: CloudAccount
+) -> None:
+    onedrive.set_status(waiting_for_restart(onedrive_account))
+    service.stop(onedrive_account)
+    assert onedrive.calls == [("stop", onedrive_account.id)]
+
+
+def test_stop_leaves_an_ordinary_error_alone(
+    service: SyncService, onedrive: FakeProvider, onedrive_account: CloudAccount
+) -> None:
+    onedrive.set_status(
+        SyncStatus(account_id=onedrive_account.id, state=SyncState.STARTING).fail("x")
+    )
+    service.stop(onedrive_account)
+    assert onedrive.calls == []
+
+
+def test_stop_all_cancels_pending_restarts_without_waiting_for_them(
+    service: SyncService,
+    onedrive: FakeProvider,
+    google_drive: FakeProvider,
+    onedrive_account: CloudAccount,
+    google_account: CloudAccount,
+) -> None:
+    now = datetime(2026, 12, 2, tzinfo=UTC)
+    waiting = AccountProfile(account=onedrive_account, created_at=now)
+    running = AccountProfile(account=google_account, created_at=now)
+    onedrive.set_status(waiting_for_restart(onedrive_account))
+    google_drive.set_status(
+        SyncStatus(account_id=google_account.id, state=SyncState.SYNCING)
+    )
+
+    # Quitting waits only for engines that run; the restart is cancelled.
+    assert service.stop_all([waiting, running]) == [running]
+    assert onedrive.calls == [("stop", onedrive_account.id)]
+    assert google_drive.calls[-1] == ("stop", google_account.id)

@@ -17,6 +17,10 @@ from cloudsync_gui.domain.models import (
 class DesktopNotifications(QObject):
     """Notify once per problem; avoid routine empty-sync notifications.
 
+    A run that failed because the service could not be reached, or refused
+    requests for a while, is not notified: it is tried again by itself, and
+    the card and the tray show it.
+
     Preferences only decide what is shown: problems are still tracked while
     their kind is turned off, so turning it back on does not replay them.
     """
@@ -64,6 +68,9 @@ class DesktopNotifications(QObject):
             )
             if self._errors.get(status.account_id) != error:
                 self._errors[status.account_id] = error
+                if status.offline or status.rate_limited:
+                    # Retried by itself; the card and the tray show it.
+                    return
                 if status.sign_in_required:
                     message = self.tr("Sign in again to continue synchronization.")
                 elif status.reconciliation_required:

@@ -98,6 +98,48 @@ def is_authentication_failure(text: str) -> bool:
     return any(marker in text for marker in _AUTHENTICATION_MARKERS)
 
 
+_NETWORK_MARKERS = (
+    "Unable to reach the Microsoft OneDrive API service",
+    "Cannot connect to the Microsoft OneDrive Service",
+    "Microsoft OneDrive service is not reachable",
+    "Internet connectivity to Microsoft OneDrive service has been interrupted",
+)
+"""Client v2.5.12 messages for an unreachable service (main.d, onedrive.d).
+``--sync`` started with the network cut off printed the first two and
+exited with 1; ``--monitor`` prints the others and keeps trying itself."""
+
+_NETWORK_RESTORED = (
+    "Internet connectivity to Microsoft OneDrive service has been restored"
+)
+
+
+def is_network_failure(text: str) -> bool:
+    """Whether a client log line says OneDrive could not be reached."""
+    return any(marker in text for marker in _NETWORK_MARKERS)
+
+
+def is_network_restored(text: str) -> bool:
+    """Whether the client says it reaches OneDrive again (``--monitor``)."""
+    return _NETWORK_RESTORED in text
+
+
+_THROTTLED_MARKERS = (
+    "Handling a Microsoft Graph API HTTP 429 Response Code (Too Many Requests)",
+    "when attempting to query the Microsoft Graph API Service - retrying "
+    "applicable request in 30 seconds",
+)
+"""Client v2.5.12 messages (onedrive.d) when Microsoft refuses requests for
+a while: HTTP 429 (printed with ``--verbose`` only, which the application
+uses), and 500/502/503/504, retried after 30 s. The client waits for as long
+as Microsoft asks (``Retry-After``) and tries again for about a year, so a
+run is slowed down, never stopped, by it."""
+
+
+def is_throttled(text: str) -> bool:
+    """Whether a client log line says Microsoft is slowing it down."""
+    return any(marker in text for marker in _THROTTLED_MARKERS)
+
+
 _RESYNC_MARKERS = ("--resync is required", "--resync is needed")
 """The client v2.5.12 asks for a full resynchronization with messages such as
 "An application configuration change has been detected where a --resync is
@@ -108,6 +150,25 @@ mere check ("checking if --resync needed") is not a request."""
 def is_resync_request(text: str) -> bool:
     """Whether a log line says the client refuses to go on without --resync."""
     return any(marker in text for marker in _RESYNC_MARKERS)
+
+
+_DATABASE_DAMAGED_MARKERS = (
+    "The database file appears to be corrupt",
+    "does not appear to be a valid SQLite database",
+    "The local item database schema does not match",
+    "database disk image is malformed",
+    "file is not a database",
+)
+"""Client v2.5.12 (``src/itemdb.d``) when its database cannot be used: on
+opening it (SQLite error 11 or 26, or a table not laid out as this version
+expects), and SQLite's own words when a statement later meets the damage
+("A database statement execution error occurred: database disk image is
+malformed"). Errors such as a full disk are not damage."""
+
+
+def is_database_damaged(text: str) -> bool:
+    """Whether a log line says the client's database is damaged."""
+    return any(marker in text for marker in _DATABASE_DAMAGED_MARKERS)
 
 
 _BIG_DELETE_MARKER = "An attempt to remove a large volume of data from OneDrive"

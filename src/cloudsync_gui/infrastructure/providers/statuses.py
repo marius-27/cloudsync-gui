@@ -66,3 +66,30 @@ class StatusBook:
                 deletion_limit_exceeded=deletion_limit_exceeded,
             )
         )
+
+
+class DryRunProblems:
+    """Passes a dry run's lines on, noting why it could fail.
+
+    The result keeps only the last lines, so a sign-in refused or a service
+    out of reach early in the run is noted as the lines go by.
+    """
+
+    def __init__(
+        self,
+        feed: Callable[[str], object],
+        is_authentication_failure: Callable[[str], bool],
+        is_network_failure: Callable[[str], bool],
+    ) -> None:
+        self._feed = feed
+        self._is_authentication_failure = is_authentication_failure
+        self._is_network_failure = is_network_failure
+        self.sign_in_lost = False
+        self.offline = False
+
+    def feed(self, text: str) -> None:
+        self._feed(text)
+        if self._is_authentication_failure(text):
+            self.sign_in_lost = True
+        elif self._is_network_failure(text):
+            self.offline = True
