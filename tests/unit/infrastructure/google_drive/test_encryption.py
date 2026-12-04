@@ -242,17 +242,17 @@ def test_password_reaches_rclone_only_through_the_environment(
 
 # --- against the real rclone, when it is installed -----------------------------
 
-needs_rclone = pytest.mark.skipif(
-    shutil.which("rclone") is None, reason="rclone missing"
-)
+RCLONE = shutil.which("rclone")
+needs_rclone = pytest.mark.skipif(RCLONE is None, reason="rclone missing")
 
 
 def run_rclone(tmp_path: Path, store: RcloneConfigStore, *arguments: str) -> str:
     files = store.files(ACCOUNT)
     assert files.config_password is not None
+    assert RCLONE is not None
     result = subprocess.run(
         [
-            "rclone",
+            RCLONE,  # by its full path: the PATH given below is cut down
             "--config",
             str(files.config_file),
             "--cache-dir",
