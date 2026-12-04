@@ -58,3 +58,16 @@ same settings and workload when comparing runs; do not compare this RSS
 directly with measurements made by a different method. The tool does not
 include the sampler process itself. It preserves an existing output file; a
 failed launch or interruption can leave an empty or incomplete new file.
+
+## Verify a downloaded payload
+
+Use the original manifest to check an independently downloaded `data/` folder:
+
+```sh
+uv run python -m benchmarks.verify /path/to/original/manifest.json /path/to/downloaded/data
+```
+
+The command reports missing, extra, changed and unsafe symbolic-link entries;
+it reads files and does not change them. The [OneDrive procedure](onedrive.md)
+describes a future real upload/download run. No cloud benchmark results have
+been collected yet.
