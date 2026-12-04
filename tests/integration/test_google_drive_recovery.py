@@ -5,6 +5,8 @@ remote is a local folder playing the part of Google Drive.
 """
 
 import json
+import os
+import signal
 from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication
@@ -110,3 +112,53 @@ def test_a_stopped_run_leaves_a_safe_state(
         wait_until(lambda: not setup.status().is_active, timeout_ms=20_000)
         assert setup.status().state is SyncState.STOPPED
     assert (setup.remote / "big.bin").stat().st_size == 8 * 1024 * 1024
+
+
+def rclone_working_on(folder: Path) -> int:
+    """The process id of the rclone transferring into ``folder``."""
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            arguments = (entry / "cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if b"bisync" in arguments and str(folder).encode() in arguments:
+            return int(entry.name)
+    raise AssertionError(f"No rclone works on {folder}")
+
+
+def test_a_download_cut_short_by_a_kill_is_never_uploaded(
+    qapp: QCoreApplication, tmp_path: Path
+) -> None:
+    """Checked with rclone v1.76.0, without the provider's cleanup: killed
+    while downloading, bisync leaves ``big.bin.<8 hex>.partial`` locally; if
+    the file is then deleted online, the next run uploads that half file to
+    Drive under its odd name, and it stays on both sides (D36)."""
+    setup = reconciled(tmp_path)
+    (setup.remote / "big.bin").write_bytes(b"x" * (8 * 1024 * 1024))
+    setup.extra.write_text("--bwlimit 512k")
+
+    setup.provider.sync_now(setup.account)
+    wait_until(lambda: any(setup.local.glob("big.bin.*.partial")), timeout_ms=20_000)
+    os.kill(rclone_working_on(setup.local), signal.SIGKILL)  # as the system would
+    wait_until(lambda: not setup.status().is_active, timeout_ms=20_000)
+    (partial,) = setup.local.glob("big.bin.*.partial")  # rclone left it
+
+    (setup.remote / "big.bin").unlink()  # meanwhile, deleted online
+    setup.extra.unlink()
+    setup.run()
+
+    status = setup.status()
+    assert status.state is SyncState.STOPPED, status.error_message
+    assert not any(setup.remote.glob("*.partial")), "half a file uploaded"
+    assert not any(setup.local.glob("*.partial"))
+    (kept,) = setup.backups.rglob(partial.name)  # moved, never deleted
+    assert 0 < kept.stat().st_size < 8 * 1024 * 1024
+    assert "unfinished download" in (status.warning_message or "")
+    # Nothing else changed: the next run has nothing to do.
+    setup.run()
+    assert setup.status().state is SyncState.STOPPED
+    assert sorted(p.name for p in setup.remote.iterdir()) == sorted(
+        p.name for p in setup.local.iterdir()
+    )

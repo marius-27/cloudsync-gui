@@ -107,6 +107,13 @@ from cloudsync_gui.infrastructure.providers.google_drive.filters import (
 from cloudsync_gui.infrastructure.providers.google_drive.instances import (
     transfers_using,
 )
+from cloudsync_gui.infrastructure.providers.google_drive.interruptions import (
+    ended_by_itself,
+    interrupted_run,
+    mark_run_ended,
+    mark_run_started,
+    set_aside_partials,
+)
 from cloudsync_gui.infrastructure.providers.google_drive.output import (
     AccessFailure,
     BisyncConflictReader,
@@ -337,6 +344,8 @@ class _Plan:
     side: the first run, or the first one since the check was introduced."""
     filters: str | None = None
     """The signature of the run's filter rules (D29); None: no filters."""
+    account_id: AccountId | None = None
+    local_folder: Path | None = None
 
 
 @dataclass(slots=True)
@@ -366,6 +375,10 @@ class _Run:
     carries_check_file: bool = False
     unexportable_type: str | None = None
     duplicate_path: str | None = None
+    set_aside: str | None = None
+    """Unfinished downloads of an earlier, interrupted run moved away."""
+    state_dir: Path | None = None
+    """The account's configuration directory, where the run is noted."""
     transfers: TransferReader = field(default_factory=lambda: TransferReader(None))
     progress: ProgressReader = field(default_factory=ProgressReader)
     """What the run carried and deleted (stage 16)."""
@@ -431,6 +444,8 @@ class GoogleDriveProvider(
         self._stop_grace_period = stop_grace_period
         self._two_way_stop_grace_period = two_way_stop_grace_period
         self._runs: dict[AccountId, _Run] = {}
+        self._set_aside: dict[AccountId, str] = {}
+        """What was set aside before each account's next run (D36)."""
 
     @property
     def provider_type(self) -> ProviderType:
@@ -583,6 +598,13 @@ class GoogleDriveProvider(
                     account, _Refusal(f"Could not create the check file: {error}")
                 )
                 return
+        try:
+            # Removed when rclone ends by itself; left by one that is killed.
+            mark_run_started(
+                prepared.files.config_file.parent, account.sync_target.local_path
+            )
+        except OSError as error:
+            _log.warning("Could not note the run in progress: %s", error)
         operation = prepared.operation
         _log.info("Starting the Google Drive %s for %s", operation.name, account.id)
         self._book.set(self.get_status(account).transition_to(SyncState.SYNCING))
@@ -601,6 +623,8 @@ class GoogleDriveProvider(
             prepared.sign_in,
             filters=prepared.filters,
             carries_check_file=prepared.carries_check_file,
+            set_aside=self._set_aside.pop(account.id, None),
+            state_dir=prepared.files.config_file.parent,
             transfers=TransferReader(
                 {DOWNLOAD: "local", UPLOAD: "online"}.get(operation)
             ),
@@ -805,6 +829,8 @@ class GoogleDriveProvider(
             sign_in=sign_in,
             carries_check_file=carries_check_file,
             filters=signature,
+            account_id=account.id,
+            local_folder=local_folder,
         )
 
     def _claim(self, prepared: _Plan) -> Lock | _Refusal:
@@ -850,7 +876,47 @@ class GoogleDriveProvider(
                 remove_stale_locks(workdir)
             except OSError as error:
                 _log.warning("Could not remove a stale bisync lock: %s", error)
+        if processes is not None:
+            # Likewise, no rclone writes into the folder now.
+            refusal = self._clear_interrupted_run(prepared)
+            if refusal is not None:
+                lock.release()
+                return refusal
         return lock
+
+    def _clear_interrupted_run(self, prepared: _Plan) -> _Refusal | None:
+        """Set aside the unfinished downloads of a run that was killed (D36).
+
+        Only the account's own folder is searched, and only after a run of
+        the account did not end by itself.
+        """
+        state_dir = prepared.files.config_file.parent
+        interrupted = interrupted_run(state_dir)
+        folder = prepared.local_folder
+        if interrupted is None or folder is None or prepared.account_id is None:
+            return None
+        if interrupted.local_folder in (None, folder) and folder.is_dir():
+            backup_dir = new_backup_dir(
+                self._backup_root, prepared.account_id, self._clock()
+            )
+            try:
+                moved = set_aside_partials(folder, backup_dir)
+            except OSError as error:
+                _log.error("Could not set aside unfinished downloads: %s", error)
+                return _Refusal(
+                    "An interrupted run left unfinished downloads in the folder, "
+                    f"and they could not be moved away: {error}"
+                )
+            if moved:
+                self._set_aside[prepared.account_id] = (
+                    f"An interrupted run had left {len(moved)} unfinished "
+                    f"download(s) in the folder; they were moved to {backup_dir}."
+                )
+        try:
+            mark_run_ended(state_dir)
+        except OSError as error:
+            _log.warning("Could not clear the note of the interrupted run: %s", error)
+        return None
 
     def _on_output(self, account_id: AccountId, line: OutputLine) -> None:
         """Remember what the run reports: only its last lines reach the end."""
@@ -888,6 +954,11 @@ class GoogleDriveProvider(
     def _on_finished(self, account_id: AccountId, result: ProcessResult) -> None:
         run = self._runs.pop(account_id, None)
         if run is not None:
+            if run.state_dir is not None and ended_by_itself(result):
+                try:
+                    mark_run_ended(run.state_dir)
+                except OSError as error:
+                    _log.warning("Could not clear the note of the run: %s", error)
             run.lock.release()
             # Whatever the outcome: the versions may already be renamed.
             self._report_conflicts(account_id, run)
@@ -939,6 +1010,8 @@ class GoogleDriveProvider(
                 except OSError as error:
                     _log.error("Could not record the check file: %s", error)
             warnings: list[str] = []
+            if run is not None and run.set_aside is not None:
+                warnings.append(run.set_aside)
             if run is not None and run.rate_limited:
                 warnings.append(SLOWED_DOWN)
             if run is not None and run.unexportable_type:
