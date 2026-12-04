@@ -29,7 +29,8 @@ clients; record the actual system, filesystem, network, engines and versions.
 
 Use a dedicated test account and a separate remote folder for each run. These
 inputs do not perform synchronization, introduce conflicts, rename or delete
-files, simulate network interruptions or establish performance results; those scenarios need separate controlled procedures.
+files, simulate network interruptions or establish performance results; those
+scenarios need separate controlled procedures.
 
 ## Resource sampling
 
@@ -80,3 +81,6 @@ The [simultaneous-transfer procedure](simultaneous.md) describes how to measure
 both providers together once dedicated test accounts are available. Its local
 integration test uses a simulated OneDrive client and local rclone, not cloud
 services.
+
+The [benchmark methodology](methodology.md) defines measurement boundaries,
+controls, repetition and reporting. It does not contain measured results.
