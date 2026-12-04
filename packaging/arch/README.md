@@ -15,3 +15,8 @@ The source checksum is skipped because the archive is generated locally; use a
 fixed, verified checksum and a public source URL when preparing a release.
 Update `pkgver` in the PKGBUILD when the project version changes. OneDrive and
 rclone are optional: install the backend for each service you intend to use.
+
+After installation, run `cloudsync-gui-check-dependencies` to report the
+availability and compatibility of both backends. Its exit status is nonzero
+if either backend is unavailable; only the backend for the service you use
+is required.

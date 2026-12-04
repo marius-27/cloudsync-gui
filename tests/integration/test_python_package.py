@@ -125,7 +125,8 @@ def test_the_wheel_installs_the_launch_command(built: Built) -> None:
     )
 
     assert dict(entry_points["console_scripts"]) == {
-        "cloudsync-gui": "cloudsync_gui.main:main"
+        "cloudsync-gui": "cloudsync_gui.main:main",
+        "cloudsync-gui-check-dependencies": "cloudsync_gui.dependency_check:main",
     }
 
 

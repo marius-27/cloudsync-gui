@@ -35,6 +35,7 @@ Issues = "https://github.com/marius-27/cloudsync-gui/issues"
 
 [project.scripts]
 cloudsync-gui = "cloudsync_gui.main:main"
+cloudsync-gui-check-dependencies = "cloudsync_gui.dependency_check:main"
 
 [build-system]
 requires = ["uv_build>=0.13.9,<0.14.0"]
