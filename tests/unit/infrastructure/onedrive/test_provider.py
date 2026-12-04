@@ -33,6 +33,7 @@ from cloudsync_gui.infrastructure.providers.onedrive.instances import (
     OneDriveInstance,
 )
 from tests.fakes import FakeProcessRunner, FakeScheduler
+from tests.onedrive_database import create_client_database
 
 EXECUTABLE = Path("/usr/bin/onedrive")
 INSTALLED = ClientDetection(
@@ -100,6 +101,8 @@ class Harness:
         directory.mkdir(parents=True, exist_ok=True)
         (directory / TOKEN_FILE_NAME).write_text("token")
         if first_two_way_done:
+            # That run left the client's database behind.
+            create_client_database(directory)
             self.store.mark_two_way_ready(
                 self.account.id, self.account.sync_target.local_path
             )

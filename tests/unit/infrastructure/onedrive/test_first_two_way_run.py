@@ -12,6 +12,7 @@ from cloudsync_gui.infrastructure.providers.onedrive.config import (
     OneDriveConfig,
     OneDriveConfigStore,
 )
+from tests.onedrive_database import create_client_database
 from tests.unit.infrastructure.onedrive.test_provider import Harness
 
 SUCCEEDED = ProcessResult(exit_status=ExitStatus.NORMAL, exit_code=0)
@@ -48,6 +49,8 @@ def test_the_confirmed_run_synchronizes_once(harness: Harness) -> None:
     assert "--monitor" not in arguments
     assert "--resync" not in arguments
 
+    # The client keeps its record of what it synchronized.
+    create_client_database(harness.store.config_dir(harness.account.id))
     harness.runner.last.finish(SUCCEEDED)
     assert harness.state() is SyncState.STOPPED
     harness.provider.start_sync(harness.account)  # the monitor may follow

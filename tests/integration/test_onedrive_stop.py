@@ -23,6 +23,7 @@ from cloudsync_gui.infrastructure.providers.onedrive import (
     OneDriveProvider,
 )
 from tests.integration.test_qt_process_runner import wait_until
+from tests.onedrive_database import create_client_database
 
 CLEAN = f"""#!{sys.executable}
 import signal, sys, time
@@ -75,6 +76,7 @@ def test_stop_ends_in_stopped_either_way(
     confdir.mkdir(parents=True)
     (confdir / TOKEN_FILE_NAME).write_text("token")
     # Past the confirmed first two-way run (tested on its own elsewhere).
+    create_client_database(store.config_dir(account.id))
     store.mark_two_way_ready(account.id, account.sync_target.local_path)
 
     try:

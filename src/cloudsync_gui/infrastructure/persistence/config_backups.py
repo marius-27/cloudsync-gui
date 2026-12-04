@@ -14,7 +14,8 @@ Sign-in tokens are left out on purpose: the OneDrive ``refresh_token`` and
 an unencrypted ``rclone.conf`` hold them in plain text, and a copy of a
 secret is one more place it can leak from. After a restore the user signs
 in again where needed. The OneDrive client's ``items.sqlite3`` is left out
-too: the client rebuilds it by scanning.
+too: the client rebuilds it by scanning. Where it is missing, a two-way
+account's next run merges both sides again, so it is confirmed first (D36).
 
 Backups live in ``$XDG_STATE_HOME/cloudsync-gui/config-backups``, one
 directory per backup (0700, files 0600), and only the newest

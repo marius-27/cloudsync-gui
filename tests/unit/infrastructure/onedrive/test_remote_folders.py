@@ -12,35 +12,7 @@ from cloudsync_gui.infrastructure.providers.onedrive.remote_folders import (
     NOT_SYNCHRONIZED_YET,
     list_known_folders,
 )
-
-# Verbatim from the client v2.5.12 (src/itemdb.d), which creates it.
-ITEM_TABLE = """CREATE TABLE item (
-    driveId          TEXT NOT NULL,
-    id               TEXT NOT NULL,
-    name             TEXT NOT NULL,
-    remoteName       TEXT,
-    type             TEXT NOT NULL,
-    eTag             TEXT,
-    cTag             TEXT,
-    mtime            TEXT NOT NULL,
-    parentId         TEXT,
-    quickXorHash     TEXT,
-    sha256Hash       TEXT,
-    remoteDriveId    TEXT,
-    remoteParentId   TEXT,
-    remoteId         TEXT,
-    remoteType       TEXT,
-    deltaLink        TEXT,
-    syncStatus       TEXT,
-    size             TEXT,
-    relocDriveId     TEXT,
-    relocParentId    TEXT,
-    PRIMARY KEY (driveId, id),
-    FOREIGN KEY (driveId, parentId)
-    REFERENCES item (driveId, id)
-    ON DELETE CASCADE
-    ON UPDATE RESTRICT
-)"""
+from tests.onedrive_database import ITEM_TABLE
 
 DRIVE = "d1"
 SHARED_DRIVE = "d2"

@@ -152,6 +152,25 @@ def is_resync_request(text: str) -> bool:
     return any(marker in text for marker in _RESYNC_MARKERS)
 
 
+_DATABASE_DAMAGED_MARKERS = (
+    "The database file appears to be corrupt",
+    "does not appear to be a valid SQLite database",
+    "The local item database schema does not match",
+    "database disk image is malformed",
+    "file is not a database",
+)
+"""Client v2.5.12 (``src/itemdb.d``) when its database cannot be used: on
+opening it (SQLite error 11 or 26, or a table not laid out as this version
+expects), and SQLite's own words when a statement later meets the damage
+("A database statement execution error occurred: database disk image is
+malformed"). Errors such as a full disk are not damage."""
+
+
+def is_database_damaged(text: str) -> bool:
+    """Whether a log line says the client's database is damaged."""
+    return any(marker in text for marker in _DATABASE_DAMAGED_MARKERS)
+
+
 _BIG_DELETE_MARKER = "An attempt to remove a large volume of data from OneDrive"
 """Client v2.5.12 (checked in the binary): "ERROR: An attempt to remove a
 large volume of data from OneDrive has been detected. Exiting client to

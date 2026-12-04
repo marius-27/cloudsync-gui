@@ -79,6 +79,11 @@ if "--auth-files" in arguments:
     sys.exit(0)
 assert "--monitor" in arguments or "--sync" in arguments
 assert os.path.exists(os.path.join(confdir, "refresh_token"))
+# Like the client, which creates its database on its first run.
+import sqlite3
+database = sqlite3.connect(os.path.join(confdir, "items.sqlite3"))
+database.execute("CREATE TABLE IF NOT EXISTS item (driveId TEXT, id TEXT)")
+database.close()
 print("Starting a sync with Microsoft OneDrive", flush=True)
 print("Sync with Microsoft OneDrive is complete", flush=True)
 if "--monitor" in arguments:

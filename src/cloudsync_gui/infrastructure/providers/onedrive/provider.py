@@ -63,6 +63,12 @@ from cloudsync_gui.infrastructure.providers.onedrive.config import (
     OneDriveConfig,
     OneDriveConfigStore,
 )
+from cloudsync_gui.infrastructure.providers.onedrive.database import (
+    DAMAGED_SUFFIX,
+    DatabaseHealth,
+    check_database,
+    set_aside,
+)
 from cloudsync_gui.infrastructure.providers.onedrive.detection import (
     ClientDetection,
     detect_onedrive_client,
@@ -83,6 +89,7 @@ from cloudsync_gui.infrastructure.providers.onedrive.output import (
     free_space,
     is_authentication_failure,
     is_big_delete,
+    is_database_damaged,
     is_network_failure,
     is_network_restored,
     is_resync_request,
@@ -136,6 +143,35 @@ SELECTION_CHANGED = (
     "stay on this computer and are no longer synchronized."
 )
 
+RECORD_LOST = (
+    "The OneDrive client's record of what was already synchronized for this "
+    "account is missing. Without it, a two-way synchronization merges this "
+    "computer's folder with OneDrive again, as the first one did: files "
+    "deleted on one side since then come back. It starts only once you have "
+    "confirmed it."
+)
+
+RECORD_DAMAGED = (
+    "The OneDrive client's record of what was already synchronized for this "
+    "account was damaged. It was set aside as {name}"
+    + DAMAGED_SUFFIX
+    + ", and nothing was deleted."
+)
+
+RECORD_DAMAGED_TWO_WAY = (
+    RECORD_DAMAGED
+    + " The next two-way synchronization merges this computer's folder with "
+    "OneDrive again, as the first one did: files deleted on one side since "
+    "then come back. It starts only once you have confirmed it."
+)
+
+RECORD_REBUILT = RECORD_DAMAGED + " This run rebuilds it."
+
+RECORD_NOT_SET_ASIDE = (
+    "The OneDrive client's record of what was already synchronized for this "
+    "account is damaged, and could not be set aside: {error}"
+)
+
 DELETION_LIMIT_REACHED = (
     "OneDrive stopped without deleting anything online: a folder removed from "
     "this computer holds more items than this account's deletion limit, and "
@@ -186,6 +222,8 @@ class _Refusal:
     message: str
     sign_in_required: bool = False
     reconciliation_required: bool = False
+    retry: bool = True
+    """False: starting again by itself would only meet the same problem."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,6 +235,16 @@ class _Prepared:
     resync: bool
     """The chosen folders changed: only a confirmed ``--resync`` may run."""
     rules_signature: str
+
+
+@dataclass(frozen=True, slots=True)
+class _Damage:
+    """What a run that met a damaged database leaves for the user."""
+
+    message: str
+    set_aside: bool
+    """False: the damaged database could not be moved and still blocks."""
+    reconciliation_required: bool
 
 
 def utc_now() -> datetime:
@@ -270,6 +318,9 @@ class OneDriveProvider(
         """Accounts whose client said, during this run, it could not reach
         OneDrive."""
         self._resync_requested: set[AccountId] = set()
+        self._database_damaged: set[AccountId] = set()
+        """Accounts whose client said, during this run, its database is
+        damaged (D36)."""
         self._stopped_at_limit: set[AccountId] = set()
         """Accounts whose client refused to delete above the limit."""
         self._in_cycle: set[AccountId] = set()
@@ -483,6 +534,11 @@ class OneDriveProvider(
         if isinstance(claimed, _Refusal):
             on_done(PreviewFailure(claimed.message))
             return lambda: None
+        settled = self._settle_database(account, prepared.config_dir, reconcile=True)
+        if isinstance(settled, _Refusal):
+            claimed.release()
+            on_done(PreviewFailure(settled.message))
+            return lambda: None
 
         reader = DryRunReader()
         seen = DryRunProblems(
@@ -543,6 +599,20 @@ class OneDriveProvider(
         if isinstance(lock, _Refusal):
             self._refuse(account, lock)
             return
+        settled = self._settle_database(
+            account, prepared.config_dir, reconcile=reconcile
+        )
+        if isinstance(settled, _Refusal):
+            lock.release()
+            self._refuse(account, settled)
+            return
+        if settled:
+            self._book.set(
+                replace(
+                    self.get_status(account),
+                    warning_message=RECORD_REBUILT.format(name=DATABASE_FILE_NAME),
+                )
+            )
         self._locks[account.id] = lock
 
         target = account.sync_target
@@ -558,6 +628,7 @@ class OneDriveProvider(
         self._sign_in_lost.discard(account.id)
         self._unreachable.discard(account.id)
         self._resync_requested.discard(account.id)
+        self._database_damaged.discard(account.id)
         self._stopped_at_limit.discard(account.id)
         if reconcile and target.direction is SyncDirection.BIDIRECTIONAL:
             self._reconciling[account.id] = target.local_path
@@ -574,7 +645,10 @@ class OneDriveProvider(
             sign_in_required=refusal.sign_in_required,
             reconciliation_required=refusal.reconciliation_required,
         )
-        self._plan_restart(account.id)
+        if refusal.retry:
+            self._plan_restart(account.id)
+        else:
+            self._stop_supervising(account.id)
 
     def _plan_restart(self, account_id: AccountId) -> None:
         """Start a supervised client again later, if the failure allows it."""
@@ -681,6 +755,41 @@ class OneDriveProvider(
             rules_signature=written.rules_signature,
         )
 
+    def _settle_database(
+        self, account: CloudAccount, config_dir: Path, *, reconcile: bool
+    ) -> _Refusal | bool:
+        """Check the client's database before a run, with the lock held (D36).
+
+        A damaged database is set aside, and then counts as missing. A
+        two-way account whose database is missing has lost its record of
+        earlier runs: its next run merges both sides again, so it must be
+        confirmed like a first one. Returns why nothing may run, or whether
+        a damaged database was set aside for this run to rebuild.
+        """
+        database = config_dir / DATABASE_FILE_NAME
+        health = check_database(database)
+        damaged = health is DatabaseHealth.DAMAGED
+        if damaged:
+            try:
+                set_aside(database)
+            except OSError as error:
+                return _Refusal(RECORD_NOT_SET_ASIDE.format(error=error), retry=False)
+        elif health is not DatabaseHealth.ABSENT:
+            return False
+        try:
+            merged_before = self._config_store.forget_two_way(account.id)
+        except OSError as error:
+            return _Refusal(f"Could not update the account's settings: {error}")
+        if not merged_before or reconcile:
+            # Never merged yet (or one-way), or this run is the confirmed merge.
+            return damaged
+        message = (
+            RECORD_DAMAGED_TWO_WAY.format(name=DATABASE_FILE_NAME)
+            if damaged
+            else RECORD_LOST
+        )
+        return _Refusal(message, reconciliation_required=True)
+
     def _claim(self, account: CloudAccount, config_dir: Path) -> Lock | _Refusal:
         """Take the account's lock, unless another client works on it.
 
@@ -729,6 +838,8 @@ class OneDriveProvider(
             self._sign_in_lost.add(account_id)
         if is_resync_request(line.text):
             self._resync_requested.add(account_id)
+        if is_database_damaged(line.text):
+            self._database_damaged.add(account_id)
         if is_big_delete(line.text):
             self._stopped_at_limit.add(account_id)
         self._report_conflict(account_id, line.text)
@@ -901,11 +1012,19 @@ class OneDriveProvider(
             self._on_progress(account_id, None)
         self._cancel_quiet_timer(account_id)
         self._in_cycle.discard(account_id)
+        reconciled_folder = self._reconciling.pop(account_id, None)
+        damaged = account_id in self._database_damaged
+        self._database_damaged.discard(account_id)
+        damage: _Damage | None = None
+        if damaged:
+            # The client asks for --resync, but even that cannot remove a
+            # damaged database: it is set aside instead, before the lock goes.
+            self._resync_requested.discard(account_id)
+            damage = self._set_aside_after_run(account_id, reconciled_folder)
         lock = self._locks.pop(account_id, None)
         if lock is not None:
             lock.release()
         status = self._book.get(account_id)
-        reconciled_folder = self._reconciling.pop(account_id, None)
         if reconciled_folder is not None and result.succeeded:
             # Only a complete run counts; a stopped one is confirmed again.
             try:
@@ -962,16 +1081,26 @@ class OneDriveProvider(
             message = SIGN_IN_EXPIRED
         elif offline:
             message = OFFLINE
+        elif damage is not None:
+            message = damage.message
         elif account_id in self._resync_requested:
             message = RESYNC_REQUIRED
         elif stopped_at_limit:
             message = DELETION_LIMIT_REACHED
         deletion_limit_exceeded = stopped_at_limit and not sign_in_required
+        # Merging both sides again must be confirmed first.
+        reconciliation_required = (
+            damage is not None
+            and damage.reconciliation_required
+            and not sign_in_required
+            and not offline
+        )
         if status.is_active:
             self._book.set(
                 status.fail(
                     message,
                     sign_in_required=sign_in_required,
+                    reconciliation_required=reconciliation_required,
                     deletion_limit_exceeded=deletion_limit_exceeded,
                     offline=offline,
                 )
@@ -983,15 +1112,56 @@ class OneDriveProvider(
                     state=SyncState.ERROR,
                     error_message=message,
                     sign_in_required=sign_in_required,
+                    reconciliation_required=reconciliation_required,
                     deletion_limit_exceeded=deletion_limit_exceeded,
                     offline=offline,
                 )
             )
-        if account_id in self._resync_requested:
-            # Only a confirmed full comparison can follow, not a new start.
+        if account_id in self._resync_requested or (
+            damage is not None and not damage.set_aside
+        ):
+            # Only a confirmed full comparison can follow, not a new start;
+            # or the damaged database is still in the way.
             self._stop_supervising(account_id)
         else:
             self._plan_restart(account_id)
+
+    def _set_aside_after_run(
+        self, account_id: AccountId, reconciled_folder: Path | None
+    ) -> _Damage:
+        """Set aside the database the client said is damaged (D36).
+
+        A two-way account then has to confirm a merge again, unless it was
+        never merged: this run was that merge (``reconciled_folder``), or
+        the account is one-way, and the next run simply rebuilds it.
+        """
+        database = self._config_store.config_dir(account_id) / DATABASE_FILE_NAME
+        try:
+            set_aside(database)
+        except OSError as error:
+            _log.error("Could not set the OneDrive database aside: %s", error)
+            return _Damage(
+                RECORD_NOT_SET_ASIDE.format(error=error),
+                set_aside=False,
+                reconciliation_required=False,
+            )
+        try:
+            merged_before = self._config_store.forget_two_way(account_id)
+        except OSError as error:
+            _log.error("Could not forget the first two-way run: %s", error)
+            merged_before = True  # its marker stays; asking again is safer
+        if merged_before or reconciled_folder is not None:
+            return _Damage(
+                RECORD_DAMAGED_TWO_WAY.format(name=DATABASE_FILE_NAME),
+                set_aside=True,
+                reconciliation_required=True,
+            )
+        return _Damage(
+            RECORD_DAMAGED.format(name=DATABASE_FILE_NAME)
+            + " It is rebuilt by the next run.",
+            set_aside=True,
+            reconciliation_required=False,
+        )
 
     def _record_applied_rules(
         self, account_id: AccountId, result: ProcessResult

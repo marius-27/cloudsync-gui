@@ -13,7 +13,7 @@ from tests.unit.infrastructure.onedrive.test_provider import Harness
 
 def test_the_local_folders_are_shown_with_the_reason(tmp_path: Path) -> None:
     harness = Harness(tmp_path)
-    harness.sign_in()
+    harness.sign_in(first_two_way_done=False)
     local = harness.account.sync_target.local_path
     for folder in ("Documents", "Pictures"):
         (local / folder).mkdir(parents=True)
