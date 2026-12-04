@@ -29,5 +29,32 @@ clients; record the actual system, filesystem, network, engines and versions.
 
 Use a dedicated test account and a separate remote folder for each run. These
 inputs do not perform synchronization, introduce conflicts, rename or delete
-files, simulate network interruptions, measure resources, or establish
-performance results; those scenarios need separate controlled procedures.
+files, simulate network interruptions or establish performance results; those scenarios need separate controlled procedures.
+
+## Resource sampling
+
+On Linux, run a command under the sampler and close it normally when the run
+is finished. For example, from a project environment:
+
+```sh
+uv run python -m benchmarks.resources --output /tmp/cloudsync-resources.json --interval 0.25 -- cloudsync-gui
+```
+
+The output must be a new file. The tool starts the specified command and
+samples it and its descendants through `/proc` until the command exits. It
+writes wall time, sampled CPU seconds, average sampled CPU as a percentage of
+one core (which can exceed 100%), peak summed resident set size (RSS), peak
+observed process count, sampling interval and command exit code. It does not
+record command arguments. Standard output and errors remain attached to the
+terminal.
+
+These are **sampled estimates**, not complete accounting: short-lived
+processes and CPU consumed before the first or after the final observation can
+be missed. CPU for a process first seen in a sample is counted only in later
+samples; the result is therefore a lower bound. Summed RSS can count shared
+memory more than once, and its peak can miss short spikes. Detached or
+reparented processes may escape the tree. Record the interval and use the
+same settings and workload when comparing runs; do not compare this RSS
+directly with measurements made by a different method. The tool does not
+include the sampler process itself. It preserves an existing output file; a
+failed launch or interruption can leave an empty or incomplete new file.
