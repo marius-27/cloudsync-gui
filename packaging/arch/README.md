@@ -20,3 +20,15 @@ After installation, run `cloudsync-gui-check-dependencies` to report the
 availability and compatibility of both backends. Its exit status is nonzero
 if either backend is unavailable; only the backend for the service you use
 is required.
+
+To rebuild the package in a temporary directory and test its staged files and
+application startup, from the project root run:
+
+```sh
+CLOUDSYNC_TEST_ARCH=1 uv run pytest tests/integration/test_arch_package.py
+```
+
+This test requires `makepkg`, `bsdtar`, `uv`, and the PKGBUILD's Python build
+requirements. It uses `makepkg --nodeps` and the test environment's runtime
+libraries; it does not install the package or verify dependency resolution in a
+clean Arch system.
