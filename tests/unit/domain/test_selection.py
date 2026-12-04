@@ -7,10 +7,12 @@ import pytest
 from cloudsync_gui.domain.errors import DomainValidationError
 from cloudsync_gui.domain.models import (
     FolderState,
+    ProviderType,
     SelectionMode,
     SelectiveSync,
     folder_path,
     needs_full_comparison,
+    selection_problem,
 )
 
 P = PurePosixPath
@@ -163,3 +165,33 @@ def test_every_change_needs_a_confirmed_full_comparison() -> None:
     assert not needs_full_comparison(
         SelectiveSync.only(["A", "A/B"]), SelectiveSync.only(["/A/"])
     )
+
+
+class TestWhatTheServiceAllows:
+    @pytest.mark.parametrize(
+        ("folder", "problem"),
+        [
+            ("Work/Q1", None),
+            ("Work/a:b", "OneDrive does not allow : in folder names: Work/a:b"),
+            ("x<y>|z", "OneDrive does not allow < > | in folder names: x<y>|z"),
+            ("Work/ Q1", "spaces at the start or end of folder names: Work/ Q1"),
+            ("Work/Q1 /x", "spaces at the start or end of folder names: Work/Q1 /x"),
+        ],
+    )
+    def test_onedrive_names(self, folder: str, problem: str | None) -> None:
+        for selection in (
+            SelectiveSync.only([folder]),
+            SelectiveSync.everything_except(folder),
+        ):
+            found = selection_problem(ProviderType.ONEDRIVE, selection)
+            if problem is None:
+                assert found is None
+            else:
+                assert found is not None and found.endswith(problem)
+
+    def test_google_drive_allows_any_name(self) -> None:
+        selection = SelectiveSync.only(["a:b", " x"])
+        assert selection_problem(ProviderType.GOOGLE_DRIVE, selection) is None
+
+    def test_everything_has_no_names_to_check(self) -> None:
+        assert selection_problem(ProviderType.ONEDRIVE, SelectiveSync()) is None

@@ -167,3 +167,62 @@ def test_scheduled_accounts_between_runs_can_be_stopped(qtbot: QtBot) -> None:
         assert window.request_quit()
     question.assert_not_called()
     quit_application.assert_called_once()
+
+
+def quitting_window(
+    qtbot: QtBot, running: list[AccountProfile], *, tray: bool = False
+) -> MainWindow:
+    """A shown window whose running accounts are ``running``, as it changes."""
+    window = MainWindow(
+        list_accounts=lambda: PROFILES,
+        active_accounts=lambda: list(running),
+        tray_available=lambda: tray,
+    )
+    qtbot.addWidget(window)
+    window.show()
+    return window
+
+
+def close(window: MainWindow) -> bool:
+    """Whether the window lets itself be closed now."""
+    event = QCloseEvent()
+    window.closeEvent(event)
+    return event.isAccepted()
+
+
+def test_a_window_closed_while_quitting_stays_until_the_engines_stop(
+    qtbot: QtBot,
+) -> None:
+    """Closing the window confirms quitting; it closes once all have stopped."""
+    running = [PROFILES[0]]
+    window = quitting_window(qtbot, running)
+    with (
+        patch.object(
+            QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes
+        ),
+        qtbot.waitSignal(window.quit_requested),
+    ):
+        assert not close(window)  # the engines are still stopping
+
+    with patch.object(QMessageBox, "question") as asked_again:
+        assert not close(window)
+    asked_again.assert_not_called()  # quitting is already decided
+
+    running.clear()  # every engine has stopped
+    assert close(window)
+
+
+def test_quitting_decided_elsewhere_closes_without_asking_or_hiding(
+    qtbot: QtBot,
+) -> None:
+    """The system asked the application to end (SIGTERM): no question, and
+    never to the tray, but not before the engines have stopped."""
+    running = [PROFILES[0]]
+    window = quitting_window(qtbot, running, tray=True)
+    window.quit_without_asking()
+    with patch.object(QMessageBox, "question") as asked:
+        assert not close(window)
+        assert window.isVisible()  # not hidden to the tray
+        running.clear()
+        assert close(window)
+    asked.assert_not_called()
