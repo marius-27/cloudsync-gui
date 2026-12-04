@@ -73,3 +73,10 @@ def test_account_and_detection_time_are_validated() -> None:
         replace(conflict(), account_id=AccountId("../other"))
     with pytest.raises(DomainValidationError):
         replace(conflict(), detected_at=datetime(2026, 12, 1))
+
+
+def test_a_choice_must_be_one_the_user_can_make() -> None:
+    with pytest.raises(DomainValidationError, match="choice"):
+        replace(conflict(), choice="local", resolved_at=NOW)  # type: ignore[arg-type]
+    with pytest.raises(DomainValidationError, match="choice"):
+        conflict().resolved("local", NOW)  # type: ignore[arg-type]

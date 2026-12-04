@@ -1,6 +1,7 @@
 """AccountProfile and account ids."""
 
 import re
+from collections.abc import Callable
 from dataclasses import FrozenInstanceError
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
@@ -12,7 +13,10 @@ from cloudsync_gui.domain.models import (
     AccountId,
     AccountProfile,
     CloudAccount,
+    ConflictPolicy,
+    GoogleExportFormat,
     ProviderType,
+    SelectiveSync,
     SyncTarget,
     new_account_id,
 )
@@ -108,3 +112,50 @@ def test_profiles_are_immutable() -> None:
     profile = AccountProfile(account=make_account(), created_at=NOW)
     with pytest.raises(FrozenInstanceError):
         profile.start_automatically = False  # type: ignore[misc]
+
+
+def profile() -> AccountProfile:
+    return AccountProfile(account=make_account(), created_at=NOW)
+
+
+@pytest.mark.parametrize(
+    ("change", "field", "value"),
+    [
+        (lambda p: p.with_deletion_limit(25), "deletion_limit", 25),
+        (
+            lambda p: p.with_selection(SelectiveSync.only(["Work"])),
+            "selection",
+            SelectiveSync.only(["Work"]),
+        ),
+        (
+            lambda p: p.with_google_export_format(GoogleExportFormat.LINKS),
+            "google_export_format",
+            GoogleExportFormat.LINKS,
+        ),
+        (
+            lambda p: p.with_conflict_policy(ConflictPolicy.LOCAL),
+            "conflict_policy",
+            ConflictPolicy.LOCAL,
+        ),
+    ],
+    ids=["deletion limit", "selection", "export format", "conflict policy"],
+)
+def test_a_setting_changes_only_itself(
+    change: Callable[[AccountProfile], AccountProfile], field: str, value: object
+) -> None:
+    before = profile()
+    after = change(before)
+    assert getattr(after.account.sync_target, field) == value
+    assert getattr(before.account.sync_target, field) != value  # a new profile
+    assert after.id == before.id
+    assert after.created_at == before.created_at
+    assert after.account.display_name == before.account.display_name
+    for other in ("local_path", "remote_path", "direction"):
+        assert getattr(after.account.sync_target, other) == getattr(
+            before.account.sync_target, other
+        )
+
+
+def test_a_changed_setting_is_still_validated() -> None:
+    with pytest.raises(DomainValidationError):
+        profile().with_deletion_limit(-1)
