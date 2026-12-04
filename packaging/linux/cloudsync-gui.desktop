@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=CloudSync GUI
+GenericName=Cloud Synchronization
+GenericName[ro]=Sincronizare în cloud
+Comment=Synchronize cloud accounts
+Comment[ro]=Sincronizează conturile din cloud
+Exec=cloudsync-gui
+Icon=cloudsync-gui
+Terminal=false
+Categories=Network;FileTransfer;
+Keywords=OneDrive;Google Drive;sync;cloud;rclone;
+Keywords[ro]=OneDrive;Google Drive;sincronizare;cloud;rclone;
+StartupWMClass=cloudsync-gui
+StartupNotify=true

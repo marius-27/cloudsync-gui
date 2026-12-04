@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream metadata: how software centres and packaging tools describe the
+     application. Checked with: appstreamcli validate -->
+<component type="desktop-application">
+  <id>io.github.marius_27.cloudsync_gui</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+
+  <name>CloudSync GUI</name>
+  <summary>Synchronize OneDrive and Google Drive from one application</summary>
+  <summary xml:lang="ro">Sincronizează OneDrive și Google Drive dintr-o singură aplicație</summary>
+
+  <developer id="io.github.marius_27">
+    <name>marius-27</name>
+  </developer>
+
+  <description>
+    <p>
+      CloudSync GUI is a desktop application for keeping folders on this
+      computer in step with OneDrive and Google Drive accounts. It drives the
+      OneDrive client and rclone, which do the transfers, and shows what they
+      are doing.
+    </p>
+    <ul>
+      <li>Several accounts on both services, each with its own folder</li>
+      <li>Two-way synchronization, or only downloads or only uploads</li>
+      <li>A choice of which folders to synchronize</li>
+      <li>Limits that stop a run which would delete too many files</li>
+      <li>Conflicts shown and resolved without losing either version</li>
+    </ul>
+    <p xml:lang="ro">
+      CloudSync GUI este o aplicație desktop care ține folderele de pe acest
+      calculator în pas cu conturile OneDrive și Google Drive. Folosește
+      clientul OneDrive și rclone pentru transferuri și arată ce fac acestea.
+    </p>
+  </description>
+
+  <launchable type="desktop-id">cloudsync-gui.desktop</launchable>
+  <provides>
+    <binary>cloudsync-gui</binary>
+  </provides>
+
+  <url type="homepage">https://github.com/marius-27/cloudsync-gui</url>
+  <url type="bugtracker">https://github.com/marius-27/cloudsync-gui/issues</url>
+
+  <categories>
+    <category>Network</category>
+    <category>FileTransfer</category>
+  </categories>
+  <keywords>
+    <keyword>OneDrive</keyword>
+    <keyword>Google Drive</keyword>
+    <keyword>sync</keyword>
+    <keyword>cloud</keyword>
+  </keywords>
+
+  <requires>
+    <display_length compare="ge">768</display_length>
+  </requires>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+
+  <content_rating type="oars-1.1"/>
+
+  <releases>
+    <release version="0.2.0" date="2026-11-25"/>
+  </releases>
+</component>
