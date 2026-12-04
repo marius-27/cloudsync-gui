@@ -1,9 +1,11 @@
 """Desktop notifications report useful outcomes without leaking error text."""
 
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
+import pytest
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
 from cloudsync_gui.domain.models import (
@@ -143,3 +145,104 @@ def test_each_kind_follows_its_preference(
             for each in (failure, changed, warning):
                 fresh.on_status(each)
             assert [call.args[2] for call in show.call_args_list] == [icon], kind
+
+
+@pytest.fixture
+def shown() -> Iterator[MagicMock]:
+    """The messages shown by the tray icon, which can show them."""
+    with (
+        patch.object(QSystemTrayIcon, "supportsMessages", return_value=True),
+        patch.object(QSystemTrayIcon, "isSystemTrayAvailable", return_value=True),
+        patch.object(QSystemTrayIcon, "showMessage") as show,
+    ):
+        yield show
+
+
+def failure(
+    account: CloudAccount, *, message: str = "failed", **flags: bool
+) -> SyncStatus:
+    return SyncStatus(
+        account_id=account.id,
+        state=SyncState.ERROR,
+        error_message=message,
+        **flags,  # type: ignore[arg-type]
+    )
+
+
+@pytest.mark.parametrize(
+    ("make", "advice"),
+    [
+        (
+            lambda a: failure(a, sign_in_required=True),
+            "Sign in again to continue synchronization.",
+        ),
+        (
+            lambda a: failure(a, reconciliation_required=True),
+            "Review the first synchronization to continue.",
+        ),
+        (
+            lambda a: failure(a, deletion_limit_exceeded=True),
+            "Review the deletion limit to continue.",
+        ),
+        (failure, "Synchronization failed. Open CloudSync GUI for details."),
+    ],
+    ids=["sign-in", "first comparison", "deletion limit", "other"],
+)
+def test_each_failure_says_what_the_user_can_do(
+    qapp: QApplication,
+    google_account: CloudAccount,
+    shown: MagicMock,
+    make: Callable[[CloudAccount], SyncStatus],
+    advice: str,
+) -> None:
+    notifications = DesktopNotifications(QSystemTrayIcon(), lambda _: google_account)
+    notifications.on_status(make(google_account))
+    assert shown.call_args.args == (
+        google_account.display_name,
+        advice,
+        QSystemTrayIcon.MessageIcon.Critical,
+    )
+
+
+@pytest.mark.parametrize("flag", ["offline", "rate_limited"])
+def test_failures_retried_by_themselves_are_not_announced(
+    qapp: QApplication, google_account: CloudAccount, shown: MagicMock, flag: str
+) -> None:
+    """The card and the tray icon show them; a popup each time would nag."""
+    notifications = DesktopNotifications(QSystemTrayIcon(), lambda _: google_account)
+    notifications.on_status(
+        failure(google_account, message="unreachable", **{flag: True})
+    )
+    shown.assert_not_called()
+    # A failure of another kind afterwards is announced.
+    notifications.on_status(failure(google_account, message="disk full"))
+    assert shown.call_count == 1
+
+
+def test_a_failure_is_announced_again_after_the_user_stopped_the_account(
+    qapp: QApplication, google_account: CloudAccount, shown: MagicMock
+) -> None:
+    notifications = DesktopNotifications(QSystemTrayIcon(), lambda _: google_account)
+    notifications.on_status(failure(google_account))
+    notifications.on_status(failure(google_account))  # the same: once
+    notifications.on_status(SyncStatus(account_id=google_account.id))  # stopped
+    notifications.on_status(failure(google_account))
+    assert shown.call_count == 2
+
+
+def test_a_removed_account_is_never_announced_and_then_forgotten(
+    qapp: QApplication, google_account: CloudAccount, shown: MagicMock
+) -> None:
+    accounts = {google_account.id: google_account}
+    notifications = DesktopNotifications(QSystemTrayIcon(), accounts.get)
+    notifications.on_status(failure(google_account))
+    assert shown.call_count == 1
+
+    del accounts[google_account.id]  # removed; a late status still arrives
+    notifications.on_status(failure(google_account))
+    assert shown.call_count == 1
+
+    # Added again under the same id: a new account, nothing is remembered.
+    accounts[google_account.id] = google_account
+    notifications.on_status(failure(google_account))
+    assert shown.call_count == 2

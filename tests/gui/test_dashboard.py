@@ -12,9 +12,12 @@ from pytestqt.qtbot import QtBot
 from cloudsync_gui.application.accounts.observed import ObservedAccountRepository
 from cloudsync_gui.domain.models import (
     AccountProfile,
+    AccountStorage,
     CloudAccount,
+    LocalUsage,
     SyncState,
     SyncStatus,
+    TransferProgress,
 )
 from cloudsync_gui.infrastructure.persistence import TomlAccountRepository
 from cloudsync_gui.presentation.views import MainWindow
@@ -248,3 +251,45 @@ def test_every_saved_change_is_reported(
     assert repository.list_all() == [owner]
     repository.remove(owner.id)
     assert changes == [True, True]
+
+
+def test_progress_and_space_reach_only_their_accounts_card(
+    qtbot: QtBot, onedrive_account: CloudAccount, google_account: CloudAccount
+) -> None:
+    window = window_with(qtbot, [profile(onedrive_account), profile(google_account)])
+    window.show()
+    onedrive, google = window.dashboard.cards
+
+    window.show_progress(
+        google_account.id, TransferProgress(files_done=1, files_total=4)
+    )
+    assert google.progress_bar.isVisible()
+    assert google.progress_bar.value() == 25
+    assert not onedrive.progress_bar.isVisible()
+
+    usage = LocalUsage(used=2048, files=3, free=10**9, total=10**10)
+    window.show_storage(onedrive_account.id, AccountStorage(local=usage))
+    assert "3 file(s)" in onedrive.local_storage_label.text()
+    assert onedrive.local_storage_label.isVisible()
+    assert not google.local_storage_label.isVisible()
+
+    window.show_progress(google_account.id, None)  # the transfer ended
+    assert not google.progress_bar.isVisible()
+
+
+def test_space_figures_survive_a_change_of_accounts(
+    qtbot: QtBot, onedrive_account: CloudAccount, google_account: CloudAccount
+) -> None:
+    """Cards are rebuilt when an account is added; the space already
+    measured is not lost until the next measurement."""
+    profiles = [profile(onedrive_account)]
+    window = window_with(qtbot, profiles)
+    usage = LocalUsage(used=2048, files=3, free=10**9, total=10**10)
+    window.show_storage(onedrive_account.id, AccountStorage(local=usage))
+
+    profiles.append(profile(google_account))
+    window.refresh_dashboard()
+
+    rebuilt = window.dashboard.cards[0]
+    assert rebuilt.account == onedrive_account
+    assert "3 file(s)" in rebuilt.local_storage_label.text()
