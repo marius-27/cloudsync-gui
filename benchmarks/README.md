@@ -71,3 +71,7 @@ The command reports missing, extra, changed and unsafe symbolic-link entries;
 it reads files and does not change them. The [OneDrive procedure](onedrive.md)
 describes a future real upload/download run. No cloud benchmark results have
 been collected yet.
+
+The [Google Drive procedure](google-drive.md) also requires a dedicated test
+account. A local integration test exercises the tooling with real rclone and
+local folders only; it is not a Google Drive benchmark.
