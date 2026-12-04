@@ -108,10 +108,15 @@ def world(tmp_path: Path) -> Iterator[World]:
     yield World(environment, events)
 
 
-def run_until_synchronizing(world: World) -> subprocess.Popen[str]:
+def run_until_synchronizing(
+    world: World, command: list[str] | None = None, cwd: Path | None = None
+) -> subprocess.Popen[str]:
+    """Start the application (by default from this project's interpreter)
+    and wait until its account synchronizes."""
     application = subprocess.Popen(
-        [sys.executable, "-c", APPLICATION],
+        command or [sys.executable, "-c", APPLICATION],
         env=world.environment,
+        cwd=cwd,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
