@@ -1,6 +1,9 @@
 # Google Drive benchmark procedure
 
-Status: **procedure prepared; no Google Drive results have been measured**.
+Status: **one upload and one download of `small-1000` measured with rclone's
+shared OAuth client**; see
+[results/google-drive-small-1000-2026-12-05.md](results/google-drive-small-1000-2026-12-05.md).
+Other profiles, OAuth clients and repeated trials have not been measured.
 Use a dedicated Google account and remote test folder, separate from documents
 that need to be preserved. Record the machine, filesystem, application and
 rclone versions, network conditions, dataset profile, direction and timing for

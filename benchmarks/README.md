@@ -75,8 +75,10 @@ describes a real upload/download run. One upload and one download of
 other profiles and repetitions have not.
 
 The [Google Drive procedure](google-drive.md) also requires a dedicated test
-account. A local integration test exercises the tooling with real rclone and
-local folders only; it is not a Google Drive benchmark.
+account. One upload and one download of `small-1000` have been
+[measured](results/google-drive-small-1000-2026-12-05.md). A local integration
+test exercises the tooling with real rclone and local folders only; it is not a
+Google Drive benchmark.
 
 The [simultaneous-transfer procedure](simultaneous.md) describes how to measure
 both providers together once dedicated test accounts are available. Its local

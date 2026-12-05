@@ -1,7 +1,8 @@
 # Benchmark methodology
 
-This document defines a proposed method. **Only single OneDrive `small-1000`
-upload and download runs have been measured; no comparative results exist.** The current local integration tests validate
+This document defines a proposed method. **Only single `small-1000` upload and
+download runs have been measured, for OneDrive and for Google Drive; no
+cross-application comparison exists.** The current local integration tests validate
 tooling and synchronization behavior; their timings are not cloud benchmarks.
 Real runs require dedicated test accounts and folders for every provider.
 
