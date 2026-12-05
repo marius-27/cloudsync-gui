@@ -9,7 +9,7 @@ from pathlib import Path
 
 from cloudsync_gui.domain.contracts.activity_repository import ActivityRepository
 from cloudsync_gui.domain.models.account import AccountId
-from cloudsync_gui.domain.models.activity import ActivityEvent
+from cloudsync_gui.domain.models.activity import SYNC_COMPLETED, ActivityEvent
 from cloudsync_gui.domain.models.provider import ProviderType
 from cloudsync_gui.infrastructure.locations import application_directories
 from cloudsync_gui.infrastructure.logs.redaction import redact
@@ -99,3 +99,16 @@ class SqliteActivityRepository(ActivityRepository):
             )
             for time, account, provider, kind, message in rows
         ]
+
+    def last_completed(self) -> dict[AccountId, datetime]:
+        # The newest row per account: rows are written in the order they
+        # happen, one at a time (ActivityWriter).
+        with closing(sqlite3.connect(self._path)) as connection:
+            rows = connection.execute(
+                "SELECT account_id, occurred_at FROM activity WHERE id IN "
+                "(SELECT MAX(id) FROM activity WHERE kind = ? GROUP BY account_id)",
+                (SYNC_COMPLETED,),
+            ).fetchall()
+        return {
+            AccountId(account): datetime.fromisoformat(time) for account, time in rows
+        }

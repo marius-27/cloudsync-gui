@@ -1,6 +1,7 @@
 """The application's main window."""
 
 from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QSize, QTimer, QUrl, Signal, SignalInstance
@@ -987,6 +988,10 @@ class MainWindow(QMainWindow):
         for profile in self._stoppable_accounts():
             self.stop_sync_requested.emit(profile)
         self._refresh_global_controls()
+
+    def show_earlier_syncs(self, times: Mapping[AccountId, datetime]) -> None:
+        """When each account last synchronized before the application started."""
+        self.dashboard.show_earlier_syncs(times)
 
     def show_storage(self, account_id: AccountId, storage: AccountStorage) -> None:
         """New space figures for one account."""

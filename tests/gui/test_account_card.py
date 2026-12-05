@@ -81,6 +81,32 @@ def test_shows_last_sync_in_local_time(
     assert card.last_sync_label.text() == f"Last sync: {expected}"
 
 
+def test_shows_the_run_recorded_before_a_restart_until_a_new_one(
+    card: AccountCard, onedrive_account: CloudAccount
+) -> None:
+    earlier = datetime(2026, 12, 4, 18, 5, tzinfo=UTC)
+    card.set_earlier_sync(earlier)
+    shown = earlier.astimezone().strftime("%Y-%m-%d %H:%M")
+    assert card.last_sync_label.text() == f"Last sync: {shown}"
+
+    card.set_status(status(onedrive_account, SyncState.SYNCING))
+    assert card.last_sync_label.text() == f"Last sync: {shown}"
+
+    synced_at = datetime(2026, 12, 5, 9, 30, tzinfo=UTC)
+    card.set_status(
+        SyncStatus(
+            account_id=onedrive_account.id,
+            state=SyncState.IDLE,
+            last_sync_at=synced_at,
+        )
+    )
+    expected = synced_at.astimezone().strftime("%Y-%m-%d %H:%M")
+    assert card.last_sync_label.text() == f"Last sync: {expected}"
+
+    card.set_earlier_sync(None)
+    assert card.last_sync_label.text() == f"Last sync: {expected}"
+
+
 def test_start_click_emits_start_requested(
     qtbot: QtBot, card: AccountCard, onedrive_account: CloudAccount
 ) -> None:

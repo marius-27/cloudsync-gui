@@ -638,6 +638,7 @@ def main() -> int:
                 "MainWindow", "Account '{name}' is signed in."
             )
             asked_to_sign_in.discard(profile.id)
+            storage.signed_in(profile.account)
         elif renew:
             message = QCoreApplication.translate(
                 "MainWindow", "Account '{name}' was not signed in again."
@@ -1259,6 +1260,21 @@ def main() -> int:
         )
     for profile in list_accounts():
         storage.refresh(profile.account, force_cloud=True)
+
+    # Engines start without a last run; the history knows the one before
+    # this start, so the cards need not say "never".
+    def read_earlier_syncs() -> object:
+        try:
+            return SqliteActivityRepository().last_completed()
+        except Exception:
+            log.exception("Could not read the last synchronizations")
+            return {}
+
+    def earlier_syncs_read(result: object) -> None:
+        if isinstance(result, dict):
+            window.show_earlier_syncs(result)
+
+    in_thread(read_earlier_syncs, earlier_syncs_read)
 
     if insecure_location is not None:
         QMessageBox.warning(

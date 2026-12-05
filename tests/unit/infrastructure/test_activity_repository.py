@@ -94,3 +94,32 @@ def test_provider_filter_is_applied_before_limit(tmp_path: Path) -> None:
         item.message for item in repository.recent(provider=ProviderType.ONEDRIVE)
     ] == ["OneDrive"]
     assert len(repository.recent(provider=ProviderType.GOOGLE_DRIVE)) == 100
+
+
+def test_last_completed_is_the_newest_completed_run_per_account(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "activity.sqlite3"
+    repository = SqliteActivityRepository(path)
+    assert repository.last_completed() == {}
+    at = datetime(2026, 12, 5, 9, tzinfo=UTC)
+    for minutes, account, kind in [
+        (0, "account-1", "sync.completed"),
+        (10, "account-1", "sync.completed"),
+        (20, "account-1", "sync.started"),
+        (30, "account-1", "sync.failed"),
+        (5, "account-2", "sync.completed"),
+        (40, "account-3", "sync.started"),
+    ]:
+        repository.append(
+            replace(
+                event(),
+                occurred_at=at + timedelta(minutes=minutes),
+                account_id=AccountId(account),
+                kind=kind,
+            )
+        )
+    assert SqliteActivityRepository(path).last_completed() == {
+        AccountId("account-1"): at + timedelta(minutes=10),
+        AccountId("account-2"): at + timedelta(minutes=5),
+    }
