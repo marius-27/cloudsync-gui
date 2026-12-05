@@ -1,7 +1,9 @@
 # Simultaneous OneDrive and Google Drive benchmark
 
-Status: **procedure prepared; no simultaneous cloud results have been
-measured**. It requires a dedicated test account and a separate remote test
+Status: **one simultaneous upload session and one download session of
+`small-1000` measured**; see
+[results/simultaneous-small-1000-2026-12-05.md](results/simultaneous-small-1000-2026-12-05.md).
+Repeated trials and other profiles have not been measured. It requires a dedicated test account and a separate remote test
 folder for each provider. Do not use personal folders or point both services
 at the same local directory.
 

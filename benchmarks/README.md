@@ -81,7 +81,9 @@ test exercises the tooling with real rclone and local folders only; it is not a
 Google Drive benchmark.
 
 The [simultaneous-transfer procedure](simultaneous.md) describes how to measure
-both providers together once dedicated test accounts are available. Its local
+both providers together. One simultaneous upload and download session of
+`small-1000` has been
+[measured](results/simultaneous-small-1000-2026-12-05.md). Its local
 integration test uses a simulated OneDrive client and local rclone, not cloud
 services.
 
