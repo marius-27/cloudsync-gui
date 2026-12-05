@@ -1,0 +1,99 @@
+{
+  "format": 1,
+  "date": "2026-12-05",
+  "provider": "onedrive",
+  "profile": "small-1000",
+  "dataset": {
+    "files": 1000,
+    "payload_bytes": 4096000,
+    "manifest_sha256": "51581c713a2f90323ceafa342a89f88a947c86c211bddb676fd266846da26919"
+  },
+  "environment": {
+    "os": "CachyOS",
+    "kernel": "7.3.7-2-cachyos",
+    "cpu": "AMD Ryzen 7 4800HS",
+    "ram_gib_approx": 15,
+    "filesystem": "btrfs",
+    "application": "CloudSync GUI 0.3.0.dev0 (source, commit 736fa3b)",
+    "engine": "onedrive v2.5.12 (abraunegg)",
+    "network": "home connection, not characterized"
+  },
+  "runs": [
+    {
+      "run": "od-small-1000-up-1",
+      "direction": "upload_only",
+      "events": [
+        {
+          "at": "2026-12-05T08:17:37.775427+00:00",
+          "kind": "sync.started",
+          "message": "Synchronization started"
+        },
+        {
+          "at": "2026-12-05T08:21:19.070406+00:00",
+          "kind": "sync.completed",
+          "message": "Synchronization completed: 1000 uploaded, 0 downloaded, 0 deleted locally, 0 deleted online"
+        },
+        {
+          "at": "2026-12-05T08:21:40.638928+00:00",
+          "kind": "sync.stopped",
+          "message": "Synchronization stopped"
+        }
+      ],
+      "sync_interval_seconds": 221.294979,
+      "session_includes_interactive_sign_in": false,
+      "session_resources": {
+        "format": 1,
+        "wall_seconds": 279.96138791399994,
+        "sampled_cpu_seconds": 24.37,
+        "average_cpu_percent_one_core": 8.704771819278918,
+        "peak_summed_rss_bytes": 188153856,
+        "peak_process_count": 2,
+        "sample_count": 1059,
+        "sample_interval_seconds": 0.25,
+        "command_exit_code": 0
+      }
+    },
+    {
+      "run": "od-small-1000-down-1",
+      "direction": "download_only",
+      "events": [
+        {
+          "at": "2026-12-05T08:28:16.236983+00:00",
+          "kind": "sync.started",
+          "message": "Synchronization started"
+        },
+        {
+          "at": "2026-12-05T08:30:14.980659+00:00",
+          "kind": "sync.completed",
+          "message": "Synchronization completed: 0 uploaded, 1000 downloaded, 0 deleted locally, 0 deleted online"
+        },
+        {
+          "at": "2026-12-05T08:30:46.444650+00:00",
+          "kind": "sync.stopped",
+          "message": "Synchronization stopped"
+        }
+      ],
+      "sync_interval_seconds": 118.743676,
+      "session_includes_interactive_sign_in": true,
+      "session_resources": {
+        "format": 1,
+        "wall_seconds": 389.4006509300002,
+        "sampled_cpu_seconds": 16.06,
+        "average_cpu_percent_one_core": 4.124286891057865,
+        "peak_summed_rss_bytes": 212045824,
+        "peak_process_count": 2,
+        "sample_count": 1475,
+        "sample_interval_seconds": 0.25,
+        "command_exit_code": 0
+      },
+      "verification": {
+        "tool": "benchmarks.verify",
+        "ok": true,
+        "missing": 0,
+        "extra": 0,
+        "changed": 0,
+        "unsafe": 0
+      }
+    }
+  ]
+}

@@ -30,6 +30,7 @@ from cloudsync_gui.infrastructure.providers.onedrive import (
     OneDriveProvider,
 )
 from tests.integration.test_qt_process_runner import wait_until
+from tests.onedrive_database import create_client_database
 
 SIMULATED_CLIENT = f"""#!{sys.executable}
 import sys, time
@@ -77,6 +78,9 @@ def service(
     confdir = store.config_dir(account.id)
     confdir.mkdir(parents=True)
     (confdir / TOKEN_FILE_NAME).write_text("token")
+    # Past the confirmed first two-way run (tested on its own elsewhere).
+    create_client_database(store.config_dir(account.id))
+    store.mark_two_way_ready(account.id, account.sync_target.local_path)
 
     yield SyncService(factory.get), account
     runner.shutdown(grace_period=1)

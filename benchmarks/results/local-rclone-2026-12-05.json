@@ -1,0 +1,119 @@
+{
+  "kind": "local-rclone-copy-not-cloud",
+  "rclone_version": "rclone v1.76.0",
+  "kernel": "7.3.7-2-cachyos",
+  "architecture": "x86_64",
+  "filesystem": "tmpfs",
+  "sample_interval_seconds": 0.02,
+  "trials_per_profile": 3,
+  "runs": [
+    {
+      "profile": "small-1000",
+      "trial": 1,
+      "manifest_sha256": "51581c713a2f90323ceafa342a89f88a947c86c211bddb676fd266846da26919",
+      "metrics": {
+        "format": 1,
+        "wall_seconds": 0.09834073199999693,
+        "sampled_cpu_seconds": 0.23,
+        "average_cpu_percent_one_core": 233.88070774173937,
+        "peak_summed_rss_bytes": 94404608,
+        "peak_process_count": 1,
+        "sample_count": 5,
+        "sample_interval_seconds": 0.02,
+        "command_exit_code": 0
+      },
+      "logged_files": 1000,
+      "logged_bytes": 4096000
+    },
+    {
+      "profile": "small-1000",
+      "trial": 2,
+      "manifest_sha256": "51581c713a2f90323ceafa342a89f88a947c86c211bddb676fd266846da26919",
+      "metrics": {
+        "format": 1,
+        "wall_seconds": 0.09851659199921414,
+        "sampled_cpu_seconds": 0.24,
+        "average_cpu_percent_one_core": 243.613786398452,
+        "peak_summed_rss_bytes": 89968640,
+        "peak_process_count": 1,
+        "sample_count": 5,
+        "sample_interval_seconds": 0.02,
+        "command_exit_code": 0
+      },
+      "logged_files": 1000,
+      "logged_bytes": 4096000
+    },
+    {
+      "profile": "small-1000",
+      "trial": 3,
+      "manifest_sha256": "51581c713a2f90323ceafa342a89f88a947c86c211bddb676fd266846da26919",
+      "metrics": {
+        "format": 1,
+        "wall_seconds": 0.09830128800058446,
+        "sampled_cpu_seconds": 0.21,
+        "average_cpu_percent_one_core": 213.62894044557322,
+        "peak_summed_rss_bytes": 90955776,
+        "peak_process_count": 1,
+        "sample_count": 5,
+        "sample_interval_seconds": 0.02,
+        "command_exit_code": 0
+      },
+      "logged_files": 1000,
+      "logged_bytes": 4096000
+    },
+    {
+      "profile": "small-10000",
+      "trial": 1,
+      "manifest_sha256": "0d20e86e161f1c521cf8bf7a66ae265cd0b76421f19ff874773b2175e7d7f47c",
+      "metrics": {
+        "format": 1,
+        "wall_seconds": 0.5031644049995521,
+        "sampled_cpu_seconds": 1.96,
+        "average_cpu_percent_one_core": 389.5347088396972,
+        "peak_summed_rss_bytes": 95555584,
+        "peak_process_count": 1,
+        "sample_count": 25,
+        "sample_interval_seconds": 0.02,
+        "command_exit_code": 0
+      },
+      "logged_files": 10000,
+      "logged_bytes": 40960000
+    },
+    {
+      "profile": "small-10000",
+      "trial": 2,
+      "manifest_sha256": "0d20e86e161f1c521cf8bf7a66ae265cd0b76421f19ff874773b2175e7d7f47c",
+      "metrics": {
+        "format": 1,
+        "wall_seconds": 0.4749452600008226,
+        "sampled_cpu_seconds": 1.8,
+        "average_cpu_percent_one_core": 378.9910441461996,
+        "peak_summed_rss_bytes": 100364288,
+        "peak_process_count": 1,
+        "sample_count": 23,
+        "sample_interval_seconds": 0.02,
+        "command_exit_code": 0
+      },
+      "logged_files": 10000,
+      "logged_bytes": 40960000
+    },
+    {
+      "profile": "small-10000",
+      "trial": 3,
+      "manifest_sha256": "0d20e86e161f1c521cf8bf7a66ae265cd0b76421f19ff874773b2175e7d7f47c",
+      "metrics": {
+        "format": 1,
+        "wall_seconds": 0.4752626440003951,
+        "sampled_cpu_seconds": 1.83,
+        "average_cpu_percent_one_core": 385.05025023563155,
+        "peak_summed_rss_bytes": 98381824,
+        "peak_process_count": 1,
+        "sample_count": 23,
+        "sample_interval_seconds": 0.02,
+        "command_exit_code": 0
+      },
+      "logged_files": 10000,
+      "logged_bytes": 40960000
+    }
+  ]
+}

@@ -12,6 +12,8 @@ from enum import StrEnum
 from pathlib import Path
 from types import MappingProxyType
 
+from cloudsync_gui.domain.models import Secret
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ProcessSpec:
@@ -27,6 +29,22 @@ class ProcessSpec:
     working_directory: Path | None = None
     environment: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     """Extra variables added to the inherited environment."""
+    secret_environment: Mapping[str, Secret] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
+    """Variables holding secrets, such as a configuration password.
+
+    The environment of a process is readable only by its own user, unlike
+    its command line. Being :class:`Secret`, the values show as ``***``
+    whenever the spec is printed or logged.
+    """
+    removed_environment_prefixes: tuple[str, ...] = ()
+    """Inherited variables whose names start with one of these are dropped.
+
+    Some engines read settings from the environment (rclone turns every
+    ``RCLONE_*`` variable into an option, even a whole remote), so the
+    user's shell settings could otherwise change what a command does.
+    """
 
     def __post_init__(self) -> None:
         if not self.program.is_absolute():
@@ -35,6 +53,10 @@ class ProcessSpec:
             raise TypeError("Arguments must be a tuple of strings")
         if any("\0" in argument for argument in self.arguments):
             raise ValueError("Arguments must not contain NUL characters")
+        if not isinstance(self.removed_environment_prefixes, tuple) or not all(
+            self.removed_environment_prefixes
+        ):
+            raise ValueError("Removed environment prefixes must be non-empty strings")
         if (
             self.working_directory is not None
             and not self.working_directory.is_absolute()
@@ -42,8 +64,13 @@ class ProcessSpec:
             raise ValueError(
                 f"Working directory must be absolute: {self.working_directory}"
             )
+        if not all(isinstance(v, Secret) for v in self.secret_environment.values()):
+            raise TypeError("Secret environment values must be Secret objects")
         object.__setattr__(
             self, "environment", MappingProxyType(dict(self.environment))
+        )
+        object.__setattr__(
+            self, "secret_environment", MappingProxyType(dict(self.secret_environment))
         )
 
     def display_command(self) -> str:

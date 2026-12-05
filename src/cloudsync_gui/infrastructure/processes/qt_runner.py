@@ -1,5 +1,6 @@
 """Runs external programs with QProcess, without blocking the event loop."""
 
+import logging
 import time
 from collections import deque
 from dataclasses import replace
@@ -19,6 +20,8 @@ from cloudsync_gui.infrastructure.processes.contract import (
     ProcessRunner,
     ProcessSpec,
 )
+
+_log = logging.getLogger(__name__)
 
 KILL_WAIT_MS = 1000
 """How long to wait for the system to remove a killed process."""
@@ -130,6 +133,9 @@ class QtProcessRunner(ProcessRunner):
         if spec.working_directory is not None:
             process.setWorkingDirectory(str(spec.working_directory))
         process.setProcessEnvironment(self._environment_for(spec))
+        # An engine that asks a question (e.g. "[Y/N]") gets end-of-file at
+        # once instead of waiting forever for an answer nobody can type.
+        process.setStandardInputFile(QProcess.nullDevice())
 
         handle = QtProcessHandle(spec, process)
         # Keep a reference until the end; otherwise Python could delete the
@@ -167,7 +173,17 @@ class QtProcessRunner(ProcessRunner):
                 deliver(stream, splitter.flush())
             handle.release()
             process.deleteLater()
-            on_finished(replace(result, error_output=tuple(error_tail)))
+            final = replace(result, error_output=tuple(error_tail))
+            level = logging.INFO if final.succeeded else logging.WARNING
+            _log.log(
+                level,
+                "%s ended: %s, exit code %s%s",
+                spec.program.name,
+                final.exit_status.value,
+                final.exit_code,
+                f"; last error: {final.error_output[-1]}" if final.error_output else "",
+            )
+            on_finished(final)
 
         def on_process_finished(exit_code: int, status: QProcess.ExitStatus) -> None:
             if handle.stop_requested:
@@ -205,14 +221,21 @@ class QtProcessRunner(ProcessRunner):
         process.readyReadStandardError.connect(read_stderr)
         process.finished.connect(on_process_finished)
         process.errorOccurred.connect(on_error)
+        _log.info("Starting %s", spec.display_command())
         process.start()
         return handle
 
     @staticmethod
     def _environment_for(spec: ProcessSpec) -> QProcessEnvironment:
         environment = QProcessEnvironment.systemEnvironment()
+        prefixes = spec.removed_environment_prefixes
+        for name in environment.keys():  # noqa: SIM118 - not a dict
+            if prefixes and name.startswith(prefixes):
+                environment.remove(name)
         for name, value in spec.environment.items():
             environment.insert(name, value)
+        for name, secret in spec.secret_environment.items():
+            environment.insert(name, secret.reveal())
         return environment
 
     def shutdown(self, *, grace_period: float = DEFAULT_GRACE_PERIOD) -> None:

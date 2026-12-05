@@ -2,8 +2,8 @@
 
 from enum import IntEnum
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
 
 
 class Page(IntEnum):
@@ -32,3 +32,17 @@ class PlaceholderPage(QWidget):
         """The text displayed on the page."""
         label = self.findChild(QLabel, "placeholderLabel")
         return label.text() if label is not None else ""
+
+
+class SettingsPage(QWidget):
+    """Entry point to the application preferences dialog."""
+
+    edit_requested = Signal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.edit_button = QPushButton(self.tr("Application Settings…"))
+        self.edit_button.clicked.connect(self.edit_requested.emit)
+        layout = QVBoxLayout(self)
+        layout.addWidget(self.edit_button, alignment=Qt.AlignmentFlag.AlignLeft)
+        layout.addStretch()

@@ -3,7 +3,7 @@
 import pytest
 
 from cloudsync_gui.domain.errors import DomainValidationError
-from cloudsync_gui.domain.models import StorageUsage
+from cloudsync_gui.domain.models import LocalUsage, StorageUsage
 
 
 def test_everything_is_optional() -> None:
@@ -26,3 +26,17 @@ def test_used_fraction(
 def test_rejects_negative_values(field: str) -> None:
     with pytest.raises(DomainValidationError, match=field):
         StorageUsage(**{field: -1})
+
+
+def test_local_usage_keeps_the_folder_and_its_disk() -> None:
+    usage = LocalUsage(used=10, files=2, free=0, total=100)
+    assert (usage.used, usage.files, usage.free, usage.total) == (10, 2, 0, 100)
+
+
+@pytest.mark.parametrize("field", ["used", "files", "free", "total"])
+@pytest.mark.parametrize("value", [-1, True, 1.5, None])
+def test_local_usage_rejects_what_is_not_a_size(field: str, value: object) -> None:
+    sizes: dict[str, object] = {"used": 0, "files": 0, "free": 0, "total": 0}
+    sizes[field] = value
+    with pytest.raises(DomainValidationError, match=field):
+        LocalUsage(**sizes)  # type: ignore[arg-type]

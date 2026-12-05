@@ -1,7 +1,6 @@
 """Reads ``rclone about --json`` output."""
 
 import json
-from dataclasses import dataclass
 
 from cloudsync_gui.domain.models import StorageUsage
 
@@ -36,9 +35,22 @@ def parse_about_json(text: str) -> StorageUsage:
     return StorageUsage(**values)
 
 
-@dataclass(frozen=True, slots=True)
-class StorageResult:
-    """The outcome of asking for an account's storage usage."""
+def parse_folder_list_json(text: str) -> tuple[str, ...]:
+    """The folder names in ``rclone lsjson --dirs-only`` output.
 
-    usage: StorageUsage | None
-    error: str | None = None
+    Raises:
+        ValueError: Not a JSON list of objects with a text ``Name``.
+    """
+    try:
+        data = json.loads(text or "[]")
+    except json.JSONDecodeError as error:
+        raise ValueError(f"rclone lsjson did not return JSON: {error}") from error
+    if not isinstance(data, list):
+        raise ValueError("rclone lsjson did not return a JSON list")
+    names: list[str] = []
+    for entry in data:
+        if not isinstance(entry, dict) or not isinstance(entry.get("Name"), str):
+            raise ValueError(f"rclone lsjson returned an unexpected entry: {entry!r}")
+        if entry.get("IsDir") is True:
+            names.append(entry["Name"])
+    return tuple(names)

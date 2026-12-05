@@ -1,7 +1,9 @@
 """Application-wide Qt settings."""
 
 from importlib.metadata import version
+from importlib.resources import files
 
+from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import QApplication
 
 from cloudsync_gui.presentation.themes import Theme, apply_theme
@@ -24,6 +26,12 @@ def configure_application(app: QApplication) -> None:
     app.setApplicationDisplayName(APP_DISPLAY_NAME)
     app.setApplicationVersion(version("cloudsync-gui"))
     app.setDesktopFileName(APP_ID)
+    icon_data = (
+        files("cloudsync_gui").joinpath("assets", "cloudsync-gui.svg").read_bytes()
+    )
+    pixmap = QPixmap()
+    if pixmap.loadFromData(icon_data, "SVG"):
+        app.setWindowIcon(QIcon(pixmap))
 
     # Fusion looks the same on KDE, GNOME and COSMIC, in light and dark mode.
     app.setStyle("Fusion")

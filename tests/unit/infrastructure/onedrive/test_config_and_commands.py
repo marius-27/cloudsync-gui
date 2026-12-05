@@ -35,7 +35,10 @@ class TestOneDriveConfig:
         assert parse_config(text) == {
             "sync_dir": str(SYNC_DIR),
             "monitor_interval": "300",
+            "monitor_log_frequency": "1",
             "classify_as_big_delete": "1000",
+            "bypass_data_preservation": "false",
+            "use_recycle_bin": "true",
         }
 
     def test_download_only_never_cleans_up_local_files(self) -> None:
@@ -143,7 +146,10 @@ class TestCommandBuilder:
                 lambda b, d: b.sync_once(d, dry_run=True),
                 ["--sync", "--verbose", "--dry-run"],
             ),
-            (lambda b, d: b.monitor(d), ["--monitor", "--disable-notifications"]),
+            (
+                lambda b, d: b.monitor(d),
+                ["--monitor", "--verbose", "--disable-notifications"],
+            ),
             (lambda b, d: b.sync_status(d), ["--display-sync-status"]),
             (lambda b, d: b.display_config(d), ["--display-config"]),
         ],

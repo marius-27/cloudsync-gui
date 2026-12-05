@@ -26,6 +26,7 @@ def test_contract_methods() -> None:
         "provider_type",
         "check_engine",
         "start_sync",
+        "sync_now",
         "stop_sync",
         "get_status",
     }

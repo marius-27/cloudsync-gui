@@ -109,3 +109,52 @@ def test_message_only_in_error_state() -> None:
 def test_rejects_naive_datetime() -> None:
     with pytest.raises(DomainValidationError, match="timezone"):
         SyncStatus(account_id=AccountId("a1"), last_sync_at=datetime(2026, 1, 1))
+
+
+@pytest.mark.parametrize(
+    ("flag", "match"),
+    [
+        ("sign_in_required", "sign-in"),
+        ("reconciliation_required", "reconciliation"),
+        ("deletion_limit_exceeded", "deletion limit"),
+        ("restart_pending", "started again"),
+    ],
+)
+def test_error_only_flags(flag: str, match: str) -> None:
+    for state in SyncState:
+        if state is SyncState.ERROR:
+            assert getattr(
+                SyncStatus(
+                    account_id=AccountId("a1"),
+                    state=state,
+                    error_message="failure",
+                    **{flag: True},  # type: ignore[arg-type]
+                ),
+                flag,
+            )
+            continue
+        with pytest.raises(DomainValidationError, match=match):
+            SyncStatus(account_id=AccountId("a1"), state=state, **{flag: True})  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("flag", "match"), [("offline", "offline"), ("rate_limited", "rate limited")]
+)
+def test_only_states_an_engine_reports_can_be_offline_or_slowed(
+    flag: str, match: str
+) -> None:
+    """A running engine keeps trying by itself; a stopped one says nothing."""
+    reported = {SyncState.STARTING, SyncState.IDLE, SyncState.SYNCING, SyncState.ERROR}
+    for state in SyncState:
+        message = "failure" if state is SyncState.ERROR else None
+        if state in reported:
+            status = SyncStatus(
+                account_id=AccountId("a1"),
+                state=state,
+                error_message=message,
+                **{flag: True},  # type: ignore[arg-type]
+            )
+            assert getattr(status, flag)
+            continue
+        with pytest.raises(DomainValidationError, match=match):
+            SyncStatus(account_id=AccountId("a1"), state=state, **{flag: True})  # type: ignore[arg-type]

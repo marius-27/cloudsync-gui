@@ -5,13 +5,14 @@ from pathlib import Path, PurePosixPath
 
 import pytest
 
-from cloudsync_gui.domain.models import AccountId
+from cloudsync_gui.domain.models import AccountId, OAuthClient
 from cloudsync_gui.infrastructure.providers.google_drive import (
     FORBIDDEN_OPTIONS,
     FORBIDDEN_SUBCOMMANDS,
     DriveScope,
     DriveSettings,
     GoogleDriveCommandBuilder,
+    RcloneAccountFiles,
     RcloneConfigStore,
     default_config_root,
     default_state_root,
@@ -20,11 +21,14 @@ from cloudsync_gui.infrastructure.providers.google_drive import (
 )
 
 TOKEN = '{"access_token":"ya29.a%2Fb","refresh_token":"1//x"}'
+CLIENT_ID = "123-abc.apps.googleusercontent.com"
 
 
 @pytest.fixture
 def store(tmp_path: Path) -> RcloneConfigStore:
-    return RcloneConfigStore(tmp_path / "config", tmp_path / "state")
+    return RcloneConfigStore(
+        tmp_path / "config", tmp_path / "state", tmp_path / "cache"
+    )
 
 
 def add_token(store: RcloneConfigStore, account: AccountId) -> None:
@@ -64,20 +68,72 @@ class TestConfigStore:
         path = store.config_file(account)
         path.write_text(path.read_text() + "root_folder_id = abc\n")
 
-        store.write(
-            account,
-            DriveSettings(client_id="id.apps.googleusercontent.com", client_secret="s"),
-        )
+        store.write(account, DriveSettings())
         text = path.read_text()
         assert f"token = {TOKEN}" in text  # "%" kept intact
         assert "root_folder_id = abc" in text
-        assert "client_id = id.apps.googleusercontent.com" in text
 
-        store.write(account, DriveSettings(scope=DriveScope.READ_ONLY))
-        text = path.read_text()
-        assert "client_id" not in text
-        assert "scope = drive.readonly" in text
+    @pytest.mark.parametrize(
+        ("before", "after"),
+        [
+            (DriveScope.FULL, DriveScope.READ_ONLY),
+            (DriveScope.READ_ONLY, DriveScope.FULL),
+        ],
+    )
+    def test_new_scope_drops_the_token_granted_for_the_old_one(
+        self, store: RcloneConfigStore, before: DriveScope, after: DriveScope
+    ) -> None:
+        account = AccountId("work")
+        store.write(account, DriveSettings(scope=before))
+        add_token(store, account)
+        store.write(account, DriveSettings(scope=after))
+        assert not store.has_token(account)
+        assert f"scope = {after.value}" in store.config_file(account).read_text()
+
+    def test_settings_without_client_keep_the_stored_client(
+        self, store: RcloneConfigStore
+    ) -> None:
+        account = AccountId("work")
+        client = OAuthClient(client_id=CLIENT_ID, client_secret="s")
+        store.write(account, DriveSettings.with_client(DriveScope.FULL, client))
+        add_token(store, account)
+
+        # E.g. starting a sync: it knows the account, not the credentials.
+        store.write(account, DriveSettings(scope=DriveScope.FULL))
+        assert store.client(account) == client
         assert store.has_token(account)
+
+    def test_same_client_again_keeps_the_token(self, store: RcloneConfigStore) -> None:
+        account = AccountId("work")
+        client = OAuthClient(client_id=CLIENT_ID, client_secret="s")
+        store.write(account, DriveSettings.with_client(DriveScope.FULL, client))
+        add_token(store, account)
+        store.write(account, DriveSettings.with_client(DriveScope.FULL, client))
+        assert store.has_token(account)
+
+    def test_new_client_drops_the_token_it_cannot_use(
+        self, store: RcloneConfigStore
+    ) -> None:
+        account = AccountId("work")
+        store.write(account, DriveSettings())
+        add_token(store, account)
+        client = OAuthClient(client_id=CLIENT_ID, client_secret="s")
+        store.write(account, DriveSettings.with_client(DriveScope.FULL, client))
+        assert not store.has_token(account)
+        text = store.config_file(account).read_text()
+        assert f"client_id = {CLIENT_ID}" in text
+        assert "client_secret = s" in text
+
+    def test_client_is_none_when_missing_or_damaged(
+        self, store: RcloneConfigStore
+    ) -> None:
+        account = AccountId("work")
+        assert store.client(account) is None
+        store.write(account, DriveSettings())
+        assert store.client(account) is None
+        path = store.config_file(account)
+        path.write_text(path.read_text() + "client_id = not-google\n")
+        assert store.client(account) is None
 
     def test_has_token(self, store: RcloneConfigStore) -> None:
         account = AccountId("work")
@@ -121,16 +177,21 @@ class TestConfigStore:
 
 class TestCommands:
     CONFIG = Path("/home/u/.config/cloudsync-gui/rclone/work/rclone.conf")
+    CACHE = Path("/home/u/.cache/cloudsync-gui/rclone/work")
+    FILES = RcloneAccountFiles(config_file=CONFIG, cache_dir=CACHE)
 
     @pytest.fixture
     def builder(self) -> GoogleDriveCommandBuilder:
         return GoogleDriveCommandBuilder(Path("/usr/bin/rclone"))
 
     def test_about(self, builder: GoogleDriveCommandBuilder) -> None:
-        assert list(builder.about(self.CONFIG).arguments) == [
+        assert list(builder.about(self.FILES).arguments) == [
             "--config",
             str(self.CONFIG),
+            "--cache-dir",
+            str(self.CACHE),
             "--ask-password=false",
+            "--color=NEVER",
             "about",
             "gdrive:",
             "--json",
@@ -140,7 +201,7 @@ class TestCommands:
         self, builder: GoogleDriveCommandBuilder
     ) -> None:
         arguments = builder.list_folders(
-            self.CONFIG, PurePosixPath("/My Docs")
+            self.FILES, PurePosixPath("/My Docs")
         ).arguments
         assert "gdrive:/My Docs" in arguments
         assert "--dirs-only" in arguments
@@ -149,8 +210,8 @@ class TestCommands:
         self, builder: GoogleDriveCommandBuilder
     ) -> None:
         for spec in (
-            builder.about(self.CONFIG),
-            builder.list_folders(self.CONFIG, PurePosixPath("/")),
+            builder.about(self.FILES),
+            builder.list_folders(self.FILES, PurePosixPath("/")),
         ):
             assert not FORBIDDEN_SUBCOMMANDS.intersection(spec.arguments)
             assert not FORBIDDEN_OPTIONS.intersection(spec.arguments)
@@ -164,7 +225,18 @@ class TestCommands:
         with pytest.raises(ValueError):
             GoogleDriveCommandBuilder(Path("rclone"))
         with pytest.raises(ValueError):
-            builder.about(Path("rclone.conf"))
+            builder.about(RcloneAccountFiles(Path("rclone.conf"), self.CACHE))
+        with pytest.raises(ValueError):
+            builder.about(RcloneAccountFiles(self.CONFIG, Path("cache")))
+
+    def test_user_rclone_variables_are_never_inherited(
+        self, builder: GoogleDriveCommandBuilder
+    ) -> None:
+        for spec in (
+            builder.about(self.FILES),
+            builder.list_folders(self.FILES, PurePosixPath("/")),
+        ):
+            assert spec.removed_environment_prefixes == ("RCLONE_",)
 
 
 class TestAboutParsing:
@@ -199,3 +271,12 @@ class TestAboutParsing:
     def test_rejects_bad_output(self, text: str) -> None:
         with pytest.raises(ValueError):
             parse_about_json(text)
+
+
+def test_settings_never_show_the_client_secret() -> None:
+    settings = DriveSettings(
+        client_id="123-abc.apps.googleusercontent.com", client_secret="s3cr3t-value"
+    )
+    assert "s3cr3t-value" not in repr(settings)
+    assert "s3cr3t-value" not in str(settings)
+    assert "123-abc.apps.googleusercontent.com" in repr(settings)

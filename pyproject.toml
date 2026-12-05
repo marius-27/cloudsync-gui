@@ -1,25 +1,54 @@
 [project]
 name = "cloudsync-gui"
-version = "0.2.0"
+version = "1.0.0"
 description = "Linux desktop application for syncing OneDrive and Google Drive."
 readme = "README.md"
 authors = [
     { name = "marius-27", email = "184252837+marius-27@users.noreply.github.com" }
 ]
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+keywords = ["onedrive", "google-drive", "sync", "rclone", "desktop"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: X11 Applications :: Qt",
+    "Intended Audience :: End Users/Desktop",
+    "Natural Language :: English",
+    "Natural Language :: Romanian",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: System :: Archiving :: Mirroring",
+]
 requires-python = ">=3.14"
 dependencies = [
+    "keyring>=25.7.0",
+    "pynacl>=1.6.2",
     "pyside6-essentials>=6.12.0",
+    "tomli-w>=1.2.0",
+    "watchdog>=7.1.1",
 ]
+
+[project.urls]
+Homepage = "https://github.com/marius-27/cloudsync-gui"
+Issues = "https://github.com/marius-27/cloudsync-gui/issues"
 
 [project.scripts]
 cloudsync-gui = "cloudsync_gui.main:main"
+cloudsync-gui-check-dependencies = "cloudsync_gui.dependency_check:main"
 
 [build-system]
 requires = ["uv_build>=0.13.9,<0.14.0"]
 build-backend = "uv_build"
 
+[tool.uv.build-backend]
+# The launcher and AppStream metadata, so that a distribution package can be
+# built from the source archive alone.
+source-include = ["packaging/linux/**"]
+
 [dependency-groups]
 dev = [
+    "coverage>=7.18.0",
     "mypy>=2.4.1",
     "pytest>=9.2.0",
     "pytest-qt>=4.5.0",
@@ -46,9 +75,17 @@ select = [
 
 [tool.mypy]
 python_version = "3.14"
-files = ["src", "tests"]
+files = ["src", "tests", "scripts"]
 strict = true
 warn_unreachable = true
+
+[tool.coverage.run]
+branch = true
+source_pkgs = ["cloudsync_gui"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

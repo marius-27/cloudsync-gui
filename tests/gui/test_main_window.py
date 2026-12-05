@@ -1,5 +1,6 @@
 """The main window."""
 
+from collections.abc import Callable
 from unittest.mock import patch
 
 import pytest
@@ -8,12 +9,12 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog
 from pytestqt.qtbot import QtBot
 
-from cloudsync_gui.domain.models import ProviderType
-from cloudsync_gui.presentation.dialogs import ProviderSelectionDialog
+from cloudsync_gui.domain.models import AccountProfile, ProviderType
+from cloudsync_gui.presentation.dialogs import AccountWizard, ProviderSelectionDialog
 from cloudsync_gui.presentation.themes import Theme
 from cloudsync_gui.presentation.views import MainWindow
 from cloudsync_gui.presentation.views.main_window import DEFAULT_SIZE, MINIMUM_SIZE
-from cloudsync_gui.presentation.views.pages import Page, PlaceholderPage
+from cloudsync_gui.presentation.views.pages import Page
 
 
 @pytest.fixture
@@ -28,30 +29,50 @@ def test_has_default_and_minimum_size(window: MainWindow) -> None:
     assert window.minimumSize() == MINIMUM_SIZE
 
 
-def test_add_account_emits_chosen_provider(qtbot: QtBot, window: MainWindow) -> None:
-    def pick_google(dialog: ProviderSelectionDialog) -> QDialog.DialogCode:
-        dialog.radio_buttons[ProviderType.GOOGLE_DRIVE].click()
-        return QDialog.DialogCode.Accepted
+def choose(provider: ProviderType) -> Callable[[ProviderSelectionDialog], int]:
+    def pick(dialog: ProviderSelectionDialog) -> int:
+        dialog.radio_buttons[provider].click()
+        return QDialog.DialogCode.Accepted.value
 
-    with (
-        patch.object(ProviderSelectionDialog, "exec", pick_google),
-        qtbot.waitSignal(window.add_account_requested) as blocker,
-    ):
-        window.add_account_action.trigger()
-
-    assert blocker.args == [ProviderType.GOOGLE_DRIVE]
-    assert "Google Drive" in window.statusBar().currentMessage()
+    return pick
 
 
-def test_cancelled_add_account_emits_nothing(qtbot: QtBot, window: MainWindow) -> None:
+def test_add_account_emits_new_profile(qtbot: QtBot, window: MainWindow) -> None:
     with (
         patch.object(
-            ProviderSelectionDialog, "exec", return_value=QDialog.DialogCode.Rejected
+            ProviderSelectionDialog, "exec", choose(ProviderType.GOOGLE_DRIVE)
         ),
-        qtbot.assertNotEmitted(window.add_account_requested),
+        patch.object(AccountWizard, "exec", return_value=QDialog.DialogCode.Accepted),
+        qtbot.waitSignal(window.account_created) as blocker,
     ):
         window.add_account_action.trigger()
-    assert window.statusBar().currentMessage() == "Ready"
+
+    profile, client = blocker.args
+    assert client is None
+    assert isinstance(profile, AccountProfile)
+    assert profile.provider is ProviderType.GOOGLE_DRIVE
+    assert profile.display_name == "Google Drive"
+
+
+@pytest.mark.parametrize("cancelled", ["chooser", "wizard"])
+def test_cancelling_adds_nothing(
+    qtbot: QtBot, window: MainWindow, cancelled: str
+) -> None:
+    chooser = (
+        patch.object(
+            ProviderSelectionDialog, "exec", return_value=QDialog.DialogCode.Rejected
+        )
+        if cancelled == "chooser"
+        else patch.object(
+            ProviderSelectionDialog, "exec", choose(ProviderType.ONEDRIVE)
+        )
+    )
+    with (
+        chooser,
+        patch.object(AccountWizard, "exec", return_value=QDialog.DialogCode.Rejected),
+        qtbot.assertNotEmitted(window.account_created),
+    ):
+        window.add_account_action.trigger()
 
 
 def test_has_file_view_and_help_menus(window: MainWindow) -> None:
@@ -89,8 +110,9 @@ def test_clicking_sidebar_switches_page(window: MainWindow) -> None:
 
 def test_dashboard_shows_empty_state(window: MainWindow) -> None:
     page = window.pages.widget(Page.DASHBOARD)
-    assert isinstance(page, PlaceholderPage)
-    assert page.message == "No cloud accounts connected yet."
+    assert page is window.dashboard
+    assert not window.dashboard.showing_accounts
+    assert "No cloud accounts connected yet." in window.dashboard.empty_label.text()
 
 
 def test_status_bar_says_ready(window: MainWindow) -> None:

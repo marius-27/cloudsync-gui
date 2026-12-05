@@ -1,0 +1,33 @@
+# Development package: build the source archive locally as described in README.md.
+pkgname=cloudsync-gui
+pkgver=1.0.0
+pkgrel=1
+pkgdesc='Linux desktop application for syncing OneDrive and Google Drive'
+arch=('any')
+url='https://github.com/marius-27/cloudsync-gui'
+license=('GPL-3.0-or-later')
+depends=('python>=3.14' 'python-keyring>=25.7.0' 'python-pynacl>=1.6.2'
+         'pyside6>=6.12.0' 'qt6-svg' 'python-tomli-w>=1.2.0' 'python-watchdog>=7.1.1')
+makedepends=('python-build' 'python-installer' 'python-uv-build>=0.13.9' 'python-uv-build<0.14')
+optdepends=('onedrive: OneDrive synchronization'
+            'rclone: Google Drive synchronization'
+            'gnome-keyring: Secret Service credential storage')
+source=("cloudsync_gui-${pkgver}.tar.gz")
+# This archive is generated locally from the checkout, not downloaded.
+sha256sums=('SKIP')
+
+build() {
+  cd "cloudsync_gui-${pkgver}"
+  /usr/bin/python -m build --wheel --no-isolation
+}
+
+package() {
+  cd "cloudsync_gui-${pkgver}"
+  /usr/bin/python -m installer --destdir="$pkgdir" dist/*.whl
+  install -Dm644 packaging/linux/cloudsync-gui.desktop \
+    "$pkgdir/usr/share/applications/cloudsync-gui.desktop"
+  install -Dm644 src/cloudsync_gui/assets/cloudsync-gui.svg \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/cloudsync-gui.svg"
+  install -Dm644 packaging/linux/io.github.marius_27.cloudsync_gui.metainfo.xml \
+    "$pkgdir/usr/share/metainfo/io.github.marius_27.cloudsync_gui.metainfo.xml"
+}

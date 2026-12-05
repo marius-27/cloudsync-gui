@@ -1,6 +1,7 @@
 """OneDriveProvider driven by a fake process runner: no process is started."""
 
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 
@@ -28,7 +29,11 @@ from cloudsync_gui.infrastructure.providers.onedrive import (
     OneDriveProvider,
     classify_line,
 )
-from tests.fakes import FakeProcessRunner
+from cloudsync_gui.infrastructure.providers.onedrive.instances import (
+    OneDriveInstance,
+)
+from tests.fakes import FakeProcessRunner, FakeScheduler
+from tests.onedrive_database import create_client_database
 
 EXECUTABLE = Path("/usr/bin/onedrive")
 INSTALLED = ClientDetection(
@@ -49,7 +54,8 @@ START = datetime(2026, 11, 25, 10, 0, tzinfo=UTC)
             OneDriveEvent.SYNC_STARTED,
         ),
         ("[10:00] Starting a sync with Microsoft OneDrive", OneDriveEvent.SYNC_STARTED),
-        ("Uploading new file: notes.txt ... done", None),
+        ("Uploading new file: notes.txt ... done", OneDriveEvent.ACTIVITY),
+        ("Remaining free space on OneDrive: 5 GiB", None),
     ],
 )
 def test_classify_line(line: str, event: OneDriveEvent | None) -> None:
@@ -61,8 +67,11 @@ class Harness:
 
     def __init__(self, root: Path, detection: ClientDetection = INSTALLED) -> None:
         self.runner = FakeProcessRunner()
+        self.scheduler = FakeScheduler()
         self.store = OneDriveConfigStore(root / "config")
         self.changes: list[SyncStatus] = []
+        self.stopped: list[int] = []
+        """Processes the provider asked to stop (never real ones)."""
         times: Iterator[datetime] = (START + timedelta(minutes=i) for i in range(100))
         self.provider = OneDriveProvider(
             self.runner,
@@ -70,7 +79,12 @@ class Harness:
             detect=lambda: detection,
             clock=lambda: next(times),
             on_status_changed=self.changes.append,
+            protected_folders=(root / "private",),
+            schedule=self.scheduler,
+            find_instances=lambda: self.instances,
+            terminate=self.stopped.append,
         )
+        self.instances: list[OneDriveInstance] = []
         self.account = CloudAccount(
             id=AccountId("personal"),
             display_name="Personal",
@@ -80,10 +94,18 @@ class Harness:
             ),
         )
 
-    def sign_in(self) -> None:
+    def sign_in(self, *, first_two_way_done: bool = True) -> None:
+        """Signed in; by default also past the confirmed first two-way run,
+        which only the tests about that first run start without."""
         directory = self.store.config_dir(self.account.id)
         directory.mkdir(parents=True, exist_ok=True)
         (directory / TOKEN_FILE_NAME).write_text("token")
+        if first_two_way_done:
+            # That run left the client's database behind.
+            create_client_database(directory)
+            self.store.mark_two_way_ready(
+                self.account.id, self.account.sync_target.local_path
+            )
 
     # Methods rather than properties: mypy would otherwise remember the value
     # checked by one assert and call the next, different, check unreachable.
@@ -111,6 +133,7 @@ class TestStart:
             "--confdir",
             str(confdir),
             "--monitor",
+            "--verbose",
             "--disable-notifications",
         ]
         assert (confdir / "config").exists()
@@ -223,21 +246,23 @@ class TestStopAndExit:
         assert harness.state() is SyncState.STOPPED
 
     def test_client_error_is_explained(self, harness: Harness) -> None:
-        harness.provider.start_sync(harness.account)
+        harness.provider.sync_now(harness.account)
         run = harness.runner.last
-        run.emit("ERROR: Invalid refresh token", OutputStream.STDERR)
+        run.emit("ERROR: The local file system returned an error", OutputStream.STDERR)
         run.finish(
             ProcessResult(
                 exit_status=ExitStatus.NORMAL,
                 exit_code=1,
-                error_output=("ERROR: Invalid refresh token",),
+                error_output=("ERROR: The local file system returned an error",),
             )
         )
 
         assert harness.state() is SyncState.ERROR
         assert harness.status().error_message == (
-            "The OneDrive client exited with code 1. ERROR: Invalid refresh token"
+            "The OneDrive client exited with code 1. "
+            "ERROR: The local file system returned an error"
         )
+        assert not harness.status().restart_pending  # a single run is not kept up
 
     @pytest.mark.parametrize(
         ("exit_status", "reason"),
@@ -279,3 +304,20 @@ def test_engine_detection_is_cached_until_refreshed(tmp_path: Path) -> None:
     assert len(calls) == 1
     provider.refresh_engine()
     assert len(calls) == 2
+
+
+@pytest.mark.parametrize("folder", ["private", "private/notes", "."])
+def test_folder_with_private_data_is_never_synced(
+    harness: Harness, tmp_path: Path, folder: str
+) -> None:
+    (tmp_path / "private").mkdir()
+    harness.account = replace(
+        harness.account,
+        sync_target=replace(
+            harness.account.sync_target, local_path=(tmp_path / folder).absolute()
+        ),
+    )
+    harness.provider.start_sync(harness.account)
+    assert harness.state() is SyncState.ERROR
+    assert "private" in (harness.status().error_message or "")
+    assert harness.runner.runs == []

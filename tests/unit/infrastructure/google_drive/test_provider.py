@@ -1,5 +1,7 @@
 """GoogleDriveProvider driven by a fake process runner."""
 
+import json
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -19,13 +21,18 @@ from cloudsync_gui.infrastructure.processes import (
     OutputStream,
     ProcessResult,
 )
+from cloudsync_gui.infrastructure.processes.inspection import RunningProcess
 from cloudsync_gui.infrastructure.providers.google_drive import (
-    SYNC_NOT_AVAILABLE,
+    RECONCILIATION_REQUIRED,
+    DriveScope,
     DriveSettings,
     GoogleDriveProvider,
     RcloneConfigStore,
     RcloneDetection,
     StorageResult,
+)
+from cloudsync_gui.infrastructure.providers.google_drive.provider import (
+    SIGN_IN_EXPIRED,
 )
 from tests.fakes import FakeProcessRunner
 
@@ -36,16 +43,30 @@ USABLE = RcloneDetection(
 )
 
 
+NOW = datetime(2026, 11, 27, 9, 30, tzinfo=UTC)
+REFRESH_TOKEN = "1//first-sign-in"
+
+
 class Harness:
     def __init__(self, root: Path, detection: RcloneDetection = USABLE) -> None:
         self.runner = FakeProcessRunner()
-        self.store = RcloneConfigStore(root / "config", root / "state")
+        self.store = RcloneConfigStore(root / "config", root / "state", root / "cache")
         self.changes: list[SyncStatus] = []
+        self.processes: list[RunningProcess] = []
+        self.stopped: list[int] = []
+        """Processes the provider asked to stop (never real ones)."""
+        self.backup_root = root / "data" / "backups"
+        self.protected = root / "protected"
         self.provider = GoogleDriveProvider(
             self.runner,
             self.store,
             detect=lambda: detection,
             on_status_changed=self.changes.append,
+            clock=lambda: NOW,
+            backup_root=self.backup_root,
+            protected_folders=[self.protected],
+            find_processes=lambda: self.processes,
+            terminate=self.stopped.append,
         )
         self.root = root
 
@@ -63,9 +84,15 @@ class Harness:
             ),
         )
 
-    def sign_in(self, account: CloudAccount) -> None:
-        path = self.store.write(account.id, DriveSettings())
-        path.write_text(path.read_text().rstrip() + '\ntoken = {"access_token":"x"}\n')
+    def sign_in(
+        self,
+        account: CloudAccount,
+        scope: DriveScope = DriveScope.FULL,
+        refresh_token: str = REFRESH_TOKEN,
+    ) -> None:
+        path = self.store.write(account.id, DriveSettings(scope=scope))
+        token = json.dumps({"access_token": "x", "refresh_token": refresh_token})
+        path.write_text(path.read_text().rstrip() + f"\ntoken = {token}\n")
 
     def storage(self, account: CloudAccount) -> list[StorageResult]:
         results: list[StorageResult] = []
@@ -88,15 +115,19 @@ class TestStartSync:
         assert status.error_message == "This account is not signed in yet."
         assert harness.runner.runs == []
 
-    def test_signed_in_explains_sync_is_not_available_yet(
+    def test_two_way_asks_for_the_initial_reconciliation(
         self, harness: Harness
     ) -> None:
         account = harness.account()
         harness.sign_in(account)
+        (harness.root / "GoogleDrive").mkdir()
         harness.provider.start_sync(account)
 
-        assert harness.provider.get_status(account).error_message == SYNC_NOT_AVAILABLE
-        assert harness.runner.runs == []  # nothing pretends to synchronize
+        status = harness.provider.get_status(account)
+        assert status.error_message == RECONCILIATION_REQUIRED
+        assert status.reconciliation_required
+        assert not status.sign_in_required
+        assert harness.runner.runs == []  # never started without consent
         assert [change.state for change in harness.changes] == [
             SyncState.STARTING,
             SyncState.ERROR,
@@ -142,8 +173,9 @@ class TestStartSync:
         account = harness.account()
         harness.provider.start_sync(account)
         harness.sign_in(account)
+        (harness.root / "GoogleDrive").mkdir()
         harness.provider.start_sync(account)
-        assert harness.provider.get_status(account).error_message == SYNC_NOT_AVAILABLE
+        assert harness.provider.get_status(account).reconciliation_required
 
     def test_engine_detection_is_cached_until_refreshed(self, tmp_path: Path) -> None:
         calls: list[int] = []
@@ -153,7 +185,9 @@ class TestStartSync:
             return USABLE
 
         provider = GoogleDriveProvider(
-            FakeProcessRunner(), RcloneConfigStore(tmp_path, tmp_path), detect=detect
+            FakeProcessRunner(),
+            RcloneConfigStore(tmp_path, tmp_path, tmp_path),
+            detect=detect,
         )
         provider.check_engine()
         provider.check_engine()
@@ -190,16 +224,35 @@ class TestFetchStorage:
             ProcessResult(
                 exit_status=ExitStatus.NORMAL,
                 exit_code=1,
-                error_output=("CRITICAL: couldn't fetch token: invalid_grant",),
+                error_output=("CRITICAL: Failed to create file system: no route",),
             )
         )
         assert results == [
             StorageResult(
                 None,
                 "Could not read the storage usage. "
-                "CRITICAL: couldn't fetch token: invalid_grant",
+                "CRITICAL: Failed to create file system: no route",
             )
         ]
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "CRITICAL: couldn't fetch token: invalid_grant",
+            'oauth2: "invalid_grant" "Token has been expired or revoked."',
+            "failed to get token - please run: rclone config reconnect gdrive: - x",
+        ],
+    )
+    def test_expired_sign_in_is_recognised(self, harness: Harness, line: str) -> None:
+        account = harness.account()
+        harness.sign_in(account)
+        results = harness.storage(account)
+        harness.runner.last.finish(
+            ProcessResult(
+                exit_status=ExitStatus.NORMAL, exit_code=1, error_output=(line, "x")
+            )
+        )
+        assert results == [StorageResult(None, SIGN_IN_EXPIRED, sign_in_required=True)]
 
     def test_unreadable_output_is_an_error(self, harness: Harness) -> None:
         account = harness.account()
@@ -214,5 +267,21 @@ class TestFetchStorage:
 
     def test_not_signed_in_runs_nothing(self, harness: Harness) -> None:
         results = harness.storage(harness.account())
-        assert results == [StorageResult(None, "This account is not signed in yet.")]
+        assert results == [
+            StorageResult(
+                None, "This account is not signed in yet.", sign_in_required=True
+            )
+        ]
         assert harness.runner.runs == []
+
+
+def test_sync_now_asks_for_the_initial_reconciliation_too(tmp_path: Path) -> None:
+    harness = Harness(tmp_path)
+    account = harness.account()
+    harness.sign_in(account)
+    (harness.root / "GoogleDrive").mkdir()
+    harness.provider.sync_now(account)
+    status = harness.provider.get_status(account)
+    assert status.state is SyncState.ERROR
+    assert status.reconciliation_required
+    assert harness.runner.runs == []

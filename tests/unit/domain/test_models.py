@@ -9,9 +9,11 @@ from cloudsync_gui.domain.errors import DomainError, DomainValidationError
 from cloudsync_gui.domain.models import (
     AccountId,
     CloudAccount,
+    EngineInfo,
     ProviderType,
     SyncDirection,
     SyncTarget,
+    supports_conflict_policy,
 )
 
 
@@ -33,8 +35,12 @@ class TestSyncTarget:
 
 
 class TestCloudAccount:
-    @pytest.mark.parametrize("account_id", ["", "   "])
-    def test_rejects_blank_id(self, account_id: str, sync_target: SyncTarget) -> None:
+    @pytest.mark.parametrize(
+        "account_id",
+        ["", "   ", "../evil", "a/b", "a b", ".", "..", "x\n", "\u00e9"],
+    )
+    def test_rejects_unsafe_id(self, account_id: str, sync_target: SyncTarget) -> None:
+        # The id names folders that are deleted together with the account.
         with pytest.raises(DomainValidationError, match="id"):
             CloudAccount(
                 id=AccountId(account_id),
@@ -80,3 +86,48 @@ def test_stored_enum_values_never_change(
     member: ProviderType | SyncDirection, value: str
 ) -> None:
     assert member.value == value
+
+
+def test_a_recorded_mount_point_must_be_absolute() -> None:
+    with pytest.raises(DomainValidationError, match="Mount point"):
+        SyncTarget(
+            local_path=Path("/home/u/Drive"),
+            remote_path=PurePosixPath("/"),
+            mount_point=Path("relative"),
+        )
+
+
+class TestSyncTargetChoices:
+    def test_export_format_must_be_a_known_one(self) -> None:
+        with pytest.raises(DomainValidationError, match="export format"):
+            SyncTarget(
+                local_path=Path("/home/u"),
+                remote_path=PurePosixPath("/"),
+                google_export_format="docx",  # type: ignore[arg-type]
+            )
+
+    def test_conflict_policy_must_be_a_known_one(self) -> None:
+        with pytest.raises(DomainValidationError, match="conflict policy"):
+            SyncTarget(
+                local_path=Path("/home/u"),
+                remote_path=PurePosixPath("/"),
+                conflict_policy="newer",  # type: ignore[arg-type]
+            )
+
+
+@pytest.mark.parametrize(
+    ("installed", "supported", "usable"),
+    [(True, True, True), (True, False, False), (False, True, False)],
+)
+def test_an_engine_is_usable_only_installed_and_supported(
+    installed: bool, supported: bool, usable: bool
+) -> None:
+    engine = EngineInfo(name="rclone", installed=installed, supported=supported)
+    assert engine.usable is usable
+
+
+def test_only_google_drive_can_be_told_how_to_settle_conflicts() -> None:
+    """rclone bisync has --conflict-resolve; the OneDrive client has no choice."""
+    assert {p for p in ProviderType if supports_conflict_policy(p)} == {
+        ProviderType.GOOGLE_DRIVE
+    }
