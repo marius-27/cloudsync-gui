@@ -2,7 +2,8 @@
 
 This document defines a proposed method. **Only single `small-1000` upload and
 download runs have been measured, for OneDrive, Google Drive and both
-simultaneously; no cross-application comparison exists.** The current local integration tests validate
+simultaneously; see the [measured comparison](results/comparison-2026-12-05.md).
+No cross-application comparison exists.** The current local integration tests validate
 tooling and synchronization behavior; their timings are not cloud benchmarks.
 Real runs require dedicated test accounts and folders for every provider.
 

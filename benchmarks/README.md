@@ -92,3 +92,7 @@ controls, repetition and reporting. It does not contain measured results.
 
 A [local rclone tooling baseline](results/local-rclone-2026-12-05.md) records
 actual tmpfs copies. It is not a cloud or application comparison.
+
+The [measured comparison](results/comparison-2026-12-05.md) brings the
+results together. It compares providers, directions and simultaneous
+operation within CloudSync GUI; other applications were not measured.
