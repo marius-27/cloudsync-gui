@@ -1,11 +1,46 @@
 # CloudSync GUI
 
-CloudSync GUI is a Linux desktop application for managing and synchronizing
-Microsoft OneDrive and Google Drive accounts. It uses the
-[OneDrive Client for Linux](https://github.com/abraunegg/onedrive) and
-[rclone](https://rclone.org/) as separate synchronization engines. This
-repository is currently in development; the examples below use version
-`0.3.0.dev0` and a local checkout.
+CloudSync GUI is a free and open-source Linux desktop application for
+synchronizing Microsoft OneDrive and Google Drive accounts from one window. It
+does not implement its own synchronization engine: it configures, runs and
+monitors two established ones, the
+[OneDrive Client for Linux](https://github.com/abraunegg/onedrive) for OneDrive
+and [rclone](https://rclone.org/) for Google Drive.
+
+![Dashboard with a OneDrive and a Google Drive account](assets/screenshots/dashboard.png)
+
+*Screenshots show the application's real interface with example accounts and
+data; they can be regenerated with `scripts/render_screenshots.py`.*
+
+## Features
+
+- Several OneDrive and Google Drive accounts side by side, each with its own
+  local folder, sign-in and settings; accounts can synchronize at the same
+  time.
+- Two-way, *Download only* and *Upload only* synchronization; a check
+  interval; selective synchronization with **Choose Folders…**.
+- Browser-based sign-in; Google Drive sign-in can use your own OAuth client.
+- Safeguards: deletion limits, a first-run comparison before two-way
+  synchronization, protection against emptied folders, missing mounts and
+  folders holding sign-in data, and backups of the settings and of replaced
+  Google Drive files.
+- Conflict listing and resolution, with a conflict policy per account.
+- A dashboard with status, progress and local and online storage, and an
+  **Activity** history of synchronization events.
+- Tray icon, desktop notifications and optional start at login.
+- English and Romanian interface; system, light and dark themes.
+- Google document export formats, a compatibility check and log export that
+  omits known credentials.
+
+![Activity history](assets/screenshots/activity.png)
+
+## Documentation
+
+- [User guide](docs/user-guide.md)
+- [Security and synchronization limitations](docs/limitations.md) — read before
+  relying on the application for important data
+- [Supported desktop environments](docs/desktop-environments.md)
+- [Benchmarks and measured results](benchmarks/README.md)
 
 ## Requirements
 
@@ -31,8 +66,8 @@ On x86-64 Linux, build the AppImage from this checkout with
 
 ```sh
 uv run python scripts/build_appimage.py
-chmod +x dist/CloudSync_GUI-0.3.0.dev0-x86_64.AppImage
-./dist/CloudSync_GUI-0.3.0.dev0-x86_64.AppImage
+chmod +x dist/CloudSync_GUI-*-x86_64.AppImage
+./dist/CloudSync_GUI-*-x86_64.AppImage
 ```
 
 The build downloads the pinned AppImage tools on first use and verifies their
@@ -41,7 +76,7 @@ libraries. The synchronization engines must still be installed on the host and
 available on `PATH`. If the system cannot mount an AppImage using FUSE, try:
 
 ```sh
-APPIMAGE_EXTRACT_AND_RUN=1 ./dist/CloudSync_GUI-0.3.0.dev0-x86_64.AppImage
+APPIMAGE_EXTRACT_AND_RUN=1 ./dist/CloudSync_GUI-*-x86_64.AppImage
 ```
 
 To remove it, stop the application and delete the AppImage file. If you enabled
@@ -60,15 +95,15 @@ launcher:
 uv build --sdist --out-dir packaging/arch
 cd packaging/arch
 makepkg -s
-sudo pacman -U cloudsync-gui-0.3.0.dev0-1-any.pkg.tar.zst
+sudo pacman -U cloudsync-gui-*-any.pkg.tar.zst
 cloudsync-gui
 ```
 
 The archive is local and its checksum is not verified by the development
 recipe. See [the Arch package instructions](packaging/arch/README.md) for
-dependency checks, package tests and removal. The package and its dependencies were tested in an isolated CachyOS root;
-post-install hooks, a full clean Arch installation and a graphical desktop
-session still need verification.
+dependency checks, package tests and removal. The package was built and
+installed with pacman, including its hooks, in a clean Arch Linux container,
+and the installed application was started and checked on a KDE Plasma desktop.
 
 ## Python environment
 
@@ -80,7 +115,7 @@ into the system Python:
 uv build --wheel --out-dir dist
 uv venv --python 3.14 "$HOME/.local/share/cloudsync-gui-python"
 uv pip install --python "$HOME/.local/share/cloudsync-gui-python/bin/python" \
-  dist/cloudsync_gui-0.3.0.dev0-py3-none-any.whl
+  dist/cloudsync_gui-*-py3-none-any.whl
 "$HOME/.local/share/cloudsync-gui-python/bin/cloudsync-gui-check-dependencies"
 "$HOME/.local/share/cloudsync-gui-python/bin/cloudsync-gui"
 ```
@@ -107,3 +142,25 @@ state, cache and data directories.
 Flatpak is **not currently supported**. The
 [compatibility investigation](docs/flatpak-compatibility.md) describes the
 remaining sandbox and data-safety work.
+
+## Development
+
+Python 3.14 and [uv](https://docs.astral.sh/uv/) are required. From the
+project root:
+
+```sh
+uv sync --locked
+uv run cloudsync-gui
+uv run pytest -q
+uv run ruff check . && uv run ruff format --check . && uv run mypy
+```
+
+Some integration tests are opt-in because they build packages or write to the
+real keyring; their skip messages name the environment variable that enables
+them. Continuous integration runs the same checks on every push and pull
+request.
+
+## License
+
+CloudSync GUI is licensed under the
+[GNU General Public License v3.0 or later](LICENSE).
