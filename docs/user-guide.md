@@ -1,9 +1,10 @@
 # CloudSync GUI user guide
 
-This guide describes the development version of CloudSync GUI. Menu names below
-are in English; Romanian is also available in the application. Installation and
-packaging work is described in the project's installation documentation; a
-clean Arch desktop installation has not yet been verified.
+This guide describes CloudSync GUI 1.0.0. Menu names below are in English;
+Romanian is also available in the application. Installation is described in
+the project's [README](../README.md). Read the
+[security and synchronization limitations](limitations.md) before relying on
+the application for important data.
 
 ## Before adding an account
 
@@ -28,13 +29,36 @@ in two-way mode, deletions between the computer and the cloud.
    account start synchronizing when the application starts; it does not itself
    arrange for the application to start at login.
 3. For Google Drive, choose the shared rclone OAuth client or provide your own
-   client ID and secret. Review the summary and finish the wizard. Saving an
-   account and signing in are separate from starting synchronization.
+   client ID and secret; your own client is recommended (see below). Review the
+   summary and finish the wizard. Saving an account and signing in are separate
+   from starting synchronization.
 4. Follow the sign-in dialog. For OneDrive, open the sign-in link, complete the
    browser steps, then paste the full redirected address into the dialog and
    choose **Finish Sign-in**. For Google Drive, approve access in the browser;
    the dialog continues when authorization completes. Enter your password on
-   the service's own page, not into CloudSync GUI.
+   the service's own page, not into CloudSync GUI. If your browser is signed in
+   to several accounts, check that you choose the account you are adding: the
+   application synchronizes whichever account you approve.
+
+### Your own Google OAuth client
+
+rclone's shared Google Drive client is heavily rate-limited, which makes
+transfers of many files slow, and rclone reports that it is being retired
+during 2026. A free client of your own avoids both problems:
+
+1. In the [Google Cloud Console](https://console.cloud.google.com/), create a
+   project and enable the **Google Drive API** for it.
+2. Configure the OAuth consent screen (Google Auth Platform) with the audience
+   **External**, then publish the app to production. While it remains in
+   testing, Google expires its sign-ins after seven days.
+3. Create an OAuth client of the application type **Desktop app** and keep its
+   client ID and secret private.
+4. Enter them in the wizard under **Use my own Google OAuth client**. Google
+   warns that the app is unverified because it is your own; continue to approve
+   access.
+
+The client is chosen when an account is added. To switch an existing account,
+remove it and add it again with your client.
 
 If sign-in fails, read the dialog's error and try again. An account whose
 credentials expire can be reconnected using **File → Sign In Again…**.
@@ -130,3 +154,9 @@ the synchronized local folder and online files remain. The dialog offers access
 revocation where supported or directs you to the service's account page where
 it cannot revoke access itself. Removing an account does not automatically
 remove its previously kept file backups.
+
+## More information
+
+- [Security and synchronization limitations](limitations.md)
+- [Supported desktop environments](desktop-environments.md)
+- [Installation and removal](../README.md)

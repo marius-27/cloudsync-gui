@@ -73,3 +73,26 @@ def test_changing_provider_loads_filter_and_ignores_old_response(qtbot: QtBot) -
     assert page.message.text() == "No activity yet."
     page.provider_filter.setCurrentIndex(2)
     assert calls[2][0] is ProviderType.GOOGLE_DRIVE
+
+
+def test_short_columns_show_their_whole_text(
+    qtbot: QtBot, google_account: CloudAccount
+) -> None:
+    event = ActivityEvent(
+        occurred_at=datetime(2026, 12, 1, tzinfo=UTC),
+        account_id=google_account.id,
+        provider=ProviderType.GOOGLE_DRIVE,
+        kind="sync.completed",
+        message="A long synchronization summary " * 4,
+    )
+    window = MainWindow(load_history=lambda _provider, done: done([event]))
+    qtbot.addWidget(window)
+    window.resize(700, 400)
+    window.show()
+    window.navigate_to(Page.ACTIVITY)
+    table = window.activity_page.table
+    for column in (0, 1, 2):
+        item = table.item(0, column)
+        assert item is not None
+        needed = table.fontMetrics().horizontalAdvance(item.text())
+        assert table.columnWidth(column) >= needed
