@@ -6,6 +6,11 @@ All notable changes to CloudSync GUI are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- After a restart, account cards show the last synchronization recorded in the
+  activity history instead of *Last sync: never*.
+
 ## [1.0.0] - 2026-12-05
 
 The first stable release: everyday OneDrive and Google Drive synchronization

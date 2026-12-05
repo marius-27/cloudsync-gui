@@ -7,6 +7,9 @@ from cloudsync_gui.domain.errors import DomainValidationError
 from cloudsync_gui.domain.models.account import AccountId
 from cloudsync_gui.domain.models.provider import ProviderType
 
+SYNC_COMPLETED = "sync.completed"
+"""The kind of event recorded when a synchronization run has finished."""
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ActivityEvent:

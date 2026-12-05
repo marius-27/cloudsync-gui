@@ -1,5 +1,7 @@
 """A card that summarizes one cloud account and its synchronization."""
 
+from datetime import datetime
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QFrame,
@@ -153,6 +155,7 @@ class AccountCard(QFrame):
         )
 
         self._build_layout()
+        self._earlier_sync: datetime | None = None
         self.set_status(status)
         self.set_progress(None)
         self.set_storage(AccountStorage())
@@ -181,10 +184,13 @@ class AccountCard(QFrame):
         self.attention_button.setText(attention or "")
         self.attention_button.setVisible(attention is not None)
 
-        if status.last_sync_at is None:
+        # Until the engine reports a run of its own, the last one recorded
+        # in the activity history (an engine's status starts empty).
+        last_sync = status.last_sync_at or self._earlier_sync
+        if last_sync is None:
             self.last_sync_label.setText(self.tr("Last sync: never"))
         else:
-            when = status.last_sync_at.astimezone().strftime("%Y-%m-%d %H:%M")
+            when = last_sync.astimezone().strftime("%Y-%m-%d %H:%M")
             self.last_sync_label.setText(self.tr("Last sync: {when}").format(when=when))
 
         summary = status.last_transfers
@@ -202,6 +208,11 @@ class AccountCard(QFrame):
             self.tr("Stop") if status.is_active else self.tr("Start")
         )
         self.toggle_button.setEnabled(status.state not in TRANSITIONAL_STATES)
+
+    def set_earlier_sync(self, when: datetime | None) -> None:
+        """Show ``when`` as the last sync while the status has none."""
+        self._earlier_sync = when
+        self.set_status(self._status)
 
     def set_progress(self, progress: TransferProgress | None) -> None:
         """Show how far the running transfer is; None hides the bar."""

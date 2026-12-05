@@ -4,7 +4,7 @@ from collections.abc import Callable
 from datetime import datetime
 
 from cloudsync_gui.domain.models import AccountId, CloudAccount, SyncState, SyncStatus
-from cloudsync_gui.domain.models.activity import ActivityEvent
+from cloudsync_gui.domain.models.activity import SYNC_COMPLETED, ActivityEvent
 
 
 class ActivityRecorder:
@@ -60,7 +60,7 @@ class ActivityRecorder:
                 )
                 if transfers.bytes_transferred is not None:
                     message += f", {transfers.bytes_transferred} bytes transferred"
-            emit("sync.completed", message)
+            emit(SYNC_COMPLETED, message)
         if status.state is SyncState.ERROR and (
             previous is None
             or previous.state is not SyncState.ERROR

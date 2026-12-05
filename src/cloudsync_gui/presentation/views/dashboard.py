@@ -1,7 +1,8 @@
 """The dashboard: every connected account at a glance (FR-05)."""
 
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from datetime import datetime
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
@@ -52,6 +53,8 @@ class DashboardPage(QWidget):
         self._profiles: tuple[AccountProfile, ...] = ()
         self._storage: dict[AccountId, AccountStorage] = {}
         """Kept to show again on cards rebuilt after a settings change."""
+        self._earlier_syncs: dict[AccountId, datetime] = {}
+        """Last runs recorded before the application started, likewise."""
         self.cards: list[AccountCard] = []
 
         self.empty_label = QLabel(
@@ -147,6 +150,12 @@ class DashboardPage(QWidget):
             if card.account.id == account_id:
                 card.set_storage(storage)
 
+    def show_earlier_syncs(self, times: Mapping[AccountId, datetime]) -> None:
+        """When each account last synchronized before the application started."""
+        self._earlier_syncs = dict(times)
+        for card in self.cards:
+            card.set_earlier_sync(self._earlier_syncs.get(card.account.id))
+
     def _rebuild(self, status_of: StatusOf) -> None:
         for card in self.cards:
             self._cards_layout.removeWidget(card)
@@ -154,6 +163,8 @@ class DashboardPage(QWidget):
         self.cards = []
         for profile in self._profiles:
             card = AccountCard(profile.account, status_of(profile))
+            if profile.id in self._earlier_syncs:
+                card.set_earlier_sync(self._earlier_syncs[profile.id])
             if profile.id in self._storage:
                 card.set_storage(self._storage[profile.id])
             card.start_requested.connect(
