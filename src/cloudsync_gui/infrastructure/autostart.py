@@ -3,6 +3,7 @@
 import os
 import sys
 import tempfile
+from collections.abc import Mapping
 from contextlib import suppress
 from pathlib import Path
 
@@ -28,12 +29,42 @@ def _exec_arg(value: str) -> str:
     return f'"{value}"'
 
 
+def launch_command(
+    executable: str | None = None, environ: Mapping[str, str] | None = None
+) -> str:
+    """The ``Exec`` value of a launcher that starts this application again.
+
+    Run from an AppImage, the interpreter lives in a folder the AppImage
+    mounts for as long as it runs (``$APPDIR``, under /tmp), gone once the
+    application quits: the launcher starts the AppImage itself (``$APPIMAGE``)
+    instead. Both variables are set by the AppImage runtime; they are only
+    trusted when the interpreter really is inside ``$APPDIR``.
+    """
+    executable = executable or sys.executable
+    environ = os.environ if environ is None else environ
+    appimage, appdir = environ.get("APPIMAGE", ""), environ.get("APPDIR", "")
+    # Missing or empty, a variable is not an absolute path ("" is ".").
+    if (
+        Path(appimage).is_absolute()
+        and Path(appdir).is_absolute()
+        and Path(executable).is_relative_to(appdir)
+    ):
+        return _exec_arg(appimage)
+    return f"{_exec_arg(executable)} -m cloudsync_gui.main"
+
+
 class Autostart:
     """Manage only our own entry; never replace an unrelated file."""
 
-    def __init__(self, path: Path | None = None, executable: str | None = None) -> None:
+    def __init__(
+        self,
+        path: Path | None = None,
+        executable: str | None = None,
+        environ: Mapping[str, str] | None = None,
+    ) -> None:
         self._path = path or default_autostart_file()
-        self._executable = executable or sys.executable
+        self._executable = executable
+        self._environ = environ
 
     def is_enabled(self) -> bool:
         if self._path.is_symlink():
@@ -52,12 +83,12 @@ class Autostart:
         if not enabled:
             self._path.unlink(missing_ok=True)
             return
-        executable = _exec_arg(self._executable)
+        command = launch_command(self._executable, self._environ)
         content = (
             "[Desktop Entry]\n"
             "Type=Application\n"
             "Name=CloudSync GUI\n"
-            f"Exec={executable} -m cloudsync_gui.main\n"
+            f"Exec={command}\n"
             "Terminal=false\n"
             f"{_MARKER}\n"
         )
