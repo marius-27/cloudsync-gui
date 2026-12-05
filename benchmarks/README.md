@@ -70,8 +70,9 @@ uv run python -m benchmarks.verify /path/to/original/manifest.json /path/to/down
 
 The command reports missing, extra, changed and unsafe symbolic-link entries;
 it reads files and does not change them. The [OneDrive procedure](onedrive.md)
-describes a future real upload/download run. No cloud benchmark results have
-been collected yet.
+describes a real upload/download run. One upload and one download of
+`small-1000` have been [measured](results/onedrive-small-1000-2026-12-05.md);
+other profiles and repetitions have not.
 
 The [Google Drive procedure](google-drive.md) also requires a dedicated test
 account. A local integration test exercises the tooling with real rclone and
@@ -86,5 +87,4 @@ The [benchmark methodology](methodology.md) defines measurement boundaries,
 controls, repetition and reporting. It does not contain measured results.
 
 A [local rclone tooling baseline](results/local-rclone-2026-12-05.md) records
-actual tmpfs copies. It is not a cloud or application comparison; cloud
-benchmark results remain unmeasured.
+actual tmpfs copies. It is not a cloud or application comparison.

@@ -1,6 +1,8 @@
 # OneDrive benchmark procedure
 
-Status: **procedure prepared; no real OneDrive results have been measured**.
+Status: **one upload and one download of `small-1000` measured**; see
+[results/onedrive-small-1000-2026-12-05.md](results/onedrive-small-1000-2026-12-05.md).
+Other profiles and repeated trials have not been measured.
 Run it only with a dedicated test account and remote folder, not a folder with
 personal files. Record the machine, filesystem, application and OneDrive client
 versions, network conditions, profile, direction and every run's start and end
