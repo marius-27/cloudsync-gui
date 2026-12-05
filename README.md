@@ -41,6 +41,7 @@ data; they can be regenerated with `scripts/render_screenshots.py`.*
   relying on the application for important data
 - [Supported desktop environments](docs/desktop-environments.md)
 - [Benchmarks and measured results](benchmarks/README.md)
+- [Changelog](CHANGELOG.md)
 
 ## Requirements
 
