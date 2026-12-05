@@ -1,13 +1,13 @@
 """Register a user-owned XDG desktop launcher and application icon."""
 
 import os
-import sys
 import tempfile
+from collections.abc import Mapping
 from contextlib import suppress
 from importlib.resources import files
 from pathlib import Path
 
-from cloudsync_gui.infrastructure.autostart import _exec_arg
+from cloudsync_gui.infrastructure.autostart import launch_command
 
 _DESKTOP_MARKER = "X-CloudSync-Managed=true"
 _ICON_MARKER = "<!-- CloudSync GUI managed icon -->"
@@ -53,7 +53,10 @@ def _write_atomic(path: Path, content: str) -> None:
 
 
 def register_desktop_entry(
-    *, data_home: Path | None = None, executable: str | None = None
+    *,
+    data_home: Path | None = None,
+    executable: str | None = None,
+    environ: Mapping[str, str] | None = None,
 ) -> Path:
     """Install the launcher and icon, returning the launcher path."""
     root = data_home or _data_home()
@@ -63,7 +66,7 @@ def register_desktop_entry(
     )
     _check_destination(desktop, _DESKTOP_MARKER)
     _check_destination(icon, _ICON_MARKER)
-    command = _exec_arg(executable or sys.executable)
+    command = launch_command(executable, environ)
     svg = (
         files("cloudsync_gui")
         .joinpath("assets", "cloudsync-gui.svg")
@@ -74,7 +77,7 @@ def register_desktop_entry(
         "Type=Application\n"
         "Name=CloudSync GUI\n"
         "Comment=Synchronize cloud accounts\n"
-        f"Exec={command} -m cloudsync_gui.main\n"
+        f"Exec={command}\n"
         "Icon=cloudsync-gui-managed\n"
         "Terminal=false\n"
         "Categories=Network;FileTransfer;\n"
