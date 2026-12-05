@@ -1,6 +1,6 @@
 # Development package: build the source archive locally as described in README.md.
 pkgname=cloudsync-gui
-pkgver=0.3.0.dev0
+pkgver=1.0.0
 pkgrel=1
 pkgdesc='Linux desktop application for syncing OneDrive and Google Drive'
 arch=('any')
