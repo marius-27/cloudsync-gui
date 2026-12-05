@@ -140,7 +140,14 @@ def test_a_download_cut_short_by_a_kill_is_never_uploaded(
     setup.extra.write_text("--bwlimit 512k")
 
     setup.provider.sync_now(setup.account)
-    wait_until(lambda: any(setup.local.glob("big.bin.*.partial")), timeout_ms=20_000)
+    # rclone creates the partial file before it writes the first bytes. Wait
+    # for actual content so the test exercises recovery of a partial download.
+    wait_until(
+        lambda: any(
+            p.stat().st_size > 0 for p in setup.local.glob("big.bin.*.partial")
+        ),
+        timeout_ms=20_000,
+    )
     os.kill(rclone_working_on(setup.local), signal.SIGKILL)  # as the system would
     wait_until(lambda: not setup.status().is_active, timeout_ms=20_000)
     (partial,) = setup.local.glob("big.bin.*.partial")  # rclone left it

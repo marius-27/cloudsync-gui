@@ -1,0 +1,221 @@
+{
+  "format": 1,
+  "date": "2026-12-05",
+  "profile": "small-1000",
+  "workload": "1,000 new files under sim-1/ per provider; the upload folders also held 1,000 previously uploaded files",
+  "dataset": {
+    "files_per_provider": 1000,
+    "payload_bytes_per_provider": 4096000,
+    "manifest_sha256": {
+      "onedrive": "51581c713a2f90323ceafa342a89f88a947c86c211bddb676fd266846da26919",
+      "google_drive": "51581c713a2f90323ceafa342a89f88a947c86c211bddb676fd266846da26919"
+    }
+  },
+  "environment": {
+    "os": "CachyOS",
+    "kernel": "7.3.7-2-cachyos",
+    "cpu": "AMD Ryzen 7 4800HS",
+    "ram_gib_approx": 15,
+    "filesystem": "btrfs",
+    "application": "CloudSync GUI 0.3.0.dev0 (source, commit e2a3028)",
+    "engines": {
+      "onedrive": "onedrive v2.5.12 (abraunegg)",
+      "google_drive": "rclone v1.76.0, shared OAuth client"
+    },
+    "network": "home connection, not controlled; see google-drive-small-1000-2026-12-05.json for one measurement"
+  },
+  "upload": {
+    "run": "sim-small-1000-1",
+    "providers": {
+      "onedrive": {
+        "started": "2026-12-05T09:41:40.383283+00:00",
+        "completed": "2026-12-05T09:45:48.980982+00:00",
+        "message": "Synchronization completed: 1000 uploaded, 0 downloaded, 0 deleted locally, 0 deleted online",
+        "interval_seconds": 248.598
+      },
+      "google_drive": {
+        "started": "2026-12-05T09:41:41.393082+00:00",
+        "completed": "2026-12-05T10:19:48.934804+00:00",
+        "message": "Synchronization completed: 1000 uploaded, 0 downloaded, 0 deleted locally, 0 deleted online, 4579131 bytes transferred",
+        "interval_seconds": 2287.542
+      }
+    },
+    "overlap_seconds": 247.588,
+    "events": [
+      {
+        "at": "2026-12-05T09:41:40.383283+00:00",
+        "provider": "onedrive",
+        "kind": "sync.started",
+        "message": "Synchronization started"
+      },
+      {
+        "at": "2026-12-05T09:41:41.393082+00:00",
+        "provider": "google_drive",
+        "kind": "sync.started",
+        "message": "Synchronization started"
+      },
+      {
+        "at": "2026-12-05T09:45:48.980982+00:00",
+        "provider": "onedrive",
+        "kind": "sync.completed",
+        "message": "Synchronization completed: 1000 uploaded, 0 downloaded, 0 deleted locally, 0 deleted online"
+      },
+      {
+        "at": "2026-12-05T09:50:51.198042+00:00",
+        "provider": "onedrive",
+        "kind": "sync.completed",
+        "message": "Synchronization completed: 0 uploaded, 0 downloaded, 0 deleted locally, 0 deleted online"
+      },
+      {
+        "at": "2026-12-05T09:55:53.120015+00:00",
+        "provider": "onedrive",
+        "kind": "sync.completed",
+        "message": "Synchronization completed: 0 uploaded, 0 downloaded, 0 deleted locally, 0 deleted online"
+      },
+      {
+        "at": "2026-12-05T10:00:55.086664+00:00",
+        "provider": "onedrive",
+        "kind": "sync.completed",
+        "message": "Synchronization completed: 0 uploaded, 0 downloaded, 0 deleted locally, 0 deleted online"
+      },
+      {
+        "at": "2026-12-05T10:05:57.092817+00:00",
+        "provider": "onedrive",
+        "kind": "sync.completed",
+        "message": "Synchronization completed: 0 uploaded, 0 downloaded, 0 deleted locally, 0 deleted online"
+      },
+      {
+        "at": "2026-12-05T10:10:59.067531+00:00",
+        "provider": "onedrive",
+        "kind": "sync.completed",
+        "message": "Synchronization completed: 0 uploaded, 0 downloaded, 0 deleted locally, 0 deleted online"
+      },
+      {
+        "at": "2026-12-05T10:16:00.946447+00:00",
+        "provider": "onedrive",
+        "kind": "sync.completed",
+        "message": "Synchronization completed: 0 uploaded, 0 downloaded, 0 deleted locally, 0 deleted online"
+      },
+      {
+        "at": "2026-12-05T10:19:48.934804+00:00",
+        "provider": "google_drive",
+        "kind": "sync.completed",
+        "message": "Synchronization completed: 1000 uploaded, 0 downloaded, 0 deleted locally, 0 deleted online, 4579131 bytes transferred"
+      },
+      {
+        "at": "2026-12-05T10:20:15.514403+00:00",
+        "provider": "onedrive",
+        "kind": "sync.stopped",
+        "message": "Synchronization stopped"
+      }
+    ],
+    "session_resources": {
+      "format": 1,
+      "wall_seconds": 2335.5166353570003,
+      "sampled_cpu_seconds": 36.46,
+      "average_cpu_percent_one_core": 1.561110695939309,
+      "peak_summed_rss_bytes": 374767616,
+      "peak_process_count": 5,
+      "sample_count": 8858,
+      "sample_interval_seconds": 0.25,
+      "command_exit_code": 0
+    }
+  },
+  "download": {
+    "run": "sim-verify-1",
+    "providers": {
+      "onedrive": {
+        "started": "2026-12-05T10:21:29.782954+00:00",
+        "completed": "2026-12-05T10:23:34.127394+00:00",
+        "message": "Synchronization completed: 0 uploaded, 1000 downloaded, 0 deleted locally, 0 deleted online",
+        "interval_seconds": 124.344
+      },
+      "google_drive": {
+        "started": "2026-12-05T10:21:30.747946+00:00",
+        "completed": "2026-12-05T10:38:35.645249+00:00",
+        "message": "Synchronization completed: 0 uploaded, 1000 downloaded, 0 deleted locally, 0 deleted online, 4095738 bytes transferred",
+        "interval_seconds": 1024.897
+      }
+    },
+    "overlap_seconds": 123.379,
+    "events": [
+      {
+        "at": "2026-12-05T10:21:29.782954+00:00",
+        "provider": "onedrive",
+        "kind": "sync.started",
+        "message": "Synchronization started"
+      },
+      {
+        "at": "2026-12-05T10:21:30.747946+00:00",
+        "provider": "google_drive",
+        "kind": "sync.started",
+        "message": "Synchronization started"
+      },
+      {
+        "at": "2026-12-05T10:23:34.127394+00:00",
+        "provider": "onedrive",
+        "kind": "sync.completed",
+        "message": "Synchronization completed: 0 uploaded, 1000 downloaded, 0 deleted locally, 0 deleted online"
+      },
+      {
+        "at": "2026-12-05T10:28:36.766067+00:00",
+        "provider": "onedrive",
+        "kind": "sync.completed",
+        "message": "Synchronization completed: 0 uploaded, 0 downloaded, 0 deleted locally, 0 deleted online"
+      },
+      {
+        "at": "2026-12-05T10:33:39.049043+00:00",
+        "provider": "onedrive",
+        "kind": "sync.completed",
+        "message": "Synchronization completed: 0 uploaded, 0 downloaded, 0 deleted locally, 0 deleted online"
+      },
+      {
+        "at": "2026-12-05T10:38:35.645249+00:00",
+        "provider": "google_drive",
+        "kind": "sync.completed",
+        "message": "Synchronization completed: 0 uploaded, 1000 downloaded, 0 deleted locally, 0 deleted online, 4095738 bytes transferred"
+      },
+      {
+        "at": "2026-12-05T10:38:41.592472+00:00",
+        "provider": "onedrive",
+        "kind": "sync.completed",
+        "message": "Synchronization completed: 0 uploaded, 0 downloaded, 0 deleted locally, 0 deleted online"
+      },
+      {
+        "at": "2026-12-05T10:38:45.639516+00:00",
+        "provider": "onedrive",
+        "kind": "sync.stopped",
+        "message": "Synchronization stopped"
+      }
+    ],
+    "session_resources": {
+      "format": 1,
+      "wall_seconds": 1044.8202097920002,
+      "sampled_cpu_seconds": 22.25,
+      "average_cpu_percent_one_core": 2.129552988301161,
+      "peak_summed_rss_bytes": 368115712,
+      "peak_process_count": 5,
+      "sample_count": 3960,
+      "sample_interval_seconds": 0.25,
+      "command_exit_code": 0
+    },
+    "verification": {
+      "onedrive": {
+        "tool": "benchmarks.verify",
+        "ok": true,
+        "missing": 0,
+        "extra": 0,
+        "changed": 0,
+        "unsafe": 0
+      },
+      "google_drive": {
+        "tool": "benchmarks.verify",
+        "ok": true,
+        "missing": 0,
+        "extra": 0,
+        "changed": 0,
+        "unsafe": 0
+      }
+    }
+  }
+}
