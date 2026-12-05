@@ -10,6 +10,8 @@ All notable changes to CloudSync GUI are documented here. The format follows
 
 - After a restart, account cards show the last synchronization recorded in the
   activity history instead of *Last sync: never*.
+- Right after signing in, account cards ask for the online space again
+  instead of showing *This account is not signed in yet*.
 
 ## [1.0.0] - 2026-12-05
 

@@ -113,8 +113,6 @@ it when adding the account; existing accounts must be added again to use it.
   and the application can start at login, but both are off by default.
 - When a system tray is available, closing the window keeps the application
   running in the tray; use **File → Quit** to exit.
-- Known display issue in 1.0.0: right after signing in, a card can show *This
-  account is not signed in yet* until the application is restarted.
 
 ## Platform
 

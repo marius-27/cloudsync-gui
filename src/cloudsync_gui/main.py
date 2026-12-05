@@ -638,6 +638,7 @@ def main() -> int:
                 "MainWindow", "Account '{name}' is signed in."
             )
             asked_to_sign_in.discard(profile.id)
+            storage.signed_in(profile.account)
         elif renew:
             message = QCoreApplication.translate(
                 "MainWindow", "Account '{name}' was not signed in again."

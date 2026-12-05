@@ -87,6 +87,17 @@ class StorageOverview:
             account, lambda result: self._update(account.id, cloud=result)
         )
 
+    def signed_in(self, account: CloudAccount) -> None:
+        """The account has just been signed in: ask the service again.
+
+        Measured when the account was added, before its sign-in, the service
+        could only say it was not signed in; that answer is dropped at once.
+        """
+        cloud = self.known(account.id).cloud
+        if cloud is not None and cloud.sign_in_required:
+            self._update(account.id, cloud=None)
+        self.refresh(account, force_cloud=True)
+
     def on_status(self, status: SyncStatus) -> None:
         """After a run (or a monitor cycle) has ended, measure again."""
         if status.state not in (SyncState.STOPPED, SyncState.IDLE):

@@ -237,6 +237,58 @@ def test_measured_again_after_each_run(google_account: CloudAccount) -> None:
     assert setup.measured == 2
 
 
+class SigningIn(StorageReportingProvider, FakeProvider):
+    """Refuses until signed in; answers when the test says so."""
+
+    def __init__(self) -> None:
+        super().__init__(ProviderType.GOOGLE_DRIVE)
+        self.signed_in = False
+        self.waiting: list[StorageCallback] = []
+
+    def fetch_storage(self, account: CloudAccount, on_result: StorageCallback) -> None:
+        if not self.signed_in:
+            on_result(
+                StorageResult(
+                    None, "This account is not signed in yet.", sign_in_required=True
+                )
+            )
+        else:
+            self.waiting.append(on_result)
+
+
+def test_asked_again_after_signing_in(google_account: CloudAccount) -> None:
+    provider = SigningIn()
+    setup = Overview(google_account, provider)
+    setup.overview.refresh(google_account, force_cloud=True)  # just added
+    cloud = setup.overview.known(google_account.id).cloud
+    assert cloud is not None and cloud.sign_in_required
+
+    provider.signed_in = True
+    setup.overview.signed_in(google_account)
+    # The refusal goes at once, not when the service has answered.
+    assert setup.reports[-1][1] == AccountStorage(local=LOCAL)
+    assert len(provider.waiting) == 1
+
+    usage = StorageResult(StorageUsage(total=100, used=40, free=60))
+    provider.waiting[0](usage)
+    assert setup.overview.known(google_account.id).cloud == usage
+
+
+def test_signing_in_again_keeps_the_figures_until_the_answer(
+    google_account: CloudAccount,
+) -> None:
+    provider = SigningIn()
+    provider.signed_in = True
+    setup = Overview(google_account, provider)
+    setup.overview.refresh(google_account)
+    usage = StorageResult(StorageUsage(total=100, used=40, free=60))
+    provider.waiting.pop()(usage)
+
+    setup.overview.signed_in(google_account)  # renewed within ten minutes
+    assert setup.overview.known(google_account.id).cloud == usage
+    assert len(provider.waiting) == 1
+
+
 def test_labels(qapp: QCoreApplication) -> None:
     assert local_storage_label(AccountStorage()) is None
     assert local_storage_label(AccountStorage(local=LOCAL)) == (
