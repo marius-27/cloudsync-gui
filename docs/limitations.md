@@ -121,6 +121,7 @@ it when adding the account; existing accounts must be added again to use it.
 ## Platform
 
 - Linux only, with x86-64 AppImage builds. Flatpak is
-  [not supported](flatpak-compatibility.md).
+  [not supported](flatpak-compatibility.md). Desktop support is described in
+  [Supported desktop environments](desktop-environments.md).
 - Performance figures in this repository come from single runs on one machine
   and network; see the [benchmark methodology](../benchmarks/methodology.md).
