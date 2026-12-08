@@ -27,6 +27,7 @@ class SettingsDialog(QDialog):
         parent: QWidget | None = None,
         *,
         language: Language = Language.SYSTEM,
+        single_instance: bool = True,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(self.tr("Application Settings"))
@@ -70,6 +71,21 @@ class SettingsDialog(QDialog):
         group_layout = QVBoxLayout(group)
         for box in (self.notify_errors, self.notify_warnings, self.notify_completed):
             group_layout.addWidget(box)
+        self.single_instance_box = QCheckBox(
+            self.tr("Run only one copy of CloudSync GUI")
+        )
+        self.single_instance_box.setChecked(single_instance)
+        single_instance_note = QLabel(
+            self.tr(
+                "Opening the application again shows the window already open "
+                "instead of starting a second copy."
+            )
+        )
+        single_instance_note.setWordWrap(True)
+        startup = QGroupBox(self.tr("Startup"))
+        startup_layout = QVBoxLayout(startup)
+        startup_layout.addWidget(self.single_instance_box)
+        startup_layout.addWidget(single_instance_note)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
@@ -78,6 +94,7 @@ class SettingsDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addLayout(form)
         layout.addWidget(group)
+        layout.addWidget(startup)
         layout.addWidget(buttons)
 
     @property
@@ -87,6 +104,10 @@ class SettingsDialog(QDialog):
     @property
     def language(self) -> Language:
         return Language(self.language_choice.currentData())
+
+    @property
+    def single_instance(self) -> bool:
+        return self.single_instance_box.isChecked()
 
     @property
     def notifications(self) -> NotificationPreferences:

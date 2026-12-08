@@ -6,6 +6,12 @@ All notable changes to CloudSync GUI are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Run only one copy of CloudSync GUI** in **Settings → Application
+  Settings…**, on by default: opening the application again shows the window
+  already open (also from the tray) instead of starting a second copy.
+
 ### Fixed
 
 - After a restart, account cards show the last synchronization recorded in the

@@ -29,7 +29,7 @@ def default_settings_file() -> Path:
 
 
 def _settings(data: dict[str, Any]) -> ApplicationSettings:
-    if set(data) - {"version", "theme", "language", "notifications"}:
+    if set(data) - {"version", "theme", "language", "notifications", "single_instance"}:
         raise ValueError("Unknown settings fields")
     version = data.get("version")
     if type(version) is not int or version != 1:
@@ -47,6 +47,7 @@ def _settings(data: dict[str, Any]) -> ApplicationSettings:
             warnings=notifications.get("warnings", True),
             completed=notifications.get("completed", True),
         ),
+        single_instance=data.get("single_instance", True),
     )
 
 
@@ -74,6 +75,7 @@ class TomlSettingsRepository(SettingsRepository):
                 "version": 1,
                 "theme": settings.theme.value,
                 "language": settings.language.value,
+                "single_instance": settings.single_instance,
                 "notifications": {
                     "errors": settings.notifications.errors,
                     "warnings": settings.notifications.warnings,

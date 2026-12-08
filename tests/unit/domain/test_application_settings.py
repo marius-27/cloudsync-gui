@@ -21,6 +21,7 @@ def test_defaults_and_immutable_updates() -> None:
     assert settings.notifications == NotificationPreferences()
     assert settings.notifications.errors and settings.notifications.warnings
     assert settings.notifications.completed
+    assert settings.single_instance is True
     assert PresentationTheme is Theme
     updated = replace(settings, language=Language.ROMANIAN, theme=Theme.DARK)
     assert updated.language is Language.ROMANIAN
@@ -42,3 +43,5 @@ def test_rejects_untyped_settings() -> None:
         ApplicationSettings(language="ro")  # type: ignore[arg-type]
     with pytest.raises(DomainValidationError):
         ApplicationSettings(notifications={})  # type: ignore[arg-type]
+    with pytest.raises(DomainValidationError):
+        ApplicationSettings(single_instance=1)  # type: ignore[arg-type]

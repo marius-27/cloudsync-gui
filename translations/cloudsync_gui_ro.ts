@@ -563,6 +563,14 @@ Adăugați unul din Fișier &gt; Adaugă cont.</translation>
 <context>
     <name>MainWindow</name>
     <message>
+        <source>Already running</source>
+        <translation>Deja pornit</translation>
+    </message>
+    <message>
+        <source>CloudSync GUI is already running. Look for its window or its icon in the system tray.</source>
+        <translation>CloudSync GUI este deja pornit. Căutați fereastra sau pictograma lui din zona de notificare.</translation>
+    </message>
+    <message>
         <source>Theme not saved</source>
         <translation>Tema nu a fost salvată</translation>
     </message>
@@ -577,6 +585,10 @@ Adăugați unul din Fișier &gt; Adaugă cont.</translation>
     <message>
         <source>Restart CloudSync GUI to use the new language.</source>
         <translation>Reporniți CloudSync GUI pentru a folosi limba nouă.</translation>
+    </message>
+    <message>
+        <source>Setting not saved</source>
+        <translation>Setarea nu a fost salvată</translation>
     </message>
     <message>
         <source>Autostart not changed</source>
@@ -1346,6 +1358,18 @@ Aplicația raportează unele elemente pe care clientul spune că le-a omis, dar 
     <message>
         <source>Desktop notifications</source>
         <translation>Notificări pe desktop</translation>
+    </message>
+    <message>
+        <source>Run only one copy of CloudSync GUI</source>
+        <translation>Rulează o singură instanță a CloudSync GUI</translation>
+    </message>
+    <message>
+        <source>Opening the application again shows the window already open instead of starting a second copy.</source>
+        <translation>Deschiderea din nou a aplicației afișează fereastra deja deschisă, în loc să pornească o a doua instanță.</translation>
+    </message>
+    <message>
+        <source>Startup</source>
+        <translation>Pornire</translation>
     </message>
 </context>
 <context>
