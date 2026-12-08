@@ -141,3 +141,46 @@ def test_language_change_applies_only_when_accepted(qtbot: QtBot, accept: bool) 
         window.show_settings_dialog()
     assert changes == ([Language.ENGLISH] if accept else [])
     assert window.language is (Language.ENGLISH if accept else Language.SYSTEM)
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_dialog_shows_and_returns_single_instance(qtbot: QtBot, enabled: bool) -> None:
+    dialog = SettingsDialog(Theme.SYSTEM, single_instance=enabled)
+    qtbot.addWidget(dialog)
+    assert dialog.single_instance is enabled
+    dialog.single_instance_box.setChecked(not enabled)
+    assert dialog.single_instance is not enabled
+
+
+@pytest.mark.parametrize("accept", [True, False])
+def test_single_instance_change_applies_only_when_accepted(
+    qtbot: QtBot, accept: bool
+) -> None:
+    window = MainWindow()
+    qtbot.addWidget(window)
+    assert window.single_instance is True
+    changes: list[bool] = []
+    window.single_instance_changed.connect(changes.append)
+
+    def choose(dialog: SettingsDialog) -> int:
+        assert dialog.single_instance is True
+        dialog.single_instance_box.setChecked(False)
+        return (
+            QDialog.DialogCode.Accepted.value
+            if accept
+            else QDialog.DialogCode.Rejected.value
+        )
+
+    with patch.object(SettingsDialog, "exec", choose):
+        window.show_settings_dialog()
+    assert changes == ([False] if accept else [])
+    assert window.single_instance is not accept
+
+
+def test_unchanged_single_instance_is_not_announced(qtbot: QtBot) -> None:
+    window = MainWindow()
+    qtbot.addWidget(window)
+    changes: list[bool] = []
+    window.single_instance_changed.connect(changes.append)
+    window.set_single_instance(True)
+    assert changes == []

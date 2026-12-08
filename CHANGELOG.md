@@ -6,8 +6,17 @@ All notable changes to CloudSync GUI are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Run only one copy of CloudSync GUI** in **Settings → Application
+  Settings…**, on by default: opening the application again shows the window
+  already open (also from the tray) instead of starting a second copy.
+
 ### Fixed
 
+- The card of a Google Drive account kept in sync no longer shows *Stopped*
+  with a *Start* button that did nothing between two runs: it shows *Waiting
+  for the next check* and a *Stop* button that works.
 - After a restart, account cards show the last synchronization recorded in the
   activity history instead of *Last sync: never*.
 - Right after signing in, account cards ask for the online space again
