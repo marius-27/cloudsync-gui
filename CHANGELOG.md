@@ -4,6 +4,26 @@ All notable changes to CloudSync GUI are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+## [1.1.0] - 2026-12-08
+
+### Added
+
+- **Run only one copy of CloudSync GUI** in **Settings → Application
+  Settings…**, on by default: opening the application again shows the window
+  already open (also from the tray) instead of starting a second copy.
+
+### Fixed
+
+- The card of a Google Drive account kept in sync no longer shows *Stopped*
+  with a *Start* button that did nothing between two runs: it shows *Waiting
+  for the next check* and a *Stop* button that works.
+- After a restart, account cards show the last synchronization recorded in the
+  activity history instead of *Last sync: never*.
+- Right after signing in, account cards ask for the online space again
+  instead of showing *This account is not signed in yet*.
+
 ## [1.0.0] - 2026-12-05
 
 The first stable release: everyday OneDrive and Google Drive synchronization
@@ -113,6 +133,8 @@ relying on it for important data.
 - The initial PySide6 window with dashboard navigation, account cards, a
   provider selection dialog and light and dark themes.
 
+[Unreleased]: https://github.com/marius-27/cloudsync-gui/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/marius-27/cloudsync-gui/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/marius-27/cloudsync-gui/compare/v0.2.0...v1.0.0
 [0.2.0]: https://github.com/marius-27/cloudsync-gui/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/marius-27/cloudsync-gui/releases/tag/v0.1.0

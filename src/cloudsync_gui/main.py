@@ -138,6 +138,11 @@ from cloudsync_gui.infrastructure.providers.onedrive import (
 from cloudsync_gui.infrastructure.providers.onedrive.provider import (
     STOP_GRACE_PERIOD,
 )
+from cloudsync_gui.infrastructure.single_instance import (
+    RunningInstance,
+    claim_instance,
+    show_running_instance,
+)
 from cloudsync_gui.infrastructure.termination import TerminationSignals
 from cloudsync_gui.infrastructure.timers import qt_schedule
 from cloudsync_gui.infrastructure.watching import WatchdogChangeMonitor
@@ -190,6 +195,32 @@ def main() -> int:
         settings, settings_error = ApplicationSettings(), error
     # Before any window: texts are translated as they are created (D34).
     log.info("Interface language: %s", install_translations(app, settings.language))
+
+    # When the user wants one copy only, starting again shows the window
+    # already open. The first copy listens even when the option is off, so
+    # turning it on applies to the next start.
+    instance: RunningInstance | None = None
+    another_running = False
+    try:
+        instance = claim_instance(parent=app)
+        another_running = instance is None
+    except OSError as error:
+        log.warning("Could not look for another running copy: %s", error)
+    if another_running and settings.single_instance:
+        if show_running_instance():
+            log.info("Already running: showed the open window instead")
+        else:
+            log.warning("Already running, but the open copy did not answer")
+            QMessageBox.information(
+                None,
+                QCoreApplication.translate("MainWindow", "Already running"),
+                QCoreApplication.translate(
+                    "MainWindow",
+                    "CloudSync GUI is already running. Look for its window or "
+                    "its icon in the system tray.",
+                ),
+            )
+        return 0
 
     # Every saved change reaches the dashboard (FR-05), from wherever made.
     accounts_changed: list[Callable[[], None]] = []
@@ -412,6 +443,7 @@ def main() -> int:
     window.set_theme(settings.theme)
     window.set_notification_preferences(settings.notifications)
     window.set_language(settings.language)
+    window.set_single_instance(settings.single_instance)
 
     def store_settings(
         updated: ApplicationSettings, undo: Callable[[], None], title: str
@@ -457,9 +489,17 @@ def main() -> int:
                 10000,
             )
 
+    def save_single_instance(value: bool) -> None:
+        store_settings(
+            replace(settings, single_instance=value),
+            lambda: window.set_single_instance(settings.single_instance),
+            QCoreApplication.translate("MainWindow", "Setting not saved"),
+        )
+
     window.theme_changed.connect(save_theme)
     window.notification_preferences_changed.connect(save_notifications)
     window.language_changed.connect(save_language)
+    window.single_instance_changed.connect(save_single_instance)
     tray = ApplicationTray(
         window,
         lambda: [
@@ -467,6 +507,8 @@ def main() -> int:
             for profile in list_accounts()
         ],
     )
+    if instance is not None:
+        instance.show_requested.connect(tray.show_window)
 
     def change_autostart(enabled: bool) -> None:
         try:
@@ -638,6 +680,7 @@ def main() -> int:
                 "MainWindow", "Account '{name}' is signed in."
             )
             asked_to_sign_in.discard(profile.id)
+            storage.signed_in(profile.account)
         elif renew:
             message = QCoreApplication.translate(
                 "MainWindow", "Account '{name}' was not signed in again."
@@ -1259,6 +1302,21 @@ def main() -> int:
         )
     for profile in list_accounts():
         storage.refresh(profile.account, force_cloud=True)
+
+    # Engines start without a last run; the history knows the one before
+    # this start, so the cards need not say "never".
+    def read_earlier_syncs() -> object:
+        try:
+            return SqliteActivityRepository().last_completed()
+        except Exception:
+            log.exception("Could not read the last synchronizations")
+            return {}
+
+    def earlier_syncs_read(result: object) -> None:
+        if isinstance(result, dict):
+            window.show_earlier_syncs(result)
+
+    in_thread(read_earlier_syncs, earlier_syncs_read)
 
     if insecure_location is not None:
         QMessageBox.warning(

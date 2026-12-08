@@ -21,6 +21,7 @@ from cloudsync_gui.domain.models import (
 )
 from cloudsync_gui.infrastructure.persistence import TomlAccountRepository
 from cloudsync_gui.presentation.views import MainWindow
+from cloudsync_gui.presentation.views.dashboard import DashboardPage
 
 
 def profile(account: CloudAccount) -> AccountProfile:
@@ -293,3 +294,56 @@ def test_space_figures_survive_a_change_of_accounts(
     rebuilt = window.dashboard.cards[0]
     assert rebuilt.account == onedrive_account
     assert "3 file(s)" in rebuilt.local_storage_label.text()
+
+
+def test_runs_recorded_before_a_restart_reach_their_cards_and_survive_a_rebuild(
+    qtbot: QtBot, onedrive_account: CloudAccount, google_account: CloudAccount
+) -> None:
+    profiles = [profile(onedrive_account)]
+    window = window_with(qtbot, profiles)
+    earlier = datetime(2026, 12, 4, 18, 5, tzinfo=UTC)
+    shown = earlier.astimezone().strftime("%Y-%m-%d %H:%M")
+
+    window.show_earlier_syncs({onedrive_account.id: earlier})
+    assert window.dashboard.cards[0].last_sync_label.text() == f"Last sync: {shown}"
+
+    profiles.append(profile(google_account))
+    window.refresh_dashboard()
+    onedrive, google = window.dashboard.cards
+    assert onedrive.last_sync_label.text() == f"Last sync: {shown}"
+    assert google.last_sync_label.text() == "Last sync: never"
+
+
+def test_cards_of_scheduled_accounts_can_be_stopped(
+    qtbot: QtBot, google_account: CloudAccount
+) -> None:
+    owner = profile(google_account)
+    scheduled = [owner]
+    window = MainWindow(
+        list_accounts=lambda: [owner],
+        status_of=lambda p: SyncStatus(account_id=p.id),  # between two runs
+        stoppable_accounts=lambda: list(scheduled),
+    )
+    qtbot.addWidget(window)
+    card = window.dashboard.cards[0]
+    assert card.toggle_button.text() == "Stop"
+    window.stop_sync_requested.connect(lambda _profile: scheduled.clear())
+    with qtbot.waitSignal(window.stop_sync_requested) as stopped:
+        card.toggle_button.click()
+    assert stopped.args == [owner]
+    # No engine status follows: the card looks again by itself.
+    qtbot.waitUntil(lambda: card.toggle_button.text() == "Start")
+    window.start_sync_requested.connect(lambda p: scheduled.append(p))
+    card.toggle_button.click()
+    qtbot.waitUntil(lambda: card.toggle_button.text() == "Stop")
+
+
+def test_rebuilt_cards_keep_knowing_they_are_scheduled(
+    qtbot: QtBot, google_account: CloudAccount
+) -> None:
+    dashboard = DashboardPage()
+    qtbot.addWidget(dashboard)
+    owner = profile(google_account)
+    dashboard.show_scheduled(frozenset({owner.id}))
+    dashboard.show_accounts([owner], lambda p: SyncStatus(account_id=p.id))
+    assert dashboard.cards[0].toggle_button.text() == "Stop"

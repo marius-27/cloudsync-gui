@@ -58,7 +58,11 @@ def test_events_are_immutable() -> None:
 
 
 def test_repositories_must_implement_the_whole_contract() -> None:
-    assert ActivityRepository.__abstractmethods__ == {"append", "recent"}
+    assert ActivityRepository.__abstractmethods__ == {
+        "append",
+        "recent",
+        "last_completed",
+    }
     assert SettingsRepository.__abstractmethods__ == {"load", "save"}
     with pytest.raises(TypeError, match="abstract"):
         ActivityRepository()  # type: ignore[abstract]

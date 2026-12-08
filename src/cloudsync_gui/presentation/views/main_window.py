@@ -1,6 +1,7 @@
 """The application's main window."""
 
 from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QSize, QTimer, QUrl, Signal, SignalInstance
@@ -124,6 +125,8 @@ class MainWindow(QMainWindow):
     """Emitted with the NotificationPreferences after the user changes them."""
     language_changed = Signal(object)
     """Emitted with the Language the user chose; it applies after a restart."""
+    single_instance_changed = Signal(bool)
+    """Emitted when the user allows or forbids running a second copy."""
 
     def __init__(
         self,
@@ -160,6 +163,7 @@ class MainWindow(QMainWindow):
         self._manage_access_urls = dict(manage_access_urls or {})
         self._notification_preferences = NotificationPreferences()
         self._language = Language.SYSTEM
+        self._single_instance = True
         self.setObjectName("mainWindow")
         self.setMinimumSize(MINIMUM_SIZE)
         self.resize(DEFAULT_SIZE)
@@ -786,16 +790,32 @@ class MainWindow(QMainWindow):
         self._language = language
         self.language_changed.emit(language)
 
+    @property
+    def single_instance(self) -> bool:
+        """Whether starting the application again only shows this window."""
+        return self._single_instance
+
+    def set_single_instance(self, enabled: bool) -> None:
+        """Keep ``enabled`` as the current choice and announce a change."""
+        if enabled is self._single_instance:
+            return
+        self._single_instance = enabled
+        self.single_instance_changed.emit(enabled)
+
     def show_settings_dialog(self) -> None:
         current = next(
             theme for theme, action in self.theme_actions.items() if action.isChecked()
         )
         dialog = SettingsDialog(
-            current, self._notification_preferences, self, language=self._language
+            current,
+            self._notification_preferences,
+            self,
+            language=self._language,
+            single_instance=self._single_instance,
         )
         accepted = dialog.exec() == QDialog.DialogCode.Accepted
         chosen, notifications = dialog.theme, dialog.notifications
-        language = dialog.language
+        language, single_instance = dialog.language, dialog.single_instance
         _discard(dialog)
         if not accepted:
             return
@@ -803,6 +823,7 @@ class MainWindow(QMainWindow):
             self.set_theme(chosen)
         self.set_notification_preferences(notifications)
         self.set_language(language)
+        self.set_single_instance(single_instance)
 
     def _create_theme_actions(self) -> dict[Theme, QAction]:
         names = {
@@ -958,6 +979,7 @@ class MainWindow(QMainWindow):
     def _refresh_global_controls(self) -> None:
         profiles = self._list_accounts()
         stoppable = {p.id for p in self._stoppable_accounts()}
+        self.dashboard.show_scheduled(frozenset(stoppable))
         eligible = [p for p in profiles if not needs_the_user(self._status_of(p))]
         self.dashboard.set_global_controls(
             can_start=any(
@@ -987,6 +1009,10 @@ class MainWindow(QMainWindow):
         for profile in self._stoppable_accounts():
             self.stop_sync_requested.emit(profile)
         self._refresh_global_controls()
+
+    def show_earlier_syncs(self, times: Mapping[AccountId, datetime]) -> None:
+        """When each account last synchronized before the application started."""
+        self.dashboard.show_earlier_syncs(times)
 
     def show_storage(self, account_id: AccountId, storage: AccountStorage) -> None:
         """New space figures for one account."""

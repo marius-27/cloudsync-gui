@@ -1,5 +1,7 @@
 """A card that summarizes one cloud account and its synchronization."""
 
+from datetime import datetime
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QFrame,
@@ -153,6 +155,8 @@ class AccountCard(QFrame):
         )
 
         self._build_layout()
+        self._earlier_sync: datetime | None = None
+        self._scheduled = False
         self.set_status(status)
         self.set_progress(None)
         self.set_storage(AccountStorage())
@@ -167,11 +171,37 @@ class AccountCard(QFrame):
         """The account this card represents."""
         return self._account
 
+    @property
+    def kept_in_sync(self) -> bool:
+        """Whether the account synchronizes now or between scheduled runs."""
+        return self._status.is_active or self._scheduled
+
+    def set_scheduled(self, scheduled: bool) -> None:
+        """Whether the application runs the account's engine again by itself.
+
+        Between two scheduled runs (rclone) no engine runs and the status is
+        "stopped", yet the account is kept in sync and can be stopped.
+        """
+        self._scheduled = scheduled
+        self.set_status(self._status)
+
+    def _waiting(self, status: SyncStatus) -> bool:
+        return (
+            self._scheduled
+            and status.state is SyncState.STOPPED
+            and not (status.offline or status.rate_limited)
+        )
+
     def set_status(self, status: SyncStatus) -> None:
         """Refresh the card to reflect ``status``."""
         self._status = status
-        self.state_label.setText(status_label(status))
+        waiting = self._waiting(status)
+        self.state_label.setText(
+            self.tr("Waiting for the next check") if waiting else status_label(status)
+        )
         kind = indicator_kind(status)
+        if waiting and kind == "stopped":
+            kind = "ok"
         self.indicator.setProperty("kind", kind)
         self.indicator.setStyleSheet(f"color: {INDICATOR_COLOURS[kind]};")
         self.error_label.setStyleSheet(
@@ -181,10 +211,13 @@ class AccountCard(QFrame):
         self.attention_button.setText(attention or "")
         self.attention_button.setVisible(attention is not None)
 
-        if status.last_sync_at is None:
+        # Until the engine reports a run of its own, the last one recorded
+        # in the activity history (an engine's status starts empty).
+        last_sync = status.last_sync_at or self._earlier_sync
+        if last_sync is None:
             self.last_sync_label.setText(self.tr("Last sync: never"))
         else:
-            when = status.last_sync_at.astimezone().strftime("%Y-%m-%d %H:%M")
+            when = last_sync.astimezone().strftime("%Y-%m-%d %H:%M")
             self.last_sync_label.setText(self.tr("Last sync: {when}").format(when=when))
 
         summary = status.last_transfers
@@ -199,9 +232,14 @@ class AccountCard(QFrame):
         self.warning_label.setVisible(bool(status.warning_message))
 
         self.toggle_button.setText(
-            self.tr("Stop") if status.is_active else self.tr("Start")
+            self.tr("Stop") if self.kept_in_sync else self.tr("Start")
         )
         self.toggle_button.setEnabled(status.state not in TRANSITIONAL_STATES)
+
+    def set_earlier_sync(self, when: datetime | None) -> None:
+        """Show ``when`` as the last sync while the status has none."""
+        self._earlier_sync = when
+        self.set_status(self._status)
 
     def set_progress(self, progress: TransferProgress | None) -> None:
         """Show how far the running transfer is; None hides the bar."""
@@ -227,7 +265,7 @@ class AccountCard(QFrame):
             label.setVisible(text is not None)
 
     def _on_toggle_clicked(self) -> None:
-        if self._status.is_active:
+        if self.kept_in_sync:
             self.stop_requested.emit(self._account.id)
         else:
             self.start_requested.emit(self._account.id)

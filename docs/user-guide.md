@@ -129,6 +129,10 @@ credentials; review it for sensitive information before sharing it.
 
 Open **Settings → Application Settings…** for theme, language and notification
 preferences. A language change takes effect after restarting the application.
+**Run only one copy of CloudSync GUI**, on by default, makes opening the
+application again show the window already open instead of starting a second
+copy. On Wayland the desktop may only highlight that window in the panel
+rather than bring it to the front.
 **View → Start at Login** controls application autostart, and **View → Theme**
 provides quick theme choices. **File → Add to Applications Menu** creates a
 user-level launcher when needed.

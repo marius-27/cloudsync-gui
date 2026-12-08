@@ -8,6 +8,10 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Waiting for the next check</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Last sync: never</source>
         <translation type="unfinished"></translation>
     </message>
@@ -554,6 +558,14 @@ Add one with File &gt; Add Account.</source>
 <context>
     <name>MainWindow</name>
     <message>
+        <source>Already running</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>CloudSync GUI is already running. Look for its window or its icon in the system tray.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Theme not saved</source>
         <translation type="unfinished"></translation>
     </message>
@@ -567,6 +579,10 @@ Add one with File &gt; Add Account.</source>
     </message>
     <message>
         <source>Restart CloudSync GUI to use the new language.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Setting not saved</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -1313,6 +1329,18 @@ The application reports some items the client says it skipped, but this is not a
     </message>
     <message>
         <source>Desktop notifications</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Run only one copy of CloudSync GUI</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Opening the application again shows the window already open instead of starting a second copy.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Startup</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
