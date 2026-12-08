@@ -6,6 +6,8 @@ All notable changes to CloudSync GUI are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-08
+
 ### Added
 
 - **Run only one copy of CloudSync GUI** in **Settings → Application
@@ -131,7 +133,8 @@ relying on it for important data.
 - The initial PySide6 window with dashboard navigation, account cards, a
   provider selection dialog and light and dark themes.
 
-[Unreleased]: https://github.com/marius-27/cloudsync-gui/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/marius-27/cloudsync-gui/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/marius-27/cloudsync-gui/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/marius-27/cloudsync-gui/compare/v0.2.0...v1.0.0
 [0.2.0]: https://github.com/marius-27/cloudsync-gui/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/marius-27/cloudsync-gui/releases/tag/v0.1.0
