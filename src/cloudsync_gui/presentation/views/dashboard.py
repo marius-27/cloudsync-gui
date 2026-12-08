@@ -55,6 +55,8 @@ class DashboardPage(QWidget):
         """Kept to show again on cards rebuilt after a settings change."""
         self._earlier_syncs: dict[AccountId, datetime] = {}
         """Last runs recorded before the application started, likewise."""
+        self._scheduled: frozenset[AccountId] = frozenset()
+        """Accounts the application keeps in sync between engine runs."""
         self.cards: list[AccountCard] = []
 
         self.empty_label = QLabel(
@@ -150,6 +152,12 @@ class DashboardPage(QWidget):
             if card.account.id == account_id:
                 card.set_storage(storage)
 
+    def show_scheduled(self, account_ids: frozenset[AccountId]) -> None:
+        """Which accounts are kept in sync even while no engine runs."""
+        self._scheduled = account_ids
+        for card in self.cards:
+            card.set_scheduled(card.account.id in account_ids)
+
     def show_earlier_syncs(self, times: Mapping[AccountId, datetime]) -> None:
         """When each account last synchronized before the application started."""
         self._earlier_syncs = dict(times)
@@ -163,6 +171,7 @@ class DashboardPage(QWidget):
         self.cards = []
         for profile in self._profiles:
             card = AccountCard(profile.account, status_of(profile))
+            card.set_scheduled(profile.id in self._scheduled)
             if profile.id in self._earlier_syncs:
                 card.set_earlier_sync(self._earlier_syncs[profile.id])
             if profile.id in self._storage:

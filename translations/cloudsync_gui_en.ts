@@ -8,6 +8,10 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Waiting for the next check</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Last sync: never</source>
         <translation type="unfinished"></translation>
     </message>

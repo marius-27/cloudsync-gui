@@ -979,6 +979,7 @@ class MainWindow(QMainWindow):
     def _refresh_global_controls(self) -> None:
         profiles = self._list_accounts()
         stoppable = {p.id for p in self._stoppable_accounts()}
+        self.dashboard.show_scheduled(frozenset(stoppable))
         eligible = [p for p in profiles if not needs_the_user(self._status_of(p))]
         self.dashboard.set_global_controls(
             can_start=any(

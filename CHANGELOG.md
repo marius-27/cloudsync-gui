@@ -14,6 +14,9 @@ All notable changes to CloudSync GUI are documented here. The format follows
 
 ### Fixed
 
+- The card of a Google Drive account kept in sync no longer shows *Stopped*
+  with a *Start* button that did nothing between two runs: it shows *Waiting
+  for the next check* and a *Stop* button that works.
 - After a restart, account cards show the last synchronization recorded in the
   activity history instead of *Last sync: never*.
 - Right after signing in, account cards ask for the online space again

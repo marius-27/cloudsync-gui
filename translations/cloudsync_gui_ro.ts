@@ -8,6 +8,10 @@
         <translation>Deschide folderul</translation>
     </message>
     <message>
+        <source>Waiting for the next check</source>
+        <translation>Se așteaptă următoarea verificare</translation>
+    </message>
+    <message>
         <source>Last sync: never</source>
         <translation>Ultima sincronizare: niciodată</translation>
     </message>

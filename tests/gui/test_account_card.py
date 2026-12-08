@@ -145,3 +145,28 @@ def test_shows_nonfatal_warning(
     )
     assert not card.warning_label.isHidden()
     assert card.warning_label.text() == "Document skipped"
+
+
+def test_a_scheduled_account_between_runs_offers_stop(
+    qtbot: QtBot, card: AccountCard, onedrive_account: CloudAccount
+) -> None:
+    card.set_scheduled(True)
+    assert card.state_label.text() == "Waiting for the next check"
+    assert card.indicator.property("kind") == "ok"
+    assert card.toggle_button.text() == "Stop"
+    with qtbot.waitSignal(card.stop_requested) as stopped:
+        card.toggle_button.click()
+    assert stopped.args == [onedrive_account.id]
+    card.set_scheduled(False)
+    assert card.state_label.text() == "Stopped"
+    assert card.toggle_button.text() == "Start"
+
+
+def test_a_scheduled_account_keeps_showing_its_errors(
+    card: AccountCard, onedrive_account: CloudAccount
+) -> None:
+    card.set_scheduled(True)
+    card.set_status(status(onedrive_account, SyncState.ERROR))
+    assert card.state_label.text() == "Error"
+    assert card.indicator.property("kind") == "error"
+    assert card.toggle_button.text() == "Stop"  # stops the retries
