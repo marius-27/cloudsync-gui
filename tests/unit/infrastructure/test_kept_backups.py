@@ -10,6 +10,7 @@ import pytest
 from cloudsync_gui.domain.models import AccountId, KeptBackup
 from cloudsync_gui.infrastructure.kept_backups import (
     TrashError,
+    current_file,
     find_safe_backups,
     list_kept_backups,
     restore_kept_backup,
@@ -441,3 +442,47 @@ def test_onedrive_copies_are_never_restored_or_trashed(
     with pytest.raises(OSError, match="not one of the account's backups"):
         trash_kept_backups([entry], backups, trash=FakeTrash(tmp_path / "Trash"))
     assert entry.file.read_text(encoding="utf-8") == "mine"
+
+
+def test_the_current_file_of_a_kept_backup(backups: Path, local: Path) -> None:
+    write(backups / "work" / "2026-12-02_09-00-00" / "docs" / "plan.txt", "old")
+    entry = only_backup(backups)
+    assert current_file(entry, local) is None
+    write(local / "docs" / "plan.txt", "new")
+    assert current_file(entry, local) == local / "docs" / "plan.txt"
+
+
+def test_the_file_a_onedrive_copy_was_made_from(local: Path) -> None:
+    write(local / "my-plan-laptop-safeBackup-0001.txt", "mine")
+    write(local / "Makefile-my-pc-safeBackup-0002", "mine")
+    copies = {str(e.path): e for e in find_safe_backups(local, WORK)}
+    copy = copies["my-plan-laptop-safeBackup-0001.txt"]
+    assert current_file(copy, local) is None
+    write(local / "my.txt", "shorter name")
+    assert current_file(copy, local) == local / "my.txt"
+    write(local / "my-plan.txt", "longest name wins")
+    assert current_file(copy, local) == local / "my-plan.txt"
+    write(local / "Makefile-my", "")
+    assert current_file(copies["Makefile-my-pc-safeBackup-0002"], local) == (
+        local / "Makefile-my"
+    )
+
+
+def test_a_current_file_through_a_link_does_not_count(
+    backups: Path, local: Path, tmp_path: Path
+) -> None:
+    write(backups / "work" / "2026-12-02_09-00-00" / "docs" / "plan.txt", "old")
+    write(tmp_path / "outside" / "plan.txt", "theirs")
+    (local / "docs").symlink_to(tmp_path / "outside")
+    assert current_file(only_backup(backups), local) is None
+    (local / "docs").unlink()
+    (local / "docs").mkdir()
+    (local / "docs" / "plan.txt").symlink_to(tmp_path / "outside" / "plan.txt")
+    assert current_file(only_backup(backups), local) is None
+
+
+def test_a_place_outside_the_folder_has_no_current_file(
+    backups: Path, local: Path
+) -> None:
+    entry = replace(only_backup_after_write(backups), path=PurePosixPath("../x"))
+    assert current_file(entry, local) is None

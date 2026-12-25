@@ -15,8 +15,9 @@ from cloudsync_gui.domain.models import (
     KeptBackup,
     SyncDirection,
 )
+from cloudsync_gui.infrastructure.file_reading import read_content
 from cloudsync_gui.infrastructure.kept_backups import TrashError
-from cloudsync_gui.presentation.dialogs import BackupsDialog
+from cloudsync_gui.presentation.dialogs import BackupsDialog, CompareDialog
 from cloudsync_gui.presentation.labels import data_size
 from cloudsync_gui.presentation.views import MainWindow
 
@@ -631,3 +632,114 @@ def test_onedrive_copies_are_only_shown(
     assert answers.questions == []
     assert restored == []
     assert trashed == []
+
+
+class Shown:
+    """Records the compare windows opened, instead of showing them."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.windows: list[CompareDialog] = []
+
+        def exec_(viewer: CompareDialog) -> int:
+            self.windows.append(viewer)
+            return 0
+
+        monkeypatch.setattr(CompareDialog, "exec", exec_)
+
+
+def test_compare_a_kept_file_with_the_current_one(
+    qtbot: QtBot,
+    google_account: CloudAccount,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (tmp_path / "plan.txt").write_text("old\n", encoding="utf-8")
+    current = tmp_path / "now.txt"
+    current.write_text("new\n", encoding="utf-8")
+    backup = kept(google_account, tmp_path, "plan.txt")
+    shown = Shown(monkeypatch)
+    asked: list[KeptBackup] = []
+
+    def find_current(_who: AccountProfile, b: KeptBackup) -> Path | None:
+        asked.append(b)
+        return current
+
+    dialog = BackupsDialog(
+        [profile(google_account)],
+        lambda _: [backup],
+        read_content=read_content,
+        find_current=find_current,
+    )
+    qtbot.addWidget(dialog)
+    assert dialog.compare_button.isEnabled()
+
+    dialog.compare_button.click()
+
+    assert asked == [backup]
+    (viewer,) = shown.windows
+    assert viewer.summary.text() == "1 difference(s)."
+    header = viewer.diff_list.headerItem()
+    assert [header.text(1), header.text(4)] == ["Kept copy", "Current file"]
+
+
+def test_without_a_current_file_only_the_kept_one_is_shown(
+    qtbot: QtBot,
+    google_account: CloudAccount,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (tmp_path / "plan.txt").write_text("old\n", encoding="utf-8")
+    shown = Shown(monkeypatch)
+    dialog = BackupsDialog(
+        [profile(google_account)],
+        lambda _: [kept(google_account, tmp_path, "plan.txt")],
+        read_content=read_content,
+    )
+    qtbot.addWidget(dialog)
+    item = dialog.backup_list.topLevelItem(0)
+    assert item is not None
+    dialog.backup_list.itemDoubleClicked.emit(item, 0)
+    (viewer,) = shown.windows
+    assert viewer.text_view.toPlainText() == "old\n"
+
+
+def test_compare_needs_exactly_one_file(
+    qtbot: QtBot, google_account: CloudAccount, tmp_path: Path
+) -> None:
+    dialog = BackupsDialog(
+        [profile(google_account)],
+        lambda _: [
+            kept(google_account, tmp_path, "a.txt"),
+            kept(google_account, tmp_path, "b.txt"),
+        ],
+        read_content=read_content,
+    )
+    qtbot.addWidget(dialog)
+    dialog.backup_list.selectAll()
+    assert not dialog.compare_button.isEnabled()
+
+
+def test_without_a_way_to_read_there_is_no_compare(
+    qtbot: QtBot,
+    google_account: CloudAccount,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (tmp_path / "docs").mkdir()
+    opened: list[Path] = []
+
+    def open_folder(folder: Path) -> bool:
+        opened.append(folder)
+        return True
+
+    dialog = BackupsDialog(
+        [profile(google_account)],
+        lambda _: [kept(google_account, tmp_path, "docs/a.txt")],
+        open_folder=open_folder,
+    )
+    qtbot.addWidget(dialog)
+    assert dialog.compare_button.isHidden()
+    item = dialog.backup_list.topLevelItem(0)
+    assert item is not None
+    dialog.backup_list.itemDoubleClicked.emit(item, 0)
+    assert opened == [tmp_path / "docs"]
