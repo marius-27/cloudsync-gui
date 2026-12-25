@@ -12,7 +12,7 @@ window's job, and removing one would remove it online as well. Listing
 searches the whole folder, so it runs in the background.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
 
@@ -33,7 +33,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from cloudsync_gui.domain.models import AccountProfile, KeptBackup, SyncDirection
+from cloudsync_gui.domain.models import (
+    AccountProfile,
+    KeptBackup,
+    ProviderType,
+    SyncDirection,
+)
 from cloudsync_gui.presentation.dialogs.compare_dialog import (
     CompareDialog,
     ReadContent,
@@ -68,6 +73,10 @@ TrashBackups = Callable[[list[KeptBackup]], int]
 a ``moved`` count when some were moved before the failure."""
 
 
+def _open_in_browser(url: str) -> bool:
+    return QDesktopServices.openUrl(QUrl(url))
+
+
 def _open_in_file_manager(folder: Path) -> bool:
     return QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
@@ -93,6 +102,8 @@ class BackupsDialog(QDialog):
         background: Background = _at_once,
         read_content: ReadContent | None = None,
         find_current: FindCurrent = lambda _profile, _backup: None,
+        version_history_urls: Mapping[ProviderType, str] | None = None,
+        open_url: Callable[[str], bool] = _open_in_browser,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(self.tr("Backups"))
@@ -106,6 +117,8 @@ class BackupsDialog(QDialog):
         self._background = background
         self._read_content = read_content
         self._find_current = find_current
+        self._history_urls = dict(version_history_urls or {})
+        self._open_url = open_url
         self._backups: list[KeptBackup] = []
         self._loads = 0
         """Counts the loads started; only the latest one's result is shown."""
@@ -130,6 +143,11 @@ class BackupsDialog(QDialog):
         account_row = QHBoxLayout()
         account_row.addWidget(QLabel(self.tr("Account:")))
         account_row.addWidget(self.account_choice, stretch=1)
+        self.online_history_button = QPushButton(self.tr("Online Version History…"))
+        self.online_history_button.setAutoDefault(False)
+        self.online_history_button.setVisible(bool(self._history_urls))
+        self.online_history_button.clicked.connect(self.show_online_history)
+        account_row.addWidget(self.online_history_button)
 
         self.backup_list = QTreeWidget()
         self.backup_list.setRootIsDecorated(False)
@@ -296,6 +314,53 @@ class BackupsDialog(QDialog):
             return
         QMessageBox.warning(self, self.tr("Open Folder"), problem.format(folder=folder))
 
+    def show_online_history(self) -> None:
+        """Explain where the service keeps earlier versions, and open it."""
+        profile = self.current_account()
+        if profile is None or profile.provider not in self._history_urls:
+            return
+        url = self._history_urls[profile.provider]
+        if profile.provider is ProviderType.GOOGLE_DRIVE:
+            how = self.tr(
+                "Google Drive keeps earlier versions of a file online. On the "
+                "Google Drive website, right-click a file and choose File "
+                "information > Manage versions to see, download or restore "
+                "them; they are usually kept for 30 days or 100 versions, "
+                "unless you choose to keep one forever. For Google Docs, "
+                "Sheets and Slides, use File > Version history inside the "
+                "document. Deleted files are in the trash."
+            )
+        else:
+            how = self.tr(
+                "OneDrive keeps earlier versions of a file online. On the "
+                "OneDrive website, select a file and choose Version history "
+                "to see or restore them. Deleted files are in the recycle "
+                "bin. For a work or school account, open OneDrive from your "
+                "organization's Microsoft 365 page instead."
+            )
+        text = (
+            how
+            + "\n\n"
+            + self.tr(
+                "The application cannot show these versions itself; this "
+                "window lists only the copies kept on this computer."
+            )
+        )
+        buttons = QMessageBox.StandardButton
+        answer = QMessageBox.information(
+            self,
+            self.tr("Online Version History"),
+            text,
+            buttons.Open | buttons.Close,
+            buttons.Close,
+        )
+        if answer == buttons.Open and not self._open_url(url):
+            QMessageBox.warning(
+                self,
+                self.tr("Online Version History"),
+                self.tr("The browser could not be opened for {url}.").format(url=url),
+            )
+
     def compare_selected(self) -> None:
         """Show the selected file next to the one now in its place.
 
@@ -416,6 +481,10 @@ class BackupsDialog(QDialog):
 
     def _update_buttons(self) -> None:
         chosen = self.selected_backups()
+        profile_now = self.current_account()
+        self.online_history_button.setEnabled(
+            profile_now is not None and profile_now.provider in self._history_urls
+        )
         self.open_folder_button.setEnabled(len(chosen) == 1)
         self.compare_button.setEnabled(len(chosen) == 1)
         profile = self.current_account()

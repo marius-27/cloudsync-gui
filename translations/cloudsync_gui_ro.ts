@@ -168,6 +168,10 @@
         <translation>Cont:</translation>
     </message>
     <message>
+        <source>Online Version History…</source>
+        <translation>Istoric versiuni online…</translation>
+    </message>
+    <message>
         <source>File</source>
         <translation>Fișier</translation>
     </message>
@@ -242,6 +246,26 @@
     <message>
         <source>The file manager could not be opened for {folder}.</source>
         <translation>Managerul de fișiere nu a putut fi deschis pentru {folder}.</translation>
+    </message>
+    <message>
+        <source>Google Drive keeps earlier versions of a file online. On the Google Drive website, right-click a file and choose File information &gt; Manage versions to see, download or restore them; they are usually kept for 30 days or 100 versions, unless you choose to keep one forever. For Google Docs, Sheets and Slides, use File &gt; Version history inside the document. Deleted files are in the trash.</source>
+        <translation>Google Drive păstrează online versiunile anterioare ale unui fișier. Pe site-ul Google Drive, faceți clic dreapta pe un fișier și alegeți Informații despre fișier &gt; Gestionați versiunile (File information &gt; Manage versions) ca să le vedeți, descărcați sau restaurați; de obicei sunt păstrate 30 de zile sau 100 de versiuni, dacă nu alegeți să păstrați una pentru totdeauna. Pentru Google Docs, Sheets și Slides, folosiți Fișier &gt; Istoricul versiunilor (File &gt; Version history) din document. Fișierele șterse sunt în coșul de gunoi.</translation>
+    </message>
+    <message>
+        <source>OneDrive keeps earlier versions of a file online. On the OneDrive website, select a file and choose Version history to see or restore them. Deleted files are in the recycle bin. For a work or school account, open OneDrive from your organization&apos;s Microsoft 365 page instead.</source>
+        <translation>OneDrive păstrează online versiunile anterioare ale unui fișier. Pe site-ul OneDrive, selectați un fișier și alegeți Istoric versiuni (Version history) ca să le vedeți sau restaurați. Fișierele șterse sunt în coșul de reciclare. Pentru un cont de serviciu sau școală, deschideți OneDrive din pagina Microsoft 365 a organizației.</translation>
+    </message>
+    <message>
+        <source>The application cannot show these versions itself; this window lists only the copies kept on this computer.</source>
+        <translation>Aplicația nu poate afișa ea însăși aceste versiuni; această fereastră arată doar copiile păstrate pe acest computer.</translation>
+    </message>
+    <message>
+        <source>Online Version History</source>
+        <translation>Istoric versiuni online</translation>
+    </message>
+    <message>
+        <source>The browser could not be opened for {url}.</source>
+        <translation>Browserul nu a putut fi deschis pentru {url}.</translation>
     </message>
     <message>
         <source>Kept copy</source>
