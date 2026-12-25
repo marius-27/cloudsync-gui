@@ -1133,6 +1133,8 @@ def main() -> int:
             conflict_history(),
             parent=window,
             backup_folder=conflict_resolver.backup_root,
+            read_content=read_content,
+            background=in_thread,
         )
 
         def resolve(

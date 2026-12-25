@@ -492,6 +492,10 @@ They can be recovered from the trash until it is emptied.</numerusform>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Compare Versions…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Decision</source>
         <translation type="unfinished"></translation>
     </message>
@@ -521,6 +525,10 @@ They can be recovered from the trash until it is emptied.</numerusform>
     </message>
     <message>
         <source>Kept both</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Where the versions are is not known.</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
