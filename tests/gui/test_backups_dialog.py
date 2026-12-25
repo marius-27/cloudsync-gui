@@ -494,3 +494,140 @@ def test_a_synchronizing_account_cannot_move_to_the_trash(
     dialog.trash_selected()
     assert answers.questions == []
     assert trashed == []
+
+
+class LaterBackground:
+    """Runs background work only when told to, to see the window meanwhile."""
+
+    def __init__(self) -> None:
+        self.waiting: list[tuple[Callable[[], object], Callable[[object], None]]] = []
+
+    def __call__(
+        self, work: Callable[[], object], on_done: Callable[[object], None]
+    ) -> None:
+        self.waiting.append((work, on_done))
+
+    def finish(self, index: int = 0) -> None:
+        work, on_done = self.waiting.pop(index)
+        on_done(work())
+
+
+def test_files_are_looked_for_in_the_background(
+    qtbot: QtBot, google_account: CloudAccount, tmp_path: Path
+) -> None:
+    background = LaterBackground()
+    dialog = BackupsDialog(
+        [profile(google_account)],
+        lambda _: [kept(google_account, tmp_path, "plan.txt")],
+        background=background,
+    )
+    qtbot.addWidget(dialog)
+    assert dialog.message.text() == "Looking for kept files…"
+    assert rows(dialog) == []
+    background.finish()
+    assert [row[0] for row in rows(dialog)] == ["plan.txt"]
+    assert dialog.message.text() == "1 file(s) kept."
+
+
+def test_only_the_latest_search_is_shown(
+    qtbot: QtBot,
+    google_account: CloudAccount,
+    onedrive_account: CloudAccount,
+    tmp_path: Path,
+) -> None:
+    background = LaterBackground()
+    google, onedrive = profile(google_account), profile(onedrive_account)
+    names = {google.id: "google.txt", onedrive.id: "onedrive.txt"}
+    dialog = BackupsDialog(
+        [google, onedrive],
+        lambda who: [kept(who.account, tmp_path, names[who.id])],
+        background=background,
+    )
+    qtbot.addWidget(dialog)
+    dialog.account_choice.setCurrentIndex(1)
+    background.finish(1)
+    background.finish(0)
+    assert [row[0] for row in rows(dialog)] == ["onedrive.txt"]
+
+
+def test_a_search_ending_after_the_window_closed_is_ignored(
+    qtbot: QtBot, google_account: CloudAccount, tmp_path: Path
+) -> None:
+    background = LaterBackground()
+    dialog = BackupsDialog(
+        [profile(google_account)],
+        lambda _: [kept(google_account, tmp_path, "plan.txt")],
+        background=background,
+    )
+    qtbot.addWidget(dialog)
+    dialog.reject()
+    background.finish()
+    assert rows(dialog) == []
+
+
+def test_a_message_after_a_change_waits_for_the_new_list(
+    qtbot: QtBot,
+    google_account: CloudAccount,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    background = LaterBackground()
+    found = [kept(google_account, tmp_path, "plan.txt")]
+    Answers(monkeypatch, YES)
+    dialog = BackupsDialog(
+        [profile(google_account)],
+        lambda _: list(found),
+        restore=lambda _w, _b: found.clear(),
+        background=background,
+    )
+    qtbot.addWidget(dialog)
+    background.finish()
+    dialog.restore_selected()
+    assert dialog.message.text() == "Looking for kept files…"
+    background.finish()
+    assert rows(dialog) == []
+    assert dialog.message.text() == "plan.txt was restored."
+
+
+def test_onedrive_copies_are_only_shown(
+    qtbot: QtBot,
+    onedrive_account: CloudAccount,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    copy = replace(
+        kept(onedrive_account, tmp_path, "plan-laptop-safeBackup-0001.txt"),
+        taken_at=None,
+        beside_original=True,
+    )
+    other = kept(onedrive_account, tmp_path / "run", "notes.txt")
+    answers = Answers(monkeypatch, YES)
+    restored: list[KeptBackup] = []
+    trashed: list[list[KeptBackup]] = []
+    dialog = BackupsDialog(
+        [profile(onedrive_account)],
+        lambda _: [other, copy],
+        restore=lambda _w, b: restored.append(b),
+        trash=recording(trashed),
+    )
+    qtbot.addWidget(dialog)
+    assert rows(dialog)[1][:2] == [
+        "plan-laptop-safeBackup-0001.txt",
+        "next to the file, by OneDrive",
+    ]
+    second = dialog.backup_list.topLevelItem(1)
+    assert second is not None
+    dialog.backup_list.setCurrentItem(second)
+    assert dialog.selected() == copy
+    assert dialog.open_folder_button.isEnabled()
+    assert not dialog.restore_button.isEnabled()
+    assert not dialog.trash_button.isEnabled()
+    assert "File > Conflicts" in dialog.restore_button.toolTip()
+
+    dialog.restore_selected()
+    dialog.backup_list.selectAll()
+    assert not dialog.trash_button.isEnabled()
+    dialog.trash_selected()
+    assert answers.questions == []
+    assert restored == []
+    assert trashed == []

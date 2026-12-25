@@ -10,6 +10,7 @@ import pytest
 from cloudsync_gui.domain.models import AccountId, KeptBackup
 from cloudsync_gui.infrastructure.kept_backups import (
     TrashError,
+    find_safe_backups,
     list_kept_backups,
     restore_kept_backup,
     run_time,
@@ -380,3 +381,63 @@ def test_one_backup_from_elsewhere_stops_all_before_any_move(
     assert list(trash.folder.iterdir()) == []
     assert good.file.exists()
     assert (tmp_path / "elsewhere" / "b.txt").exists()
+
+
+def test_find_the_onedrive_clients_own_copies(local: Path, tmp_path: Path) -> None:
+    write(local / "plan-laptop-safeBackup-0001.txt", "mine")
+    write(local / "docs" / "archive.tar-my-pc-safeBackup-0012.gz")
+    write(local / "docs" / "Makefile-laptop-safeBackup-0002")
+    write(local / "plan.txt")
+    write(local / "safeBackup-0001.txt")
+    write(local / "plan-safeBackup-0001.txt")
+    write(local / "plan-laptop-safeBackup-001.txt")
+    write(local / "plan-laptop-safeBackup-0001.txt.part")
+    write(tmp_path / "outside" / "x-laptop-safeBackup-0001.txt")
+    (local / "linked").symlink_to(tmp_path / "outside")
+    (local / "y-laptop-safeBackup-0001.txt").symlink_to(
+        tmp_path / "outside" / "x-laptop-safeBackup-0001.txt"
+    )
+
+    found = find_safe_backups(local, WORK)
+
+    assert [str(entry.path) for entry in found] == [
+        "docs/Makefile-laptop-safeBackup-0002",
+        "docs/archive.tar-my-pc-safeBackup-0012.gz",
+        "plan-laptop-safeBackup-0001.txt",
+    ]
+    entry = found[2]
+    assert entry.beside_original
+    assert entry.run_folder == local
+    assert entry.file == local / "plan-laptop-safeBackup-0001.txt"
+    assert entry.taken_at is None
+    assert entry.size == len("mine")
+
+
+def test_an_unreadable_subfolder_is_skipped(local: Path) -> None:
+    write(local / "a-laptop-safeBackup-0001.txt")
+    write(local / "closed" / "b-laptop-safeBackup-0001.txt")
+    (local / "closed").chmod(0)
+    try:
+        found = find_safe_backups(local, WORK)
+    finally:
+        (local / "closed").chmod(0o700)
+    assert [str(entry.path) for entry in found] == ["a-laptop-safeBackup-0001.txt"]
+
+
+def test_no_local_folder_no_copies(tmp_path: Path) -> None:
+    assert find_safe_backups(tmp_path / "gone", WORK) == []
+    write(tmp_path / "real" / "a-laptop-safeBackup-0001.txt")
+    (tmp_path / "link").symlink_to(tmp_path / "real")
+    assert find_safe_backups(tmp_path / "link", WORK) == []
+
+
+def test_onedrive_copies_are_never_restored_or_trashed(
+    local: Path, backups: Path, tmp_path: Path
+) -> None:
+    write(local / "plan-laptop-safeBackup-0001.txt", "mine")
+    (entry,) = find_safe_backups(local, WORK)
+    with pytest.raises(OSError, match="not one of the account's backups"):
+        restore(entry, local, backups)
+    with pytest.raises(OSError, match="not one of the account's backups"):
+        trash_kept_backups([entry], backups, trash=FakeTrash(tmp_path / "Trash"))
+    assert entry.file.read_text(encoding="utf-8") == "mine"

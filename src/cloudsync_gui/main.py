@@ -51,6 +51,7 @@ from cloudsync_gui.domain.models import (
     ConflictChoice,
     ConflictPolicy,
     GoogleExportFormat,
+    KeptBackup,
     Language,
     NotificationPreferences,
     OAuthClient,
@@ -79,6 +80,7 @@ from cloudsync_gui.infrastructure.folders import (
     standard_folder_rules,
 )
 from cloudsync_gui.infrastructure.kept_backups import (
+    find_safe_backups,
     list_kept_backups,
     restore_kept_backup,
     trash_kept_backups,
@@ -1151,9 +1153,17 @@ def main() -> int:
     def show_backups() -> None:
         """List the files kept aside for each account (D37)."""
         root = conflict_resolver.backup_root
+
+        def list_backups(profile: AccountProfile) -> list[KeptBackup]:
+            found = list_kept_backups(root, profile.id)
+            if profile.provider is ProviderType.ONEDRIVE:
+                local_folder = profile.account.sync_target.local_path
+                found += find_safe_backups(local_folder, profile.id)
+            return found
+
         dialog = BackupsDialog(
             list_accounts(),
-            lambda profile: list_kept_backups(root, profile.id),
+            list_backups,
             parent=window,
             backup_root=root,
             restore=lambda profile, backup: restore_kept_backup(
@@ -1161,6 +1171,7 @@ def main() -> int:
             ),
             trash=lambda backups: trash_kept_backups(backups, root),
             is_running=lambda profile: sync.status(profile.account).is_active,
+            background=in_thread,
         )
         dialog.exec()
         dialog.deleteLater()

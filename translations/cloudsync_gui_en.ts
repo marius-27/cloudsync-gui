@@ -155,7 +155,7 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Files the application moved aside instead of overwriting or deleting them: local files a synchronization replaced or deleted, and versions left out of a conflict decision. They are kept until you remove them{folder}.</source>
+        <source>Files the application moved aside instead of overwriting or deleting them: local files a synchronization replaced or deleted, and versions left out of a conflict decision. They are kept until you remove them{folder}. For OneDrive, the copies its client keeps next to the file are listed too.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -199,11 +199,19 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Looking for kept files…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>The backups could not be read: {error}</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>not known</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>next to the file, by OneDrive</source>
         <translation type="unfinished"></translation>
     </message>
     <message numerus="yes">
@@ -293,6 +301,10 @@ They can be recovered from the trash until it is emptied.</numerusform>
     </message>
     <message>
         <source>This account is synchronizing. Restore or move files to the trash when the run has finished.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>OneDrive&apos;s own copies stay in the synchronized folder, and removing one removes it online too: decide about them in File &gt; Conflicts or in the file manager.</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

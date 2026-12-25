@@ -22,6 +22,10 @@ class KeptBackup:
     size: int
     modified_at: datetime
     """When the file itself was last changed, before it was kept (aware)."""
+    beside_original: bool = False
+    """Kept by the sync client in the synchronized folder itself, next to
+    the file (OneDrive's ``safeBackup``), rather than by the application in
+    its backups folder; ``run_folder`` is then the account's local folder."""
 
     @property
     def file(self) -> Path:

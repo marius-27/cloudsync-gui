@@ -12,9 +12,16 @@ its place; a file already there is kept aside first, the same way, so
 nothing is ever overwritten or deleted. Kept files the user no longer wants
 go to the desktop's trash, from where they can still be recovered; they are
 never deleted outright.
+
+The OneDrive client keeps its own copies in the synchronized folder itself,
+next to the file (``<stem>-<device>-safeBackup-<nnnn><ext>``, D32). They
+can be found and listed too, but are left to the conflicts window and the
+file manager: they are synchronized like any other file.
 """
 
+import logging
 import os
+import re
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -27,6 +34,12 @@ from cloudsync_gui.infrastructure.conflict_files import move_all
 from cloudsync_gui.infrastructure.providers.google_drive.backups import (
     new_backup_dir,
 )
+
+_log = logging.getLogger(__name__)
+
+_SAFE_BACKUP_NAME = re.compile(r".+-.+-safeBackup-\d{4}(?:\.[^.]*)?", re.DOTALL)
+"""``<stem>-<device>-safeBackup-<nnnn><ext>``, as the OneDrive client
+v2.5.12 names the copies it keeps (``safeBackup`` in src/util.d)."""
 
 _RUN_FORMAT = "%Y-%m-%d_%H-%M-%S"
 _RUN_NAME_LENGTH = len("2026-12-25_17-29-58")
@@ -86,6 +99,32 @@ def list_kept_backups(root: Path, account_id: AccountId) -> list[KeptBackup]:
     return found
 
 
+def find_safe_backups(local_folder: Path, account_id: AccountId) -> list[KeptBackup]:
+    """The OneDrive client's own copies in ``local_folder``, by place.
+
+    The whole folder is searched, so call it off the Qt thread. Links are
+    not followed, and a subfolder that cannot be read is skipped (logged).
+    A missing folder gives an empty list.
+    """
+    if local_folder.is_symlink() or not local_folder.is_dir():
+        return []
+    found: list[KeptBackup] = []
+    for relative, status in _files(local_folder, skip_unreadable=True):
+        if _SAFE_BACKUP_NAME.fullmatch(relative.name):
+            found.append(
+                KeptBackup(
+                    account_id=account_id,
+                    run_folder=local_folder,
+                    path=relative,
+                    taken_at=None,
+                    size=status.st_size,
+                    modified_at=datetime.fromtimestamp(status.st_mtime).astimezone(),
+                    beside_original=True,
+                )
+            )
+    return found
+
+
 def _run_order(run: os.DirEntry[str]) -> tuple[float, int, str]:
     # Named runs by their time, then their number ("..._2" is the later of
     # two that started in the same second); others by their folder's time.
@@ -96,17 +135,29 @@ def _run_order(run: os.DirEntry[str]) -> tuple[float, int, str]:
     return taken_at.timestamp(), int(suffix) if suffix else 1, run.name
 
 
-def _files(folder: Path) -> list[tuple[PurePosixPath, os.stat_result]]:
+def _files(
+    folder: Path, *, skip_unreadable: bool = False
+) -> list[tuple[PurePosixPath, os.stat_result]]:
     files: list[tuple[PurePosixPath, os.stat_result]] = []
     pending = [(folder, PurePosixPath())]
     while pending:
         directory, relative = pending.pop()
-        for entry in os.scandir(directory):
+        try:
+            entries = list(os.scandir(directory))
+        except OSError as error:
+            if not skip_unreadable or directory == folder:
+                raise
+            _log.warning("Skipped a folder that cannot be read: %s", error)
+            continue
+        for entry in entries:
             place = relative / entry.name
             if entry.is_dir(follow_symlinks=False):
                 pending.append((Path(entry.path), place))
             elif entry.is_file(follow_symlinks=False):
-                files.append((place, entry.stat(follow_symlinks=False)))
+                try:
+                    files.append((place, entry.stat(follow_symlinks=False)))
+                except FileNotFoundError:
+                    continue  # removed meanwhile, by a run or the user
     return sorted(files, key=lambda item: item[0].parts)
 
 

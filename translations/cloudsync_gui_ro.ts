@@ -160,8 +160,8 @@
         <translation>Copii de rezervă</translation>
     </message>
     <message>
-        <source>Files the application moved aside instead of overwriting or deleting them: local files a synchronization replaced or deleted, and versions left out of a conflict decision. They are kept until you remove them{folder}.</source>
-        <translation>Fișiere pe care aplicația le-a mutat deoparte în loc să le suprascrie sau să le șteargă: fișiere locale înlocuite sau șterse de o sincronizare și versiuni lăsate deoparte la rezolvarea unui conflict. Sunt păstrate până când le eliminați{folder}.</translation>
+        <source>Files the application moved aside instead of overwriting or deleting them: local files a synchronization replaced or deleted, and versions left out of a conflict decision. They are kept until you remove them{folder}. For OneDrive, the copies its client keeps next to the file are listed too.</source>
+        <translation>Fișiere pe care aplicația le-a mutat deoparte în loc să le suprascrie sau să le șteargă: fișiere locale înlocuite sau șterse de o sincronizare și versiuni lăsate deoparte la rezolvarea unui conflict. Sunt păstrate până când le eliminați{folder}. Pentru OneDrive sunt afișate și copiile pe care clientul său le păstrează lângă fișier.</translation>
     </message>
     <message>
         <source>Account:</source>
@@ -204,12 +204,20 @@
         <translation>Nu există conturi.</translation>
     </message>
     <message>
+        <source>Looking for kept files…</source>
+        <translation>Se caută fișierele păstrate…</translation>
+    </message>
+    <message>
         <source>The backups could not be read: {error}</source>
         <translation>Copiile de rezervă nu au putut fi citite: {error}</translation>
     </message>
     <message>
         <source>not known</source>
         <translation>necunoscut</translation>
+    </message>
+    <message>
+        <source>next to the file, by OneDrive</source>
+        <translation>lângă fișier, de OneDrive</translation>
     </message>
     <message numerus="yes">
         <source>%n file(s) kept.</source>
@@ -306,6 +314,10 @@ Pot fi recuperate din coș până când acesta este golit.</numerusform>
     <message>
         <source>This account is synchronizing. Restore or move files to the trash when the run has finished.</source>
         <translation>Acest cont se sincronizează. Restaurați sau mutați fișiere în coșul de gunoi după ce rularea s-a terminat.</translation>
+    </message>
+    <message>
+        <source>OneDrive&apos;s own copies stay in the synchronized folder, and removing one removes it online too: decide about them in File &gt; Conflicts or in the file manager.</source>
+        <translation>Copiile proprii ale OneDrive rămân în folderul sincronizat, iar eliminarea uneia o elimină și online: decideți despre ele în Fișier &gt; Conflicte sau în managerul de fișiere.</translation>
     </message>
 </context>
 <context>

@@ -5,6 +5,11 @@ aside in its turn, so a restore never loses anything. Files no longer
 wanted go to the desktop's trash, never straight to deletion. Neither is
 offered while the account synchronizes: a run may be moving files into
 its backup folder, and puts them back from there if it is interrupted.
+
+OneDrive's own copies, kept next to the file in the synchronized folder,
+are listed too but only shown: deciding about them is the conflicts
+window's job, and removing one would remove it online as well. Listing
+searches the whole folder, so it runs in the background.
 """
 
 from collections.abc import Callable
@@ -33,6 +38,15 @@ from cloudsync_gui.presentation.labels import data_size
 
 ListBackups = Callable[[AccountProfile], list[KeptBackup]]
 """The files kept for an account, newest first; may raise OSError."""
+
+type Background = Callable[[Callable[[], object], Callable[[object], None]], None]
+"""``run(work, on_done)``: ``work()`` off the event loop, then
+``on_done(result)`` on it."""
+
+
+def _at_once(work: Callable[[], object], on_done: Callable[[object], None]) -> None:
+    on_done(work())
+
 
 OpenFolder = Callable[[Path], bool]
 """Show a folder in the file manager; False when that failed."""
@@ -68,6 +82,7 @@ class BackupsDialog(QDialog):
         restore: RestoreBackup | None = None,
         trash: TrashBackups | None = None,
         is_running: Callable[[AccountProfile], bool] = lambda _: False,
+        background: Background = _at_once,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(self.tr("Backups"))
@@ -78,15 +93,20 @@ class BackupsDialog(QDialog):
         self._restore = restore
         self._trash = trash
         self._is_running = is_running
+        self._background = background
         self._backups: list[KeptBackup] = []
+        self._loads = 0
+        """Counts the loads started; only the latest one's result is shown."""
+        self._closed = False
+        self.finished.connect(self._close)
 
         explanation = QLabel(
             self.tr(
                 "Files the application moved aside instead of overwriting or "
                 "deleting them: local files a synchronization replaced or "
                 "deleted, and versions left out of a conflict decision. They "
-                "are kept "
-                "until you remove them{folder}."
+                "are kept until you remove them{folder}. For OneDrive, the "
+                "copies its client keeps next to the file are listed too."
             ).format(folder=f" ({backup_root})" if backup_root else "")
         )
         explanation.setWordWrap(True)
@@ -94,7 +114,7 @@ class BackupsDialog(QDialog):
         self.account_choice = QComboBox()
         for profile in self._accounts:
             self.account_choice.addItem(profile.display_name)
-        self.account_choice.currentIndexChanged.connect(self.refresh)
+        self.account_choice.currentIndexChanged.connect(lambda _=0: self.refresh())
         account_row = QHBoxLayout()
         account_row.addWidget(QLabel(self.tr("Account:")))
         account_row.addWidget(self.account_choice, stretch=1)
@@ -131,7 +151,7 @@ class BackupsDialog(QDialog):
         self.trash_button.clicked.connect(self.trash_selected)
         self.refresh_button = QPushButton(self.tr("Refresh"))
         self.refresh_button.setAutoDefault(False)
-        self.refresh_button.clicked.connect(self.refresh)
+        self.refresh_button.clicked.connect(lambda: self.refresh())
         action_row = QHBoxLayout()
         action_row.addWidget(self.refresh_button)
         action_row.addWidget(self.trash_button)
@@ -168,8 +188,13 @@ class BackupsDialog(QDialog):
         chosen = self.selected_backups()
         return chosen[0] if len(chosen) == 1 else None
 
-    def refresh(self) -> None:
-        """Read the chosen account's backups again."""
+    def refresh(self, *, then: str | None = None) -> None:
+        """Read the chosen account's backups again, in the background.
+
+        ``then`` replaces the usual count in the message once they are shown.
+        """
+        self._loads += 1
+        load = self._loads
         self._backups = []
         self.backup_list.clear()
         profile = self.current_account()
@@ -177,23 +202,47 @@ class BackupsDialog(QDialog):
             self.message.setText(self.tr("There are no accounts."))
             self._update_buttons()
             return
-        try:
-            self._backups = list(self._list_backups(profile))
-        except OSError as error:
+        self.message.setText(self.tr("Looking for kept files…"))
+        self._update_buttons()
+        list_backups = self._list_backups
+
+        def work() -> object:
+            try:
+                return list(list_backups(profile))
+            except OSError as error:
+                return error
+
+        self._background(work, lambda result: self._show(load, result, then))
+
+    def _close(self) -> None:
+        self._closed = True
+
+    def _show(self, load: int, result: object, then: str | None) -> None:
+        if self._closed or load != self._loads:
+            return  # closed meanwhile, or another account chosen since
+        if isinstance(result, OSError):
             self.message.setText(
                 self.tr("The backups could not be read: {error}").format(
-                    error=error.strerror or error
+                    error=result.strerror or result
                 )
             )
-            self._update_buttons()
             return
+        assert isinstance(result, list)
+        self._backups = result
         not_known = self.tr("not known")
+        beside = self.tr("next to the file, by OneDrive")
         for backup in self._backups:
+            if backup.beside_original:
+                kept = beside
+            elif backup.taken_at is not None:
+                kept = _moment(backup.taken_at)
+            else:
+                kept = not_known
             item = QTreeWidgetItem(
                 self.backup_list,
                 [
                     str(backup.path),
-                    _moment(backup.taken_at) if backup.taken_at else not_known,
+                    kept,
                     data_size(backup.size),
                     _moment(backup.modified_at),
                 ],
@@ -204,11 +253,12 @@ class BackupsDialog(QDialog):
         first = self.backup_list.topLevelItem(0)
         if first is not None:
             self.backup_list.setCurrentItem(first)
-        self.message.setText(
-            self.tr("%n file(s) kept.", "", len(self._backups))
-            if self._backups
-            else self.tr("No files were kept for this account.")
-        )
+        if then is not None:
+            self.message.setText(then)
+        elif self._backups:
+            self.message.setText(self.tr("%n file(s) kept.", "", len(self._backups)))
+        else:
+            self.message.setText(self.tr("No files were kept for this account."))
         self._update_buttons()
 
     def open_selected_folder(self) -> None:
@@ -230,6 +280,8 @@ class BackupsDialog(QDialog):
         profile, backup = self.current_account(), self.selected()
         if self._restore is None or profile is None or backup is None:
             return
+        if backup.beside_original:
+            return  # OneDrive's own copy: only shown
         if self._is_running(profile):
             self._update_buttons()
             QMessageBox.information(
@@ -270,17 +322,18 @@ class BackupsDialog(QDialog):
             )
             self.refresh()
             return
-        self.refresh()
         done = self.tr("{file} was restored.").format(file=backup.path)
         if replaced is not None:
             done += " " + self.tr("The file that was there is now the newest backup.")
-        self.message.setText(done)
+        self.refresh(then=done)
 
     def trash_selected(self) -> None:
         """Move the selected files to the trash, if confirmed."""
         profile, chosen = self.current_account(), self.selected_backups()
         if self._trash is None or profile is None or not chosen:
             return
+        if any(backup.beside_original for backup in chosen):
+            return  # OneDrive's own copies: only shown
         if self._is_running(profile):
             self._update_buttons()
             QMessageBox.information(
@@ -314,8 +367,7 @@ class BackupsDialog(QDialog):
             )
             self.refresh()
             return
-        self.refresh()
-        self.message.setText(self.tr("%n file(s) were moved to the trash.", "", moved))
+        self.refresh(then=self.tr("%n file(s) were moved to the trash.", "", moved))
 
     def _running_explanation(self) -> str:
         return self.tr(
@@ -324,12 +376,23 @@ class BackupsDialog(QDialog):
         )
 
     def _update_buttons(self) -> None:
-        selected = self.selected() is not None
-        self.open_folder_button.setEnabled(selected)
+        chosen = self.selected_backups()
+        self.open_folder_button.setEnabled(len(chosen) == 1)
         profile = self.current_account()
         running = profile is not None and self._is_running(profile)
-        self.restore_button.setEnabled(selected and not running)
-        self.trash_button.setEnabled(bool(self.selected_backups()) and not running)
-        explanation = self._running_explanation() if running else ""
+        by_onedrive = any(backup.beside_original for backup in chosen)
+        if by_onedrive:
+            explanation = self.tr(
+                "OneDrive's own copies stay in the synchronized folder, and "
+                "removing one removes it online too: decide about them in "
+                "File > Conflicts or in the file manager."
+            )
+        elif running:
+            explanation = self._running_explanation()
+        else:
+            explanation = ""
+        allowed = not running and not by_onedrive
+        self.restore_button.setEnabled(len(chosen) == 1 and allowed)
+        self.trash_button.setEnabled(bool(chosen) and allowed)
         self.restore_button.setToolTip(explanation)
         self.trash_button.setToolTip(explanation)
