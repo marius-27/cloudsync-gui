@@ -6,6 +6,13 @@ All notable changes to CloudSync GUI are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-25
+
+### Fixed
+
+- The source archive and the Arch package build again with uv_build 0.14,
+  which Arch Linux now ships.
+
 ## [1.2.0] - 2026-12-25
 
 ### Added
@@ -156,7 +163,8 @@ relying on it for important data.
 - The initial PySide6 window with dashboard navigation, account cards, a
   provider selection dialog and light and dark themes.
 
-[Unreleased]: https://github.com/marius-27/cloudsync-gui/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/marius-27/cloudsync-gui/compare/v1.2.1...HEAD
+[1.2.1]: https://github.com/marius-27/cloudsync-gui/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/marius-27/cloudsync-gui/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/marius-27/cloudsync-gui/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/marius-27/cloudsync-gui/compare/v0.2.0...v1.0.0

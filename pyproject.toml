@@ -1,6 +1,6 @@
 [project]
 name = "cloudsync-gui"
-version = "1.2.0"
+version = "1.2.1"
 description = "Linux desktop application for syncing OneDrive and Google Drive."
 readme = "README.md"
 authors = [
@@ -38,7 +38,7 @@ cloudsync-gui = "cloudsync_gui.main:main"
 cloudsync-gui-check-dependencies = "cloudsync_gui.dependency_check:main"
 
 [build-system]
-requires = ["uv_build>=0.13.9,<0.14.0"]
+requires = ["uv_build>=0.13.9,<0.15.0"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
