@@ -6,6 +6,16 @@ All notable changes to CloudSync GUI are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **See the files kept aside** in **File → Backups…**: local files a
+  synchronization replaced or deleted and versions left out of a conflict
+  decision, account by account, with when they were kept, size and last
+  change. **Restore…** puts one back, keeping the file already there as a new
+  backup; **Move to Trash…** sends files to the desktop's trash instead of
+  deleting them. For OneDrive accounts, the client's own `safeBackup` copies
+  are listed too.
+
 ## [1.1.0] - 2026-12-08
 
 ### Added

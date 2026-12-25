@@ -152,6 +152,31 @@ The app keeps configuration backups under `$XDG_STATE_HOME/cloudsync-gui/`
 by default); dialogs show relevant locations. These safeguards do not replace
 an independent backup, and different providers handle recovery differently.
 
+### See, restore and remove kept files
+
+**File → Backups…** lists, account by account, the files the application kept
+aside: local files a synchronization replaced or deleted, and versions left
+out of a conflict decision. Each row shows the file's place in the folder,
+when it was kept, its size and when it was last changed. The list is read in
+the background; **Refresh** reads it again.
+
+- **Open Folder** (or a double-click) shows the folder holding the selected
+  file in the file manager.
+- **Restore…** puts the selected file back in its place, after confirmation.
+  A file already there is first kept as a new backup, so nothing is lost. The
+  restored file counts as a change on this computer: a two-way or upload-only
+  account sends it online on the next run, while a download-only account
+  replaces it again with the online version.
+- **Move to Trash…** sends the selected files (several with Ctrl or Shift) to
+  the desktop's trash, from where they can still be recovered until it is
+  emptied. Nothing is deleted outright.
+
+Restoring and moving to the trash are not available while the account is
+synchronizing. For OneDrive accounts, the copies the client keeps next to the
+file (`…-safeBackup-0001…`) are listed too, but only **Open Folder** works for
+them: decide about them in **File → Conflicts…** or in the file manager, since
+they are synchronized like any other file.
+
 To remove an account, choose **File → Remove Account…**, select the account and
 read the confirmation. The account's local sign-in and settings are removed;
 the synchronized local folder and online files remain. The dialog offers access
