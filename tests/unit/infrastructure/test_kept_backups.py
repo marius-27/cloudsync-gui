@@ -1,13 +1,18 @@
 """Listing the files kept aside in the backups folder (D37)."""
 
 import os
-from datetime import datetime
+from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 import pytest
 
-from cloudsync_gui.domain.models import AccountId
-from cloudsync_gui.infrastructure.kept_backups import list_kept_backups, run_time
+from cloudsync_gui.domain.models import AccountId, KeptBackup
+from cloudsync_gui.infrastructure.kept_backups import (
+    list_kept_backups,
+    restore_kept_backup,
+    run_time,
+)
 
 WORK = AccountId("work")
 
@@ -110,3 +115,200 @@ def test_an_account_folder_reached_through_a_link_is_not_listed(
 def test_an_unsafe_account_id_lists_nothing(tmp_path: Path, account_id: str) -> None:
     write(tmp_path / "work" / "2026-12-02_09-00-00" / "kept.txt")
     assert list_kept_backups(tmp_path / "work", AccountId(account_id)) == []
+
+
+NOW = datetime(2026, 12, 25, 10, 0, tzinfo=UTC)
+NOW_FOLDER = NOW.astimezone().strftime("%Y-%m-%d_%H-%M-%S")
+
+
+@pytest.fixture
+def backups(tmp_path: Path) -> Path:
+    return tmp_path / "backups"
+
+
+@pytest.fixture
+def local(tmp_path: Path) -> Path:
+    folder = tmp_path / "Drive"
+    folder.mkdir()
+    return folder
+
+
+def only_backup(backups: Path) -> KeptBackup:
+    (entry,) = list_kept_backups(backups, WORK)
+    return entry
+
+
+def restore(entry: KeptBackup, local: Path, backups: Path) -> KeptBackup | None:
+    return restore_kept_backup(entry, local, backups, clock=lambda: NOW)
+
+
+def test_restore_to_a_free_place(backups: Path, local: Path) -> None:
+    write(backups / "work" / "2026-12-02_09-00-00" / "docs" / "plan.txt", "old")
+
+    replaced = restore(only_backup(backups), local, backups)
+
+    assert replaced is None
+    assert (local / "docs" / "plan.txt").read_text(encoding="utf-8") == "old"
+    assert list_kept_backups(backups, WORK) == []
+    assert not (backups / "work" / "2026-12-02_09-00-00").exists()
+    assert (backups / "work").is_dir()
+
+
+def test_restore_keeps_the_current_file_as_a_new_backup(
+    backups: Path, local: Path
+) -> None:
+    write(backups / "work" / "2026-12-02_09-00-00" / "docs" / "plan.txt", "old")
+    write(backups / "work" / "2026-12-02_09-00-00" / "other.txt", "stays")
+    write(local / "docs" / "plan.txt", "current")
+
+    replaced = restore(only_backup_named(backups, "docs/plan.txt"), local, backups)
+
+    assert (local / "docs" / "plan.txt").read_text(encoding="utf-8") == "old"
+    assert replaced is not None
+    assert replaced.run_folder == backups / "work" / NOW_FOLDER
+    assert replaced.path == PurePosixPath("docs/plan.txt")
+    assert replaced.size == len("current")
+    assert replaced.taken_at == NOW.astimezone()
+    assert replaced.file.read_text(encoding="utf-8") == "current"
+    assert [
+        (e.run_folder.name, str(e.path)) for e in list_kept_backups(backups, WORK)
+    ] == [
+        (NOW_FOLDER, "docs/plan.txt"),
+        ("2026-12-02_09-00-00", "other.txt"),
+    ]
+
+
+def only_backup_named(backups: Path, path: str) -> KeptBackup:
+    (entry,) = [e for e in list_kept_backups(backups, WORK) if str(e.path) == path]
+    return entry
+
+
+def test_restoring_twice_in_the_same_second_uses_two_folders(
+    backups: Path, local: Path
+) -> None:
+    write(backups / "work" / "2026-12-02_09-00-00" / "a.txt", "old a")
+    write(backups / "work" / "2026-12-02_09-00-00" / "b.txt", "old b")
+    write(local / "a.txt", "new a")
+    write(local / "b.txt", "new b")
+
+    first = restore(only_backup_named(backups, "a.txt"), local, backups)
+    second = restore(only_backup_named(backups, "b.txt"), local, backups)
+
+    assert first is not None and second is not None
+    assert first.run_folder.name == NOW_FOLDER
+    assert second.run_folder.name == f"{NOW_FOLDER}_2"
+
+
+def test_a_failed_move_puts_the_current_file_back(
+    backups: Path, local: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(backups / "work" / "2026-12-02_09-00-00" / "plan.txt", "old")
+    write(local / "plan.txt", "current")
+    entry = only_backup(backups)
+    real_rename = os.rename
+
+    def rename(source: os.PathLike[str] | str, target: os.PathLike[str] | str) -> None:
+        if Path(source) == entry.file:
+            raise PermissionError(13, "Permission denied")
+        real_rename(source, target)
+
+    monkeypatch.setattr(os, "rename", rename)
+    with pytest.raises(PermissionError):
+        restore(entry, local, backups)
+
+    assert (local / "plan.txt").read_text(encoding="utf-8") == "current"
+    assert entry.file.read_text(encoding="utf-8") == "old"
+
+
+def test_something_else_at_the_place_stops_the_restore(
+    backups: Path, local: Path, tmp_path: Path
+) -> None:
+    write(backups / "work" / "2026-12-02_09-00-00" / "plan.txt", "old")
+    (local / "plan.txt").mkdir()
+    entry = only_backup(backups)
+    with pytest.raises(OSError, match="not a regular file"):
+        restore(entry, local, backups)
+    (local / "plan.txt").rmdir()
+    (local / "plan.txt").symlink_to(write(tmp_path / "elsewhere.txt"))
+    with pytest.raises(OSError, match="not a regular file"):
+        restore(entry, local, backups)
+    assert entry.file.read_text(encoding="utf-8") == "old"
+    assert (tmp_path / "elsewhere.txt").read_text(encoding="utf-8") == "x"
+
+
+def test_a_place_reached_through_a_link_is_refused(
+    backups: Path, local: Path, tmp_path: Path
+) -> None:
+    write(backups / "work" / "2026-12-02_09-00-00" / "docs" / "plan.txt", "old")
+    (tmp_path / "outside").mkdir()
+    (local / "docs").symlink_to(tmp_path / "outside")
+    with pytest.raises(OSError, match="not a folder"):
+        restore(only_backup(backups), local, backups)
+    assert list((tmp_path / "outside").iterdir()) == []
+
+
+def test_a_missing_local_folder_is_refused(backups: Path, tmp_path: Path) -> None:
+    write(backups / "work" / "2026-12-02_09-00-00" / "plan.txt", "old")
+    with pytest.raises(OSError, match="does not exist"):
+        restore(only_backup(backups), tmp_path / "gone", backups)
+
+
+def test_a_backup_that_is_gone_is_refused(backups: Path, local: Path) -> None:
+    entry = only_backup_after_write(backups)
+    entry.file.unlink()
+    with pytest.raises(OSError, match="no longer there"):
+        restore(entry, local, backups)
+
+
+def only_backup_after_write(backups: Path) -> KeptBackup:
+    write(backups / "work" / "2026-12-02_09-00-00" / "plan.txt", "old")
+    return only_backup(backups)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"path": PurePosixPath("../plan.txt")},
+        {"path": PurePosixPath("/etc/passwd")},
+        {"path": PurePosixPath(".")},
+        {"account_id": AccountId("other")},
+        {"account_id": AccountId("../work")},
+    ],
+)
+def test_a_backup_from_elsewhere_is_refused(
+    backups: Path, local: Path, change: dict[str, object]
+) -> None:
+    entry = replace(only_backup_after_write(backups), **change)  # type: ignore[arg-type]
+    with pytest.raises(OSError):
+        restore(entry, local, backups)
+    assert list(local.iterdir()) == []
+
+
+def test_a_run_folder_outside_the_backups_is_refused(
+    backups: Path, local: Path, tmp_path: Path
+) -> None:
+    write(tmp_path / "elsewhere" / "plan.txt", "theirs")
+    entry = replace(only_backup_after_write(backups), run_folder=tmp_path / "elsewhere")
+    with pytest.raises(OSError, match="not one of the account's backups"):
+        restore(entry, local, backups)
+    assert (tmp_path / "elsewhere" / "plan.txt").exists()
+
+
+def test_a_linked_run_folder_is_refused(
+    backups: Path, local: Path, tmp_path: Path
+) -> None:
+    write(tmp_path / "elsewhere" / "plan.txt", "theirs")
+    (backups / "work").mkdir(parents=True)
+    (backups / "work" / "2026-12-02_09-00-00").symlink_to(tmp_path / "elsewhere")
+    entry = KeptBackup(
+        account_id=WORK,
+        run_folder=backups / "work" / "2026-12-02_09-00-00",
+        path=PurePosixPath("plan.txt"),
+        taken_at=None,
+        size=6,
+        modified_at=NOW,
+    )
+    with pytest.raises(OSError, match="is a link"):
+        restore(entry, local, backups)
+    assert (tmp_path / "elsewhere" / "plan.txt").exists()
+    assert list(local.iterdir()) == []

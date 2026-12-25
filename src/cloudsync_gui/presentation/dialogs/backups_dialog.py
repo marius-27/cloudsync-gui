@@ -1,6 +1,7 @@
 """The files the application kept aside, account by account (D37).
 
-Only shows them: nothing here changes the backups folder yet.
+A kept file can be put back in its place; the file there, if any, is kept
+aside in its turn, so a restore never loses anything.
 """
 
 from collections.abc import Callable
@@ -23,7 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from cloudsync_gui.domain.models import AccountProfile, KeptBackup
+from cloudsync_gui.domain.models import AccountProfile, KeptBackup, SyncDirection
 from cloudsync_gui.presentation.labels import data_size
 
 ListBackups = Callable[[AccountProfile], list[KeptBackup]]
@@ -31,6 +32,10 @@ ListBackups = Callable[[AccountProfile], list[KeptBackup]]
 
 OpenFolder = Callable[[Path], bool]
 """Show a folder in the file manager; False when that failed."""
+
+RestoreBackup = Callable[[AccountProfile, KeptBackup], KeptBackup | None]
+"""Put a kept file back; returns the file it replaced, now kept, if any.
+May raise OSError."""
 
 
 def _open_in_file_manager(folder: Path) -> bool:
@@ -52,6 +57,8 @@ class BackupsDialog(QDialog):
         *,
         backup_root: Path | None = None,
         open_folder: OpenFolder = _open_in_file_manager,
+        restore: RestoreBackup | None = None,
+        is_running: Callable[[AccountProfile], bool] = lambda _: False,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(self.tr("Backups"))
@@ -59,6 +66,8 @@ class BackupsDialog(QDialog):
         self._accounts = list(accounts)
         self._list_backups = list_backups
         self._open_folder = open_folder
+        self._restore = restore
+        self._is_running = is_running
         self._backups: list[KeptBackup] = []
 
         explanation = QLabel(
@@ -99,6 +108,10 @@ class BackupsDialog(QDialog):
         self.open_folder_button = QPushButton(self.tr("Open Folder"))
         self.open_folder_button.setAutoDefault(False)
         self.open_folder_button.clicked.connect(self.open_selected_folder)
+        self.restore_button = QPushButton(self.tr("Restore…"))
+        self.restore_button.setAutoDefault(False)
+        self.restore_button.setVisible(restore is not None)
+        self.restore_button.clicked.connect(self.restore_selected)
         self.refresh_button = QPushButton(self.tr("Refresh"))
         self.refresh_button.setAutoDefault(False)
         self.refresh_button.clicked.connect(self.refresh)
@@ -106,6 +119,7 @@ class BackupsDialog(QDialog):
         action_row.addWidget(self.refresh_button)
         action_row.addStretch()
         action_row.addWidget(self.open_folder_button)
+        action_row.addWidget(self.restore_button)
 
         close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         close.rejected.connect(self.reject)
@@ -187,5 +201,66 @@ class BackupsDialog(QDialog):
             return
         QMessageBox.warning(self, self.tr("Open Folder"), problem.format(folder=folder))
 
+    def restore_selected(self) -> None:
+        """Put the selected file back in the account's folder, if confirmed."""
+        profile, backup = self.current_account(), self.selected()
+        if self._restore is None or profile is None or backup is None:
+            return
+        if self._is_running(profile):
+            self._update_buttons()
+            QMessageBox.information(
+                self, self.tr("Restore"), self._running_explanation()
+            )
+            return
+        target = profile.account.sync_target.local_path.joinpath(*backup.path.parts)
+        if profile.account.sync_target.direction is SyncDirection.DOWNLOAD_ONLY:
+            next_run = self.tr(
+                "This account only downloads: the next synchronization "
+                "replaces it again with the online version."
+            )
+        else:
+            next_run = self.tr(
+                "The next synchronization sends it online, in place of the "
+                "online version."
+            )
+        answer = QMessageBox.question(
+            self,
+            self.tr("Restore"),
+            self.tr(
+                "Put this kept copy back as {target}?\n\nA file already "
+                "there is kept as a new backup first, so nothing is lost. "
+                "{next_run}"
+            ).format(target=target, next_run=next_run),
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            replaced = self._restore(profile, backup)
+        except OSError as error:
+            QMessageBox.warning(
+                self,
+                self.tr("Cannot Restore"),
+                self.tr("{file} was not restored: {error}").format(
+                    file=backup.path, error=error.strerror or error
+                ),
+            )
+            self.refresh()
+            return
+        self.refresh()
+        done = self.tr("{file} was restored.").format(file=backup.path)
+        if replaced is not None:
+            done += " " + self.tr("The file that was there is now the newest backup.")
+        self.message.setText(done)
+
+    def _running_explanation(self) -> str:
+        return self.tr(
+            "This account is synchronizing. Restore when the run has finished."
+        )
+
     def _update_buttons(self) -> None:
-        self.open_folder_button.setEnabled(self.selected() is not None)
+        selected = self.selected() is not None
+        self.open_folder_button.setEnabled(selected)
+        profile = self.current_account()
+        running = profile is not None and self._is_running(profile)
+        self.restore_button.setEnabled(selected and not running)
+        self.restore_button.setToolTip(self._running_explanation() if running else "")

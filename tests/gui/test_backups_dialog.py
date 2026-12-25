@@ -1,5 +1,6 @@
 """Seeing the files kept aside, account by account (D37)."""
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
@@ -7,7 +8,12 @@ import pytest
 from PySide6.QtWidgets import QLabel, QMenu, QMessageBox
 from pytestqt.qtbot import QtBot
 
-from cloudsync_gui.domain.models import AccountProfile, CloudAccount, KeptBackup
+from cloudsync_gui.domain.models import (
+    AccountProfile,
+    CloudAccount,
+    KeptBackup,
+    SyncDirection,
+)
 from cloudsync_gui.presentation.dialogs import BackupsDialog
 from cloudsync_gui.presentation.labels import data_size
 from cloudsync_gui.presentation.views import MainWindow
@@ -199,3 +205,172 @@ def test_the_window_offers_the_backups(qtbot: QtBot) -> None:
     assert window.backups_action.text() == "&Backups…"
     with qtbot.waitSignal(window.backups_requested):
         window.backups_action.trigger()
+
+
+class Answers:
+    """Records the message boxes shown, and answers the questions."""
+
+    def __init__(
+        self, monkeypatch: pytest.MonkeyPatch, answer: QMessageBox.StandardButton
+    ) -> None:
+        self.questions: list[str] = []
+        self.warnings: list[str] = []
+        self.notes: list[str] = []
+
+        def question(_parent: object, _title: str, text: str, *_: object) -> object:
+            self.questions.append(text)
+            return answer
+
+        monkeypatch.setattr(QMessageBox, "question", question)
+        monkeypatch.setattr(
+            QMessageBox,
+            "warning",
+            lambda _parent, _title, text, *_: self.warnings.append(text),
+        )
+        monkeypatch.setattr(
+            QMessageBox,
+            "information",
+            lambda _parent, _title, text, *_: self.notes.append(text),
+        )
+
+
+YES = QMessageBox.StandardButton.Yes
+NO = QMessageBox.StandardButton.No
+
+
+def test_restore_after_confirming(
+    qtbot: QtBot,
+    google_account: CloudAccount,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner = profile(google_account)
+    found = [kept(google_account, tmp_path, "docs/plan.txt")]
+    restored: list[tuple[AccountProfile, KeptBackup]] = []
+
+    def restore(who: AccountProfile, backup: KeptBackup) -> KeptBackup | None:
+        restored.append((who, backup))
+        found.clear()
+        return None
+
+    answers = Answers(monkeypatch, YES)
+    dialog = BackupsDialog([owner], lambda _: list(found), restore=restore)
+    qtbot.addWidget(dialog)
+    assert dialog.restore_button.isEnabled()
+    first = found[0]
+
+    dialog.restore_button.click()
+
+    assert restored == [(owner, first)]
+    (question,) = answers.questions
+    assert str(Path("/home/user/OneDrive/docs/plan.txt")) in question
+    assert "kept as a new backup first" in question
+    assert "sends it online" in question
+    assert rows(dialog) == []
+    assert dialog.message.text() == "docs/plan.txt was restored."
+
+
+def test_restore_says_when_the_replaced_file_was_kept(
+    qtbot: QtBot,
+    google_account: CloudAccount,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    backup = kept(google_account, tmp_path, "plan.txt")
+    Answers(monkeypatch, YES)
+    dialog = BackupsDialog(
+        [profile(google_account)], lambda _: [backup], restore=lambda _w, b: b
+    )
+    qtbot.addWidget(dialog)
+    dialog.restore_selected()
+    assert dialog.message.text() == (
+        "plan.txt was restored. The file that was there is now the newest backup."
+    )
+
+
+def test_a_download_only_account_is_warned(
+    qtbot: QtBot,
+    google_account: CloudAccount,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    account = replace(
+        google_account,
+        sync_target=replace(
+            google_account.sync_target, direction=SyncDirection.DOWNLOAD_ONLY
+        ),
+    )
+    answers = Answers(monkeypatch, NO)
+    restored: list[KeptBackup] = []
+    dialog = BackupsDialog(
+        [profile(account)],
+        lambda _: [kept(account, tmp_path, "plan.txt")],
+        restore=lambda _w, b: restored.append(b),
+    )
+    qtbot.addWidget(dialog)
+    dialog.restore_selected()
+    (question,) = answers.questions
+    assert "replaces it again with the online version" in question
+    assert restored == []
+
+
+def test_a_failed_restore_is_explained(
+    qtbot: QtBot,
+    google_account: CloudAccount,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail(_w: AccountProfile, _b: KeptBackup) -> KeptBackup | None:
+        raise OSError("/home/user/OneDrive/plan.txt is not a regular file")
+
+    answers = Answers(monkeypatch, YES)
+    dialog = BackupsDialog(
+        [profile(google_account)],
+        lambda _: [kept(google_account, tmp_path, "plan.txt")],
+        restore=fail,
+    )
+    qtbot.addWidget(dialog)
+    dialog.restore_selected()
+    assert answers.warnings == [
+        "plan.txt was not restored: /home/user/OneDrive/plan.txt is not a regular file"
+    ]
+    assert [row[0] for row in rows(dialog)] == ["plan.txt"]
+
+
+def test_a_synchronizing_account_cannot_restore(
+    qtbot: QtBot,
+    google_account: CloudAccount,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    running = [True]
+    answers = Answers(monkeypatch, YES)
+    restored: list[KeptBackup] = []
+    dialog = BackupsDialog(
+        [profile(google_account)],
+        lambda _: [kept(google_account, tmp_path, "plan.txt")],
+        restore=lambda _w, b: restored.append(b),
+        is_running=lambda _: running[0],
+    )
+    qtbot.addWidget(dialog)
+    assert not dialog.restore_button.isEnabled()
+    assert "is synchronizing" in dialog.restore_button.toolTip()
+    dialog.restore_selected()
+    assert answers.questions == []
+    assert len(answers.notes) == 1
+    assert restored == []
+
+    running[0] = False
+    dialog.refresh()
+    assert dialog.restore_button.isEnabled()
+    assert dialog.restore_button.toolTip() == ""
+
+
+def test_without_a_way_to_restore_there_is_no_button(
+    qtbot: QtBot, google_account: CloudAccount, tmp_path: Path
+) -> None:
+    dialog = BackupsDialog(
+        [profile(google_account)], lambda _: [kept(google_account, tmp_path, "a")]
+    )
+    qtbot.addWidget(dialog)
+    assert dialog.restore_button.isHidden()

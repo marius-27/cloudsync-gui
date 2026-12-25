@@ -78,7 +78,10 @@ from cloudsync_gui.infrastructure.folders import (
     overlapping_accounts,
     standard_folder_rules,
 )
-from cloudsync_gui.infrastructure.kept_backups import list_kept_backups
+from cloudsync_gui.infrastructure.kept_backups import (
+    list_kept_backups,
+    restore_kept_backup,
+)
 from cloudsync_gui.infrastructure.local_folders import list_local_folders
 from cloudsync_gui.infrastructure.local_usage import measure_local
 from cloudsync_gui.infrastructure.locations import (
@@ -1152,6 +1155,10 @@ def main() -> int:
             lambda profile: list_kept_backups(root, profile.id),
             parent=window,
             backup_root=root,
+            restore=lambda profile, backup: restore_kept_backup(
+                backup, profile.account.sync_target.local_path, root
+            ),
+            is_running=lambda profile: sync.status(profile.account).is_active,
         )
         dialog.exec()
         dialog.deleteLater()

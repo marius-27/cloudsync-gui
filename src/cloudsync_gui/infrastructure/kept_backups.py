@@ -6,17 +6,23 @@ file that differs (D13), and a conflict decision leaving a version out
 (D32). Each run or decision has its own folder, named after its local start
 time, with a numbered suffix when a name was taken (``..._2``).
 
-This module only reads that tree. Links are never followed, so a link
-placed there cannot make the window list or later restore a file from
-elsewhere.
+Links are never followed, so a link placed there cannot make the window
+list or restore a file from elsewhere. Restoring moves a kept file back to
+its place; a file already there is kept aside first, the same way, so
+nothing is ever overwritten or deleted.
 """
 
 import os
-from datetime import datetime
+from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 from cloudsync_gui.domain.models import AccountId, KeptBackup
 from cloudsync_gui.domain.models.account import is_safe_account_id
+from cloudsync_gui.infrastructure.conflict_files import move_all
+from cloudsync_gui.infrastructure.providers.google_drive.backups import (
+    new_backup_dir,
+)
 
 _RUN_FORMAT = "%Y-%m-%d_%H-%M-%S"
 _RUN_NAME_LENGTH = len("2026-12-25_17-29-58")
@@ -98,3 +104,92 @@ def _files(folder: Path) -> list[tuple[PurePosixPath, os.stat_result]]:
             elif entry.is_file(follow_symlinks=False):
                 files.append((place, entry.stat(follow_symlinks=False)))
     return sorted(files, key=lambda item: item[0].parts)
+
+
+def restore_kept_backup(
+    backup: KeptBackup,
+    local_folder: Path,
+    backup_root: Path,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> KeptBackup | None:
+    """Move ``backup`` back to its place in ``local_folder``.
+
+    A file already at that place is first moved into a new run folder under
+    ``backup_root`` (as a download would), and returned as the new backup;
+    None when the place was free. If the second move fails, the first is
+    undone. The run folder left empty is removed.
+
+    Raises:
+        OSError: The backup is not a file kept under ``backup_root`` for
+            its account, its place is outside the folder or reached through
+            a link, something other than a regular file is there, or a move
+            failed.
+    """
+    _check_kept(backup, backup_root)
+    target = local_folder.joinpath(*backup.path.parts)
+    _check_place(local_folder, target)
+    moves: list[tuple[Path, Path]] = []
+    replaced: KeptBackup | None = None
+    if os.path.lexists(target):
+        if target.is_symlink() or not target.is_file():
+            raise OSError(f"{target} is not a regular file; nothing was moved")
+        run_folder = new_backup_dir(backup_root, backup.account_id, clock())
+        status = target.stat()
+        replaced = KeptBackup(
+            account_id=backup.account_id,
+            run_folder=run_folder,
+            path=backup.path,
+            taken_at=run_time(run_folder.name),
+            size=status.st_size,
+            modified_at=datetime.fromtimestamp(status.st_mtime).astimezone(),
+        )
+        moves.append((target, replaced.file))
+    moves.append((backup.file, target))
+    move_all(moves)
+    _remove_empty_folders(backup.file.parent, backup.run_folder.parent)
+    return replaced
+
+
+def _check_kept(backup: KeptBackup, backup_root: Path) -> None:
+    path = backup.path
+    if (
+        not path.parts
+        or path.is_absolute()
+        or any(part in ("", ".", "..") for part in path.parts)
+    ):
+        raise OSError(f"{path} is not a place inside a folder")
+    if not is_safe_account_id(backup.account_id) or backup.run_folder.parent != (
+        backup_root / backup.account_id
+    ):
+        raise OSError(f"{backup.run_folder} is not one of the account's backups")
+    for folder in _folders_between(backup_root, backup.file):
+        if folder.is_symlink():
+            raise OSError(f"{folder} is a link; nothing was moved")
+    if backup.file.is_symlink() or not backup.file.is_file():
+        raise OSError(f"{backup.file} is no longer there as a file")
+
+
+def _check_place(local_folder: Path, target: Path) -> None:
+    if not local_folder.is_dir() or local_folder.is_symlink():
+        raise OSError(f"The folder {local_folder} does not exist")
+    for folder in _folders_between(local_folder, target):
+        if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
+            raise OSError(f"{folder} is not a folder; nothing was moved")
+
+
+def _folders_between(top: Path, file: Path) -> list[Path]:
+    """The folders below ``top`` that lead to ``file``, ``top`` excluded."""
+    relative = file.relative_to(top)
+    return [
+        top.joinpath(*relative.parts[:depth]) for depth in range(1, len(relative.parts))
+    ]
+
+
+def _remove_empty_folders(folder: Path, stop: Path) -> None:
+    """Remove ``folder`` and its parents while empty, up to ``stop`` (kept)."""
+    while folder != stop and stop in folder.parents:
+        try:
+            folder.rmdir()
+        except OSError:
+            return
+        folder = folder.parent

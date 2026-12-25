@@ -188,6 +188,10 @@
         <translation>Deschide folderul</translation>
     </message>
     <message>
+        <source>Restore…</source>
+        <translation>Restaurează…</translation>
+    </message>
+    <message>
         <source>Refresh</source>
         <translation>Reîmprospătează</translation>
     </message>
@@ -222,6 +226,46 @@
     <message>
         <source>The file manager could not be opened for {folder}.</source>
         <translation>Managerul de fișiere nu a putut fi deschis pentru {folder}.</translation>
+    </message>
+    <message>
+        <source>Restore</source>
+        <translation>Restaurează</translation>
+    </message>
+    <message>
+        <source>This account only downloads: the next synchronization replaces it again with the online version.</source>
+        <translation>Acest cont doar descarcă: următoarea sincronizare îl înlocuiește din nou cu versiunea online.</translation>
+    </message>
+    <message>
+        <source>The next synchronization sends it online, in place of the online version.</source>
+        <translation>Următoarea sincronizare îl trimite online, în locul versiunii online.</translation>
+    </message>
+    <message>
+        <source>Put this kept copy back as {target}?
+
+A file already there is kept as a new backup first, so nothing is lost. {next_run}</source>
+        <translation>Puneți această copie înapoi ca {target}?
+
+Un fișier aflat deja acolo este păstrat mai întâi ca o copie de rezervă nouă, deci nu se pierde nimic. {next_run}</translation>
+    </message>
+    <message>
+        <source>Cannot Restore</source>
+        <translation>Nu se poate restaura</translation>
+    </message>
+    <message>
+        <source>{file} was not restored: {error}</source>
+        <translation>{file} nu a fost restaurat: {error}</translation>
+    </message>
+    <message>
+        <source>{file} was restored.</source>
+        <translation>{file} a fost restaurat.</translation>
+    </message>
+    <message>
+        <source>The file that was there is now the newest backup.</source>
+        <translation>Fișierul care era acolo este acum cea mai nouă copie de rezervă.</translation>
+    </message>
+    <message>
+        <source>This account is synchronizing. Restore when the run has finished.</source>
+        <translation>Acest cont se sincronizează. Restaurați după ce rularea s-a terminat.</translation>
     </message>
 </context>
 <context>
