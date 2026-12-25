@@ -187,6 +187,10 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Move to Trash…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Refresh</source>
         <translation type="unfinished"></translation>
     </message>
@@ -256,7 +260,39 @@ A file already there is kept as a new backup first, so nothing is lost. {next_ru
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>This account is synchronizing. Restore when the run has finished.</source>
+        <source>Move to Trash</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>Move %n kept file(s) to the trash?
+
+They can be recovered from the trash until it is emptied.</source>
+        <translation>
+            <numerusform>Move %n kept file to the trash?
+
+It can be recovered from the trash until it is emptied.</numerusform>
+            <numerusform>Move %n kept files to the trash?
+
+They can be recovered from the trash until it is emptied.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Cannot Move to Trash</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>%n file(s) were moved to the trash.</source>
+        <translation>
+            <numerusform>%n file was moved to the trash.</numerusform>
+            <numerusform>%n files were moved to the trash.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>The others were left in place: {error}</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>This account is synchronizing. Restore or move files to the trash when the run has finished.</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

@@ -1,5 +1,6 @@
 """Seeing the files kept aside, account by account (D37)."""
 
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -14,6 +15,7 @@ from cloudsync_gui.domain.models import (
     KeptBackup,
     SyncDirection,
 )
+from cloudsync_gui.infrastructure.kept_backups import TrashError
 from cloudsync_gui.presentation.dialogs import BackupsDialog
 from cloudsync_gui.presentation.labels import data_size
 from cloudsync_gui.presentation.views import MainWindow
@@ -234,6 +236,16 @@ class Answers:
         )
 
 
+def recording(calls: list[list[KeptBackup]]) -> Callable[[list[KeptBackup]], int]:
+    """A trash that only notes what it was given, and moves nothing."""
+
+    def trash(chosen: list[KeptBackup]) -> int:
+        calls.append(chosen)
+        return 0
+
+    return trash
+
+
 YES = QMessageBox.StandardButton.Yes
 NO = QMessageBox.StandardButton.No
 
@@ -374,3 +386,111 @@ def test_without_a_way_to_restore_there_is_no_button(
     )
     qtbot.addWidget(dialog)
     assert dialog.restore_button.isHidden()
+
+
+def test_move_selected_files_to_the_trash(
+    qtbot: QtBot,
+    google_account: CloudAccount,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    found = [
+        kept(google_account, tmp_path, "a.txt"),
+        kept(google_account, tmp_path, "b.txt"),
+        kept(google_account, tmp_path, "c.txt"),
+    ]
+    trashed: list[list[KeptBackup]] = []
+
+    def trash(chosen: list[KeptBackup]) -> int:
+        trashed.append(chosen)
+        for backup in chosen:
+            found.remove(backup)
+        return len(chosen)
+
+    answers = Answers(monkeypatch, YES)
+    dialog = BackupsDialog(
+        [profile(google_account)], lambda _: list(found), trash=trash
+    )
+    qtbot.addWidget(dialog)
+    first, second, third = found
+    for row in (0, 2):
+        item = dialog.backup_list.topLevelItem(row)
+        assert item is not None
+        item.setSelected(True)
+    assert dialog.selected_backups() == [first, third]
+    assert dialog.selected() is None
+    assert not dialog.open_folder_button.isEnabled()
+    assert dialog.trash_button.isEnabled()
+
+    dialog.trash_button.click()
+
+    assert trashed == [[first, third]]
+    (question,) = answers.questions
+    assert "Move 2 kept file(s) to the trash?" in question
+    assert "recovered from the trash" in question
+    assert [row[0] for row in rows(dialog)] == ["b.txt"]
+    assert found == [second]
+    assert dialog.message.text() == "2 file(s) were moved to the trash."
+
+
+def test_nothing_goes_to_the_trash_without_confirming(
+    qtbot: QtBot,
+    google_account: CloudAccount,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    Answers(monkeypatch, NO)
+    trashed: list[list[KeptBackup]] = []
+    dialog = BackupsDialog(
+        [profile(google_account)],
+        lambda _: [kept(google_account, tmp_path, "a.txt")],
+        trash=recording(trashed),
+    )
+    qtbot.addWidget(dialog)
+    dialog.trash_selected()
+    assert trashed == []
+
+
+def test_a_partial_move_to_the_trash_is_explained(
+    qtbot: QtBot,
+    google_account: CloudAccount,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail(_chosen: list[KeptBackup]) -> int:
+        raise TrashError("/b/a.txt could not be moved to the trash", 1)
+
+    answers = Answers(monkeypatch, YES)
+    dialog = BackupsDialog(
+        [profile(google_account)],
+        lambda _: [kept(google_account, tmp_path, "a.txt")],
+        trash=fail,
+    )
+    qtbot.addWidget(dialog)
+    dialog.trash_selected()
+    assert answers.warnings == [
+        "1 file(s) were moved to the trash. The others were left in place: "
+        "/b/a.txt could not be moved to the trash"
+    ]
+
+
+def test_a_synchronizing_account_cannot_move_to_the_trash(
+    qtbot: QtBot,
+    google_account: CloudAccount,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    answers = Answers(monkeypatch, YES)
+    trashed: list[list[KeptBackup]] = []
+    dialog = BackupsDialog(
+        [profile(google_account)],
+        lambda _: [kept(google_account, tmp_path, "a.txt")],
+        trash=recording(trashed),
+        is_running=lambda _: True,
+    )
+    qtbot.addWidget(dialog)
+    assert not dialog.trash_button.isEnabled()
+    assert "is synchronizing" in dialog.trash_button.toolTip()
+    dialog.trash_selected()
+    assert answers.questions == []
+    assert trashed == []

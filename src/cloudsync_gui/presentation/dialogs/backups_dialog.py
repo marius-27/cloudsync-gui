@@ -1,7 +1,10 @@
 """The files the application kept aside, account by account (D37).
 
 A kept file can be put back in its place; the file there, if any, is kept
-aside in its turn, so a restore never loses anything.
+aside in its turn, so a restore never loses anything. Files no longer
+wanted go to the desktop's trash, never straight to deletion. Neither is
+offered while the account synchronizes: a run may be moving files into
+its backup folder, and puts them back from there if it is interrupted.
 """
 
 from collections.abc import Callable
@@ -11,6 +14,7 @@ from pathlib import Path
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -37,6 +41,10 @@ RestoreBackup = Callable[[AccountProfile, KeptBackup], KeptBackup | None]
 """Put a kept file back; returns the file it replaced, now kept, if any.
 May raise OSError."""
 
+TrashBackups = Callable[[list[KeptBackup]], int]
+"""Move kept files to the trash; returns how many. May raise OSError, with
+a ``moved`` count when some were moved before the failure."""
+
 
 def _open_in_file_manager(folder: Path) -> bool:
     return QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
@@ -58,6 +66,7 @@ class BackupsDialog(QDialog):
         backup_root: Path | None = None,
         open_folder: OpenFolder = _open_in_file_manager,
         restore: RestoreBackup | None = None,
+        trash: TrashBackups | None = None,
         is_running: Callable[[AccountProfile], bool] = lambda _: False,
     ) -> None:
         super().__init__(parent)
@@ -67,6 +76,7 @@ class BackupsDialog(QDialog):
         self._list_backups = list_backups
         self._open_folder = open_folder
         self._restore = restore
+        self._trash = trash
         self._is_running = is_running
         self._backups: list[KeptBackup] = []
 
@@ -91,6 +101,9 @@ class BackupsDialog(QDialog):
 
         self.backup_list = QTreeWidget()
         self.backup_list.setRootIsDecorated(False)
+        self.backup_list.setSelectionMode(
+            QAbstractItemView.SelectionMode.ExtendedSelection
+        )
         self.backup_list.setHeaderLabels(
             [
                 self.tr("File"),
@@ -99,7 +112,7 @@ class BackupsDialog(QDialog):
                 self.tr("Last changed"),
             ]
         )
-        self.backup_list.currentItemChanged.connect(self._update_buttons)
+        self.backup_list.itemSelectionChanged.connect(self._update_buttons)
         self.backup_list.itemDoubleClicked.connect(self.open_selected_folder)
 
         self.message = QLabel()
@@ -112,11 +125,16 @@ class BackupsDialog(QDialog):
         self.restore_button.setAutoDefault(False)
         self.restore_button.setVisible(restore is not None)
         self.restore_button.clicked.connect(self.restore_selected)
+        self.trash_button = QPushButton(self.tr("Move to Trash…"))
+        self.trash_button.setAutoDefault(False)
+        self.trash_button.setVisible(trash is not None)
+        self.trash_button.clicked.connect(self.trash_selected)
         self.refresh_button = QPushButton(self.tr("Refresh"))
         self.refresh_button.setAutoDefault(False)
         self.refresh_button.clicked.connect(self.refresh)
         action_row = QHBoxLayout()
         action_row.addWidget(self.refresh_button)
+        action_row.addWidget(self.trash_button)
         action_row.addStretch()
         action_row.addWidget(self.open_folder_button)
         action_row.addWidget(self.restore_button)
@@ -137,12 +155,18 @@ class BackupsDialog(QDialog):
         index = self.account_choice.currentIndex()
         return self._accounts[index] if 0 <= index < len(self._accounts) else None
 
+    def selected_backups(self) -> list[KeptBackup]:
+        """The selected files, in the list's order."""
+        indexes = sorted(
+            self.backup_list.indexOfTopLevelItem(item)
+            for item in self.backup_list.selectedItems()
+        )
+        return [self._backups[i] for i in indexes if 0 <= i < len(self._backups)]
+
     def selected(self) -> KeptBackup | None:
-        item = self.backup_list.currentItem()
-        if item is None:
-            return None
-        index = self.backup_list.indexOfTopLevelItem(item)
-        return self._backups[index] if 0 <= index < len(self._backups) else None
+        """The selected file, when exactly one is selected."""
+        chosen = self.selected_backups()
+        return chosen[0] if len(chosen) == 1 else None
 
     def refresh(self) -> None:
         """Read the chosen account's backups again."""
@@ -252,9 +276,51 @@ class BackupsDialog(QDialog):
             done += " " + self.tr("The file that was there is now the newest backup.")
         self.message.setText(done)
 
+    def trash_selected(self) -> None:
+        """Move the selected files to the trash, if confirmed."""
+        profile, chosen = self.current_account(), self.selected_backups()
+        if self._trash is None or profile is None or not chosen:
+            return
+        if self._is_running(profile):
+            self._update_buttons()
+            QMessageBox.information(
+                self, self.tr("Move to Trash"), self._running_explanation()
+            )
+            return
+        answer = QMessageBox.question(
+            self,
+            self.tr("Move to Trash"),
+            self.tr(
+                "Move %n kept file(s) to the trash?\n\nThey can be "
+                "recovered from the trash until it is emptied.",
+                "",
+                len(chosen),
+            ),
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            moved = self._trash(chosen)
+        except OSError as error:
+            done = getattr(error, "moved", 0)
+            QMessageBox.warning(
+                self,
+                self.tr("Cannot Move to Trash"),
+                self.tr("%n file(s) were moved to the trash.", "", done)
+                + " "
+                + self.tr("The others were left in place: {error}").format(
+                    error=error.strerror or error
+                ),
+            )
+            self.refresh()
+            return
+        self.refresh()
+        self.message.setText(self.tr("%n file(s) were moved to the trash.", "", moved))
+
     def _running_explanation(self) -> str:
         return self.tr(
-            "This account is synchronizing. Restore when the run has finished."
+            "This account is synchronizing. Restore or move files to the "
+            "trash when the run has finished."
         )
 
     def _update_buttons(self) -> None:
@@ -263,4 +329,7 @@ class BackupsDialog(QDialog):
         profile = self.current_account()
         running = profile is not None and self._is_running(profile)
         self.restore_button.setEnabled(selected and not running)
-        self.restore_button.setToolTip(self._running_explanation() if running else "")
+        self.trash_button.setEnabled(bool(self.selected_backups()) and not running)
+        explanation = self._running_explanation() if running else ""
+        self.restore_button.setToolTip(explanation)
+        self.trash_button.setToolTip(explanation)

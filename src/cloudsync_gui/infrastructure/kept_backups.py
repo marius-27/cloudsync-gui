@@ -9,13 +9,17 @@ time, with a numbered suffix when a name was taken (``..._2``).
 Links are never followed, so a link placed there cannot make the window
 list or restore a file from elsewhere. Restoring moves a kept file back to
 its place; a file already there is kept aside first, the same way, so
-nothing is ever overwritten or deleted.
+nothing is ever overwritten or deleted. Kept files the user no longer wants
+go to the desktop's trash, from where they can still be recovered; they are
+never deleted outright.
 """
 
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
+
+from PySide6.QtCore import QFile
 
 from cloudsync_gui.domain.models import AccountId, KeptBackup
 from cloudsync_gui.domain.models.account import is_safe_account_id
@@ -148,6 +152,47 @@ def restore_kept_backup(
     move_all(moves)
     _remove_empty_folders(backup.file.parent, backup.run_folder.parent)
     return replaced
+
+
+class TrashError(OSError):
+    """Not every kept file could be moved to the trash."""
+
+    def __init__(self, message: str, moved: int) -> None:
+        super().__init__(message)
+        self.moved = moved
+        """How many were moved before the failure."""
+
+
+def _move_to_trash(file: Path) -> bool:
+    # PySide6's stubs promise (bool, path in trash), but 6.12 gives a bool.
+    result: object = QFile.moveToTrash(str(file))
+    return bool(result[0] if isinstance(result, tuple) else result)
+
+
+def trash_kept_backups(
+    backups: Sequence[KeptBackup],
+    backup_root: Path,
+    trash: Callable[[Path], bool] = _move_to_trash,
+) -> int:
+    """Move ``backups`` to the desktop's trash; returns how many were moved.
+
+    Every one is checked before the first is moved, as for a restore. Run
+    folders left empty are removed. Without a trash for the backups' disk,
+    nothing is deleted: the failure is raised instead.
+
+    Raises:
+        OSError: One is not a file kept under ``backup_root`` for its
+            account; nothing was moved.
+        TrashError: One could not be moved to the trash; those before it
+            were (``moved``), the rest were left.
+    """
+    for backup in backups:
+        _check_kept(backup, backup_root)
+    for moved, backup in enumerate(backups):
+        if not trash(backup.file):
+            raise TrashError(f"{backup.file} could not be moved to the trash", moved)
+        _remove_empty_folders(backup.file.parent, backup.run_folder.parent)
+    return len(backups)
 
 
 def _check_kept(backup: KeptBackup, backup_root: Path) -> None:

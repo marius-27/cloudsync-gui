@@ -192,6 +192,10 @@
         <translation>Restaurează…</translation>
     </message>
     <message>
+        <source>Move to Trash…</source>
+        <translation>Mută în coșul de gunoi…</translation>
+    </message>
+    <message>
         <source>Refresh</source>
         <translation>Reîmprospătează</translation>
     </message>
@@ -264,8 +268,44 @@ Un fișier aflat deja acolo este păstrat mai întâi ca o copie de rezervă nou
         <translation>Fișierul care era acolo este acum cea mai nouă copie de rezervă.</translation>
     </message>
     <message>
-        <source>This account is synchronizing. Restore when the run has finished.</source>
-        <translation>Acest cont se sincronizează. Restaurați după ce rularea s-a terminat.</translation>
+        <source>Move to Trash</source>
+        <translation>Mută în coșul de gunoi</translation>
+    </message>
+    <message numerus="yes">
+        <source>Move %n kept file(s) to the trash?
+
+They can be recovered from the trash until it is emptied.</source>
+        <translation>
+            <numerusform>Mutați %n fișier păstrat în coșul de gunoi?
+
+Poate fi recuperat din coș până când acesta este golit.</numerusform>
+            <numerusform>Mutați %n fișiere păstrate în coșul de gunoi?
+
+Pot fi recuperate din coș până când acesta este golit.</numerusform>
+            <numerusform>Mutați %n de fișiere păstrate în coșul de gunoi?
+
+Pot fi recuperate din coș până când acesta este golit.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Cannot Move to Trash</source>
+        <translation>Nu se poate muta în coșul de gunoi</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n file(s) were moved to the trash.</source>
+        <translation>
+            <numerusform>%n fișier a fost mutat în coșul de gunoi.</numerusform>
+            <numerusform>%n fișiere au fost mutate în coșul de gunoi.</numerusform>
+            <numerusform>%n de fișiere au fost mutate în coșul de gunoi.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>The others were left in place: {error}</source>
+        <translation>Celelalte au rămas pe loc: {error}</translation>
+    </message>
+    <message>
+        <source>This account is synchronizing. Restore or move files to the trash when the run has finished.</source>
+        <translation>Acest cont se sincronizează. Restaurați sau mutați fișiere în coșul de gunoi după ce rularea s-a terminat.</translation>
     </message>
 </context>
 <context>

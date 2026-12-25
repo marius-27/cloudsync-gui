@@ -9,9 +9,11 @@ import pytest
 
 from cloudsync_gui.domain.models import AccountId, KeptBackup
 from cloudsync_gui.infrastructure.kept_backups import (
+    TrashError,
     list_kept_backups,
     restore_kept_backup,
     run_time,
+    trash_kept_backups,
 )
 
 WORK = AccountId("work")
@@ -312,3 +314,69 @@ def test_a_linked_run_folder_is_refused(
         restore(entry, local, backups)
     assert (tmp_path / "elsewhere" / "plan.txt").exists()
     assert list(local.iterdir()) == []
+
+
+class FakeTrash:
+    """Moves files into a folder standing in for the desktop's trash."""
+
+    def __init__(self, folder: Path, *, refuse: str | None = None) -> None:
+        self.folder = folder
+        self.refuse = refuse
+        folder.mkdir(parents=True, exist_ok=True)
+
+    def __call__(self, file: Path) -> bool:
+        if file.name == self.refuse:
+            return False
+        file.rename(self.folder / file.name)
+        return True
+
+
+def test_trash_moves_the_files_and_removes_empty_folders(
+    backups: Path, tmp_path: Path
+) -> None:
+    write(backups / "work" / "2026-12-02_09-00-00" / "docs" / "plan.txt", "old")
+    write(backups / "work" / "2026-12-02_09-00-00" / "keep.txt", "stays")
+    write(backups / "work" / "2026-12-01_09-00-00" / "notes.md", "old")
+    chosen = [e for e in list_kept_backups(backups, WORK) if e.path.name != "keep.txt"]
+    trash = FakeTrash(tmp_path / "Trash")
+
+    assert trash_kept_backups(chosen, backups, trash=trash) == 2
+
+    assert sorted(p.name for p in trash.folder.iterdir()) == ["notes.md", "plan.txt"]
+    assert [str(e.path) for e in list_kept_backups(backups, WORK)] == ["keep.txt"]
+    assert not (backups / "work" / "2026-12-02_09-00-00" / "docs").exists()
+    assert not (backups / "work" / "2026-12-01_09-00-00").exists()
+    assert (backups / "work").is_dir()
+
+
+def test_without_a_trash_nothing_more_is_removed(backups: Path, tmp_path: Path) -> None:
+    write(backups / "work" / "2026-12-02_09-00-00" / "a.txt")
+    write(backups / "work" / "2026-12-02_09-00-00" / "b.txt")
+    write(backups / "work" / "2026-12-02_09-00-00" / "c.txt")
+    trash = FakeTrash(tmp_path / "Trash", refuse="b.txt")
+
+    with pytest.raises(TrashError, match="could not be moved to the trash") as caught:
+        trash_kept_backups(list_kept_backups(backups, WORK), backups, trash=trash)
+
+    assert caught.value.moved == 1
+    assert [str(e.path) for e in list_kept_backups(backups, WORK)] == [
+        "b.txt",
+        "c.txt",
+    ]
+
+
+def test_one_backup_from_elsewhere_stops_all_before_any_move(
+    backups: Path, tmp_path: Path
+) -> None:
+    write(backups / "work" / "2026-12-02_09-00-00" / "a.txt")
+    write(tmp_path / "elsewhere" / "b.txt")
+    good = only_backup(backups)
+    bad = replace(good, run_folder=tmp_path / "elsewhere", path=PurePosixPath("b.txt"))
+    trash = FakeTrash(tmp_path / "Trash")
+
+    with pytest.raises(OSError, match="not one of the account's backups"):
+        trash_kept_backups([good, bad], backups, trash=trash)
+
+    assert list(trash.folder.iterdir()) == []
+    assert good.file.exists()
+    assert (tmp_path / "elsewhere" / "b.txt").exists()
