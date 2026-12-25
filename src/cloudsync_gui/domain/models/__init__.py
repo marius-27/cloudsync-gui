@@ -51,6 +51,7 @@ from cloudsync_gui.domain.models.google_export import (
     DEFAULT_GOOGLE_EXPORT_FORMAT,
     GoogleExportFormat,
 )
+from cloudsync_gui.domain.models.kept_backup import KeptBackup
 from cloudsync_gui.domain.models.oauth_client import (
     GOOGLE_CLIENT_ID_SUFFIX,
     OAuthClient,
@@ -143,6 +144,7 @@ __all__ = [
     "FolderRules",
     "FolderState",
     "GoogleExportFormat",
+    "KeptBackup",
     "Language",
     "LocalUsage",
     "NotificationPreferences",

@@ -1,0 +1,191 @@
+"""The files the application kept aside, account by account (D37).
+
+Only shows them: nothing here changes the backups folder yet.
+"""
+
+from collections.abc import Callable
+from datetime import datetime
+from pathlib import Path
+
+from PySide6.QtCore import QUrl
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import (
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QHBoxLayout,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from cloudsync_gui.domain.models import AccountProfile, KeptBackup
+from cloudsync_gui.presentation.labels import data_size
+
+ListBackups = Callable[[AccountProfile], list[KeptBackup]]
+"""The files kept for an account, newest first; may raise OSError."""
+
+OpenFolder = Callable[[Path], bool]
+"""Show a folder in the file manager; False when that failed."""
+
+
+def _open_in_file_manager(folder: Path) -> bool:
+    return QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+
+
+def _moment(moment: datetime) -> str:
+    return moment.astimezone().strftime("%Y-%m-%d %H:%M:%S")
+
+
+class BackupsDialog(QDialog):
+    """Lists the files kept for the account chosen at the top."""
+
+    def __init__(
+        self,
+        accounts: list[AccountProfile],
+        list_backups: ListBackups,
+        parent: QWidget | None = None,
+        *,
+        backup_root: Path | None = None,
+        open_folder: OpenFolder = _open_in_file_manager,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(self.tr("Backups"))
+        self.setMinimumSize(720, 420)
+        self._accounts = list(accounts)
+        self._list_backups = list_backups
+        self._open_folder = open_folder
+        self._backups: list[KeptBackup] = []
+
+        explanation = QLabel(
+            self.tr(
+                "Files the application moved aside instead of overwriting or "
+                "deleting them: local files a synchronization replaced or "
+                "deleted, and versions left out of a conflict decision. They "
+                "are kept "
+                "until you remove them{folder}."
+            ).format(folder=f" ({backup_root})" if backup_root else "")
+        )
+        explanation.setWordWrap(True)
+
+        self.account_choice = QComboBox()
+        for profile in self._accounts:
+            self.account_choice.addItem(profile.display_name)
+        self.account_choice.currentIndexChanged.connect(self.refresh)
+        account_row = QHBoxLayout()
+        account_row.addWidget(QLabel(self.tr("Account:")))
+        account_row.addWidget(self.account_choice, stretch=1)
+
+        self.backup_list = QTreeWidget()
+        self.backup_list.setRootIsDecorated(False)
+        self.backup_list.setHeaderLabels(
+            [
+                self.tr("File"),
+                self.tr("Kept"),
+                self.tr("Size"),
+                self.tr("Last changed"),
+            ]
+        )
+        self.backup_list.currentItemChanged.connect(self._update_buttons)
+        self.backup_list.itemDoubleClicked.connect(self.open_selected_folder)
+
+        self.message = QLabel()
+        self.message.setWordWrap(True)
+
+        self.open_folder_button = QPushButton(self.tr("Open Folder"))
+        self.open_folder_button.setAutoDefault(False)
+        self.open_folder_button.clicked.connect(self.open_selected_folder)
+        self.refresh_button = QPushButton(self.tr("Refresh"))
+        self.refresh_button.setAutoDefault(False)
+        self.refresh_button.clicked.connect(self.refresh)
+        action_row = QHBoxLayout()
+        action_row.addWidget(self.refresh_button)
+        action_row.addStretch()
+        action_row.addWidget(self.open_folder_button)
+
+        close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        close.rejected.connect(self.reject)
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(explanation)
+        layout.addLayout(account_row)
+        layout.addWidget(self.backup_list, stretch=1)
+        layout.addWidget(self.message)
+        layout.addLayout(action_row)
+        layout.addWidget(close)
+        self.refresh()
+
+    def current_account(self) -> AccountProfile | None:
+        index = self.account_choice.currentIndex()
+        return self._accounts[index] if 0 <= index < len(self._accounts) else None
+
+    def selected(self) -> KeptBackup | None:
+        item = self.backup_list.currentItem()
+        if item is None:
+            return None
+        index = self.backup_list.indexOfTopLevelItem(item)
+        return self._backups[index] if 0 <= index < len(self._backups) else None
+
+    def refresh(self) -> None:
+        """Read the chosen account's backups again."""
+        self._backups = []
+        self.backup_list.clear()
+        profile = self.current_account()
+        if profile is None:
+            self.message.setText(self.tr("There are no accounts."))
+            self._update_buttons()
+            return
+        try:
+            self._backups = list(self._list_backups(profile))
+        except OSError as error:
+            self.message.setText(
+                self.tr("The backups could not be read: {error}").format(
+                    error=error.strerror or error
+                )
+            )
+            self._update_buttons()
+            return
+        not_known = self.tr("not known")
+        for backup in self._backups:
+            item = QTreeWidgetItem(
+                self.backup_list,
+                [
+                    str(backup.path),
+                    _moment(backup.taken_at) if backup.taken_at else not_known,
+                    data_size(backup.size),
+                    _moment(backup.modified_at),
+                ],
+            )
+            item.setToolTip(0, str(backup.file))
+        for column in range(self.backup_list.columnCount()):
+            self.backup_list.resizeColumnToContents(column)
+        first = self.backup_list.topLevelItem(0)
+        if first is not None:
+            self.backup_list.setCurrentItem(first)
+        self.message.setText(
+            self.tr("%n file(s) kept.", "", len(self._backups))
+            if self._backups
+            else self.tr("No files were kept for this account.")
+        )
+        self._update_buttons()
+
+    def open_selected_folder(self) -> None:
+        """Show the folder holding the selected file in the file manager."""
+        backup = self.selected()
+        if backup is None:
+            return
+        folder = backup.file.parent
+        if not folder.is_dir():
+            problem = self.tr("The folder {folder} no longer exists.")
+        elif not self._open_folder(folder):
+            problem = self.tr("The file manager could not be opened for {folder}.")
+        else:
+            return
+        QMessageBox.warning(self, self.tr("Open Folder"), problem.format(folder=folder))
+
+    def _update_buttons(self) -> None:
+        self.open_folder_button.setEnabled(self.selected() is not None)

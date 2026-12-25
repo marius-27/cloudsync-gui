@@ -111,6 +111,8 @@ class MainWindow(QMainWindow):
     """The AccountProfile whose stopped state the user wants to fix."""
     conflicts_requested = Signal()
     """The user wants to see the conflicts (FR-08)."""
+    backups_requested = Signal()
+    """The user wants to see the files kept aside (D37)."""
     compatibility_check_requested = Signal(object)
     """The account (an AccountProfile) whose items to check (D31)."""
     """Emitted with the account and its chosen document export format."""
@@ -182,6 +184,8 @@ class MainWindow(QMainWindow):
         self.conflict_policy_action.triggered.connect(self.change_conflict_policy)
         self.conflicts_action = QAction(self.tr("Co&nflicts…"), self)
         self.conflicts_action.triggered.connect(self.conflicts_requested)
+        self.backups_action = QAction(self.tr("&Backups…"), self)
+        self.backups_action.triggered.connect(self.backups_requested)
         self.compatibility_action = QAction(self.tr("Check &Compatibility…"), self)
         self.compatibility_action.triggered.connect(self.check_compatibility)
         self.sign_in_again_action = self._create_sign_in_again_action()
@@ -874,6 +878,7 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.compatibility_action)
         file_menu.addAction(self.conflicts_action)
         file_menu.addAction(self.conflict_policy_action)
+        file_menu.addAction(self.backups_action)
         file_menu.addAction(self.sign_in_again_action)
         file_menu.addAction(self.remove_account_action)
         file_menu.addAction(self.export_logs_action)

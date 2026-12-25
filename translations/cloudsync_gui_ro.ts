@@ -154,6 +154,77 @@
     </message>
 </context>
 <context>
+    <name>BackupsDialog</name>
+    <message>
+        <source>Backups</source>
+        <translation>Copii de rezervă</translation>
+    </message>
+    <message>
+        <source>Files the application moved aside instead of overwriting or deleting them: local files a synchronization replaced or deleted, and versions left out of a conflict decision. They are kept until you remove them{folder}.</source>
+        <translation>Fișiere pe care aplicația le-a mutat deoparte în loc să le suprascrie sau să le șteargă: fișiere locale înlocuite sau șterse de o sincronizare și versiuni lăsate deoparte la rezolvarea unui conflict. Sunt păstrate până când le eliminați{folder}.</translation>
+    </message>
+    <message>
+        <source>Account:</source>
+        <translation>Cont:</translation>
+    </message>
+    <message>
+        <source>File</source>
+        <translation>Fișier</translation>
+    </message>
+    <message>
+        <source>Kept</source>
+        <translation>Păstrat</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>Mărime</translation>
+    </message>
+    <message>
+        <source>Last changed</source>
+        <translation>Ultima modificare</translation>
+    </message>
+    <message>
+        <source>Open Folder</source>
+        <translation>Deschide folderul</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>Reîmprospătează</translation>
+    </message>
+    <message>
+        <source>There are no accounts.</source>
+        <translation>Nu există conturi.</translation>
+    </message>
+    <message>
+        <source>The backups could not be read: {error}</source>
+        <translation>Copiile de rezervă nu au putut fi citite: {error}</translation>
+    </message>
+    <message>
+        <source>not known</source>
+        <translation>necunoscut</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n file(s) kept.</source>
+        <translation>
+            <numerusform>%n fișier păstrat.</numerusform>
+            <numerusform>%n fișiere păstrate.</numerusform>
+            <numerusform>%n de fișiere păstrate.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>No files were kept for this account.</source>
+        <translation>Nu s-a păstrat niciun fișier pentru acest cont.</translation>
+    </message>
+    <message>
+        <source>The folder {folder} no longer exists.</source>
+        <translation>Folderul {folder} nu mai există.</translation>
+    </message>
+    <message>
+        <source>The file manager could not be opened for {folder}.</source>
+        <translation>Managerul de fișiere nu a putut fi deschis pentru {folder}.</translation>
+    </message>
+</context>
+<context>
     <name>CompatibilityDialog</name>
     <message>
         <source>The items could not be checked: {reason}</source>
@@ -841,6 +912,10 @@ Două conturi nu trebuie să sincronizeze niciodată aceleași fișiere. Elimina
     <message>
         <source>Co&amp;nflicts…</source>
         <translation>Co&amp;nflicte…</translation>
+    </message>
+    <message>
+        <source>&amp;Backups…</source>
+        <translation>Copii de re&amp;zervă…</translation>
     </message>
     <message>
         <source>&amp;Export Logs…</source>

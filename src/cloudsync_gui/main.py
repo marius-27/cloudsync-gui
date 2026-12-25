@@ -78,6 +78,7 @@ from cloudsync_gui.infrastructure.folders import (
     overlapping_accounts,
     standard_folder_rules,
 )
+from cloudsync_gui.infrastructure.kept_backups import list_kept_backups
 from cloudsync_gui.infrastructure.local_folders import list_local_folders
 from cloudsync_gui.infrastructure.local_usage import measure_local
 from cloudsync_gui.infrastructure.locations import (
@@ -148,6 +149,7 @@ from cloudsync_gui.infrastructure.timers import qt_schedule
 from cloudsync_gui.infrastructure.watching import WatchdogChangeMonitor
 from cloudsync_gui.presentation.application import configure_application
 from cloudsync_gui.presentation.dialogs import (
+    BackupsDialog,
     CompatibilityDialog,
     ConflictsDialog,
     DeletionPastLimitDialog,
@@ -1142,6 +1144,18 @@ def main() -> int:
         dialog.exec()
         dialog.deleteLater()
 
+    def show_backups() -> None:
+        """List the files kept aside for each account (D37)."""
+        root = conflict_resolver.backup_root
+        dialog = BackupsDialog(
+            list_accounts(),
+            lambda profile: list_kept_backups(root, profile.id),
+            parent=window,
+            backup_root=root,
+        )
+        dialog.exec()
+        dialog.deleteLater()
+
     def check_compatibility(profile: AccountProfile) -> None:
         """Show which of the account's items cannot be synchronized (D31)."""
         dialog = CompatibilityDialog(profile, parent=window)
@@ -1288,6 +1302,7 @@ def main() -> int:
     window.google_export_change_requested.connect(change_google_export)
     window.compatibility_check_requested.connect(check_compatibility)
     window.conflicts_requested.connect(show_conflicts)
+    window.backups_requested.connect(show_backups)
     window.conflict_policy_change_requested.connect(change_conflict_policy)
     show_open_conflicts()
     window.reauthentication_requested.connect(
