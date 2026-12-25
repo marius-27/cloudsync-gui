@@ -23,6 +23,9 @@ All notable changes to CloudSync GUI are documented here. The format follows
   application.
 - **Compare the two versions of a conflict** before deciding, from
   **File → Conflicts…** (**Compare Versions…** or a double-click).
+- **Online Version History…** in **File → Backups…** explains where Google
+  Drive or OneDrive keeps earlier versions online and opens the service's
+  website.
 
 ## [1.1.0] - 2026-12-08
 
