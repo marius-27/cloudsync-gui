@@ -6,6 +6,29 @@ All notable changes to CloudSync GUI are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-25
+
+### Added
+
+- **See the files kept aside** in **File → Backups…**: local files a
+  synchronization replaced or deleted and versions left out of a conflict
+  decision, account by account, with when they were kept, size and last
+  change. **Restore…** puts one back, keeping the file already there as a new
+  backup; **Move to Trash…** sends files to the desktop's trash instead of
+  deleting them. For OneDrive accounts, the client's own `safeBackup` copies
+  are listed too.
+- **Compare a kept file with the current one** from **File → Backups…**
+  (**Compare…** or a double-click): text side by side with changed, removed
+  and added lines colored and marked, and buttons to move between the
+  differences; pictures next to each other; other files compared as a whole.
+  The window only reads files and can open them with their default
+  application.
+- **Compare the two versions of a conflict** before deciding, from
+  **File → Conflicts…** (**Compare Versions…** or a double-click).
+- **Online Version History…** in **File → Backups…** explains where Google
+  Drive or OneDrive keeps earlier versions online and opens the service's
+  website.
+
 ## [1.1.0] - 2026-12-08
 
 ### Added
@@ -133,7 +156,8 @@ relying on it for important data.
 - The initial PySide6 window with dashboard navigation, account cards, a
   provider selection dialog and light and dark themes.
 
-[Unreleased]: https://github.com/marius-27/cloudsync-gui/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/marius-27/cloudsync-gui/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/marius-27/cloudsync-gui/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/marius-27/cloudsync-gui/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/marius-27/cloudsync-gui/compare/v0.2.0...v1.0.0
 [0.2.0]: https://github.com/marius-27/cloudsync-gui/compare/v0.1.0...v0.2.0

@@ -38,6 +38,7 @@ from cloudsync_gui.domain.models.direction_change import (
     needs_confirmation,
 )
 from cloudsync_gui.domain.models.engine import EngineInfo
+from cloudsync_gui.domain.models.file_content import ContentKind, FileContent
 from cloudsync_gui.domain.models.folders import (
     REMOVABLE_MEDIA_FOLDERS,
     SYSTEM_FOLDERS,
@@ -51,6 +52,7 @@ from cloudsync_gui.domain.models.google_export import (
     DEFAULT_GOOGLE_EXPORT_FORMAT,
     GoogleExportFormat,
 )
+from cloudsync_gui.domain.models.kept_backup import KeptBackup
 from cloudsync_gui.domain.models.oauth_client import (
     GOOGLE_CLIENT_ID_SUFFIX,
     OAuthClient,
@@ -131,10 +133,12 @@ __all__ = [
     "CompatibilityReport",
     "ConflictChoice",
     "ConflictPolicy",
+    "ContentKind",
     "CredentialKey",
     "CredentialKind",
     "DirectionChangeRisk",
     "EngineInfo",
+    "FileContent",
     "FolderChecker",
     "FolderIssue",
     "FolderListing",
@@ -143,6 +147,7 @@ __all__ = [
     "FolderRules",
     "FolderState",
     "GoogleExportFormat",
+    "KeptBackup",
     "Language",
     "LocalUsage",
     "NotificationPreferences",

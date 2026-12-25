@@ -149,6 +149,312 @@
     </message>
 </context>
 <context>
+    <name>BackupsDialog</name>
+    <message>
+        <source>Backups</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Files the application moved aside instead of overwriting or deleting them: local files a synchronization replaced or deleted, and versions left out of a conflict decision. They are kept until you remove them{folder}. For OneDrive, the copies its client keeps next to the file are listed too.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Account:</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Online Version History…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>File</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Kept</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Last changed</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Compare…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Open Folder</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Restore…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Move to Trash…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>There are no accounts.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Looking for kept files…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The backups could not be read: {error}</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>not known</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>next to the file, by OneDrive</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>%n file(s) kept.</source>
+        <translation>
+            <numerusform>%n file kept.</numerusform>
+            <numerusform>%n files kept.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>No files were kept for this account.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The folder {folder} no longer exists.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The file manager could not be opened for {folder}.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Google Drive keeps earlier versions of a file online. On the Google Drive website, right-click a file and choose File information &gt; Manage versions to see, download or restore them; they are usually kept for 30 days or 100 versions, unless you choose to keep one forever. For Google Docs, Sheets and Slides, use File &gt; Version history inside the document. Deleted files are in the trash.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>OneDrive keeps earlier versions of a file online. On the OneDrive website, select a file and choose Version history to see or restore them. Deleted files are in the recycle bin. For a work or school account, open OneDrive from your organization&apos;s Microsoft 365 page instead.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The application cannot show these versions itself; this window lists only the copies kept on this computer.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Online Version History</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The browser could not be opened for {url}.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Kept copy</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Current file</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Restore</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>This account only downloads: the next synchronization replaces it again with the online version.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The next synchronization sends it online, in place of the online version.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Put this kept copy back as {target}?
+
+A file already there is kept as a new backup first, so nothing is lost. {next_run}</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cannot Restore</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>{file} was not restored: {error}</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>{file} was restored.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The file that was there is now the newest backup.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Move to Trash</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>Move %n kept file(s) to the trash?
+
+They can be recovered from the trash until it is emptied.</source>
+        <translation>
+            <numerusform>Move %n kept file to the trash?
+
+It can be recovered from the trash until it is emptied.</numerusform>
+            <numerusform>Move %n kept files to the trash?
+
+They can be recovered from the trash until it is emptied.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Cannot Move to Trash</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>%n file(s) were moved to the trash.</source>
+        <translation>
+            <numerusform>%n file was moved to the trash.</numerusform>
+            <numerusform>%n files were moved to the trash.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>The others were left in place: {error}</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>This account is synchronizing. Restore or move files to the trash when the run has finished.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>OneDrive&apos;s own copies stay in the synchronized folder, and removing one removes it online too: decide about them in File &gt; Conflicts or in the file manager.</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>CompareDialog</name>
+    <message>
+        <source>Content of {name}</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Compare {name}</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Reading…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Previous Difference</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Next Difference</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Open {title}</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Open with Default Application</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>{title} could not be read: {error}</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The files are identical.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The lines are the same; only line endings differ.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>%n difference(s).</source>
+        <translation>
+            <numerusform>%n difference.</numerusform>
+            <numerusform>%n differences.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Changed line</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Only in {title}</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The files differ.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Only text files are compared line by line. Open the files to look at them.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The picture could not be drawn.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>{width} x {height} pixels</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Text</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Picture</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Too large to show</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Not text or a picture</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>{kind}, {size}: {path}</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>This file is larger than the application shows as text. Open it with its application to look at it.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>This file is not text or a picture the application can show. Open it with its application to look at it.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>No application could open {path}.</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
     <name>CompatibilityDialog</name>
     <message>
         <source>The items could not be checked: {reason}</source>
@@ -210,6 +516,10 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Compare Versions…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Decision</source>
         <translation type="unfinished"></translation>
     </message>
@@ -239,6 +549,10 @@
     </message>
     <message>
         <source>Kept both</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Where the versions are is not known.</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -821,6 +1135,10 @@ Two accounts must never synchronize the same files. Remove one of them and add i
     </message>
     <message>
         <source>Co&amp;nflicts…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Backups…</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

@@ -51,6 +51,7 @@ from cloudsync_gui.domain.models import (
     ConflictChoice,
     ConflictPolicy,
     GoogleExportFormat,
+    KeptBackup,
     Language,
     NotificationPreferences,
     OAuthClient,
@@ -71,12 +72,20 @@ from cloudsync_gui.infrastructure.background import in_thread
 from cloudsync_gui.infrastructure.conflict_files import LocalConflictResolver
 from cloudsync_gui.infrastructure.credentials import KeyringCredentialStore
 from cloudsync_gui.infrastructure.desktop_entry import register_desktop_entry
+from cloudsync_gui.infrastructure.file_reading import read_content
 from cloudsync_gui.infrastructure.folders import (
     account_folder_problem,
     check_sync_folder,
     holds_files,
     overlapping_accounts,
     standard_folder_rules,
+)
+from cloudsync_gui.infrastructure.kept_backups import (
+    current_file,
+    find_safe_backups,
+    list_kept_backups,
+    restore_kept_backup,
+    trash_kept_backups,
 )
 from cloudsync_gui.infrastructure.local_folders import list_local_folders
 from cloudsync_gui.infrastructure.local_usage import measure_local
@@ -124,6 +133,9 @@ from cloudsync_gui.infrastructure.providers.google_drive import (
     detect_rclone,
     settings_for,
 )
+from cloudsync_gui.infrastructure.providers.google_drive import (
+    VERSION_HISTORY_URL as GOOGLE_VERSION_HISTORY_URL,
+)
 from cloudsync_gui.infrastructure.providers.onedrive import (
     MANAGE_ACCESS_URL as MICROSOFT_ACCESS_URL,
 )
@@ -134,6 +146,9 @@ from cloudsync_gui.infrastructure.providers.onedrive import (
     OneDriveConfigStore,
     OneDriveProvider,
     detect_onedrive_client,
+)
+from cloudsync_gui.infrastructure.providers.onedrive import (
+    VERSION_HISTORY_URL as MICROSOFT_VERSION_HISTORY_URL,
 )
 from cloudsync_gui.infrastructure.providers.onedrive.provider import (
     STOP_GRACE_PERIOD,
@@ -148,6 +163,7 @@ from cloudsync_gui.infrastructure.timers import qt_schedule
 from cloudsync_gui.infrastructure.watching import WatchdogChangeMonitor
 from cloudsync_gui.presentation.application import configure_application
 from cloudsync_gui.presentation.dialogs import (
+    BackupsDialog,
     CompatibilityDialog,
     ConflictsDialog,
     DeletionPastLimitDialog,
@@ -1123,6 +1139,8 @@ def main() -> int:
             conflict_history(),
             parent=window,
             backup_folder=conflict_resolver.backup_root,
+            read_content=read_content,
+            background=in_thread,
         )
 
         def resolve(
@@ -1139,6 +1157,40 @@ def main() -> int:
             dialog.show_conflicts(open_conflicts(), conflict_history())
 
         dialog.resolve_requested.connect(resolve)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def show_backups() -> None:
+        """List the files kept aside for each account (D37)."""
+        root = conflict_resolver.backup_root
+
+        def list_backups(profile: AccountProfile) -> list[KeptBackup]:
+            found = list_kept_backups(root, profile.id)
+            if profile.provider is ProviderType.ONEDRIVE:
+                local_folder = profile.account.sync_target.local_path
+                found += find_safe_backups(local_folder, profile.id)
+            return found
+
+        dialog = BackupsDialog(
+            list_accounts(),
+            list_backups,
+            parent=window,
+            backup_root=root,
+            restore=lambda profile, backup: restore_kept_backup(
+                backup, profile.account.sync_target.local_path, root
+            ),
+            trash=lambda backups: trash_kept_backups(backups, root),
+            is_running=lambda profile: sync.status(profile.account).is_active,
+            background=in_thread,
+            read_content=read_content,
+            find_current=lambda profile, backup: current_file(
+                backup, profile.account.sync_target.local_path
+            ),
+            version_history_urls={
+                ProviderType.GOOGLE_DRIVE: GOOGLE_VERSION_HISTORY_URL,
+                ProviderType.ONEDRIVE: MICROSOFT_VERSION_HISTORY_URL,
+            },
+        )
         dialog.exec()
         dialog.deleteLater()
 
@@ -1288,6 +1340,7 @@ def main() -> int:
     window.google_export_change_requested.connect(change_google_export)
     window.compatibility_check_requested.connect(check_compatibility)
     window.conflicts_requested.connect(show_conflicts)
+    window.backups_requested.connect(show_backups)
     window.conflict_policy_change_requested.connect(change_conflict_policy)
     show_open_conflicts()
     window.reauthentication_requested.connect(

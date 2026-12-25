@@ -1,4 +1,7 @@
-"""Files changed on both sides, and the user's decisions about them (FR-08)."""
+"""Files changed on both sides, and the user's decisions about them (FR-08).
+
+Before deciding, the two versions can be compared side by side (D38).
+"""
 
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -18,6 +21,12 @@ from PySide6.QtWidgets import (
 )
 
 from cloudsync_gui.domain.models import AccountProfile, ConflictChoice, SyncConflict
+from cloudsync_gui.presentation.dialogs.compare_dialog import (
+    Background,
+    CompareDialog,
+    ReadContent,
+    Side,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,8 +66,12 @@ class ConflictsDialog(QDialog):
         parent: QWidget | None = None,
         *,
         backup_folder: Path | None = None,
+        read_content: ReadContent | None = None,
+        background: Background | None = None,
     ) -> None:
         super().__init__(parent)
+        self._read_content = read_content
+        self._background = background
         self.setWindowTitle(self.tr("Conflicts"))
         self.setMinimumSize(720, 420)
         self._open: list[OpenConflict] = []
@@ -86,6 +99,8 @@ class ConflictsDialog(QDialog):
             ]
         )
         self.open_list.currentItemChanged.connect(self._update_buttons)
+        if read_content is not None:
+            self.open_list.itemDoubleClicked.connect(self.compare_selected)
 
         self.keep_local_button = QPushButton(self.tr("Keep This Computer's Version"))
         self.keep_online_button = QPushButton(self.tr("Keep Online Version"))
@@ -95,7 +110,12 @@ class ConflictsDialog(QDialog):
             ConflictChoice.KEEP_ONLINE: self.keep_online_button,
             ConflictChoice.KEEP_BOTH: self.keep_both_button,
         }
+        self.compare_button = QPushButton(self.tr("Compare Versions…"))
+        self.compare_button.setAutoDefault(False)
+        self.compare_button.setVisible(read_content is not None)
+        self.compare_button.clicked.connect(self.compare_selected)
         choice_row = QHBoxLayout()
+        choice_row.addWidget(self.compare_button)
         choice_row.addStretch()
         for choice, button in self._buttons.items():
             button.setAutoDefault(False)
@@ -184,8 +204,44 @@ class ConflictsDialog(QDialog):
         index = self.open_list.indexOfTopLevelItem(item)
         return self._open[index] if 0 <= index < len(self._open) else None
 
+    def versions(self, entry: OpenConflict) -> list[Side]:
+        """The versions of ``entry`` that are known, this computer's first."""
+        root = entry.profile.account.sync_target.local_path
+        known = [
+            (self.tr("This computer's version"), entry.conflict.local_copy),
+            (self.tr("Online version"), entry.conflict.online_copy),
+        ]
+        return [
+            Side(title, root.joinpath(*copy.parts))
+            for title, copy in known
+            if copy is not None
+        ]
+
+    def compare_selected(self) -> None:
+        """Show the selected conflict's versions next to each other."""
+        entry = self.selected()
+        if self._read_content is None or entry is None:
+            return
+        sides = self.versions(entry)
+        if not sides:
+            return
+        if self._background is None:
+            viewer = CompareDialog(sides, self._read_content, self)
+        else:
+            viewer = CompareDialog(
+                sides, self._read_content, self, background=self._background
+            )
+        viewer.exec()
+        viewer.deleteLater()
+
     def _update_buttons(self) -> None:
         entry = self.selected()
+        self.compare_button.setEnabled(entry is not None and bool(self.versions(entry)))
+        self.compare_button.setToolTip(
+            ""
+            if entry is None or self.versions(entry)
+            else self.tr("Where the versions are is not known.")
+        )
         for choice, button in self._buttons.items():
             button.setEnabled(entry is not None and choice in entry.choices)
 

@@ -154,6 +154,320 @@
     </message>
 </context>
 <context>
+    <name>BackupsDialog</name>
+    <message>
+        <source>Backups</source>
+        <translation>Copii de rezervă</translation>
+    </message>
+    <message>
+        <source>Files the application moved aside instead of overwriting or deleting them: local files a synchronization replaced or deleted, and versions left out of a conflict decision. They are kept until you remove them{folder}. For OneDrive, the copies its client keeps next to the file are listed too.</source>
+        <translation>Fișiere pe care aplicația le-a mutat deoparte în loc să le suprascrie sau să le șteargă: fișiere locale înlocuite sau șterse de o sincronizare și versiuni lăsate deoparte la rezolvarea unui conflict. Sunt păstrate până când le eliminați{folder}. Pentru OneDrive sunt afișate și copiile pe care clientul său le păstrează lângă fișier.</translation>
+    </message>
+    <message>
+        <source>Account:</source>
+        <translation>Cont:</translation>
+    </message>
+    <message>
+        <source>Online Version History…</source>
+        <translation>Istoric versiuni online…</translation>
+    </message>
+    <message>
+        <source>File</source>
+        <translation>Fișier</translation>
+    </message>
+    <message>
+        <source>Kept</source>
+        <translation>Păstrat</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>Mărime</translation>
+    </message>
+    <message>
+        <source>Last changed</source>
+        <translation>Ultima modificare</translation>
+    </message>
+    <message>
+        <source>Compare…</source>
+        <translation>Compară…</translation>
+    </message>
+    <message>
+        <source>Open Folder</source>
+        <translation>Deschide folderul</translation>
+    </message>
+    <message>
+        <source>Restore…</source>
+        <translation>Restaurează…</translation>
+    </message>
+    <message>
+        <source>Move to Trash…</source>
+        <translation>Mută în coșul de gunoi…</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>Reîmprospătează</translation>
+    </message>
+    <message>
+        <source>There are no accounts.</source>
+        <translation>Nu există conturi.</translation>
+    </message>
+    <message>
+        <source>Looking for kept files…</source>
+        <translation>Se caută fișierele păstrate…</translation>
+    </message>
+    <message>
+        <source>The backups could not be read: {error}</source>
+        <translation>Copiile de rezervă nu au putut fi citite: {error}</translation>
+    </message>
+    <message>
+        <source>not known</source>
+        <translation>necunoscut</translation>
+    </message>
+    <message>
+        <source>next to the file, by OneDrive</source>
+        <translation>lângă fișier, de OneDrive</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n file(s) kept.</source>
+        <translation>
+            <numerusform>%n fișier păstrat.</numerusform>
+            <numerusform>%n fișiere păstrate.</numerusform>
+            <numerusform>%n de fișiere păstrate.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>No files were kept for this account.</source>
+        <translation>Nu s-a păstrat niciun fișier pentru acest cont.</translation>
+    </message>
+    <message>
+        <source>The folder {folder} no longer exists.</source>
+        <translation>Folderul {folder} nu mai există.</translation>
+    </message>
+    <message>
+        <source>The file manager could not be opened for {folder}.</source>
+        <translation>Managerul de fișiere nu a putut fi deschis pentru {folder}.</translation>
+    </message>
+    <message>
+        <source>Google Drive keeps earlier versions of a file online. On the Google Drive website, right-click a file and choose File information &gt; Manage versions to see, download or restore them; they are usually kept for 30 days or 100 versions, unless you choose to keep one forever. For Google Docs, Sheets and Slides, use File &gt; Version history inside the document. Deleted files are in the trash.</source>
+        <translation>Google Drive păstrează online versiunile anterioare ale unui fișier. Pe site-ul Google Drive, faceți clic dreapta pe un fișier și alegeți Informații despre fișier &gt; Gestionați versiunile (File information &gt; Manage versions) ca să le vedeți, descărcați sau restaurați; de obicei sunt păstrate 30 de zile sau 100 de versiuni, dacă nu alegeți să păstrați una pentru totdeauna. Pentru Google Docs, Sheets și Slides, folosiți Fișier &gt; Istoricul versiunilor (File &gt; Version history) din document. Fișierele șterse sunt în coșul de gunoi.</translation>
+    </message>
+    <message>
+        <source>OneDrive keeps earlier versions of a file online. On the OneDrive website, select a file and choose Version history to see or restore them. Deleted files are in the recycle bin. For a work or school account, open OneDrive from your organization&apos;s Microsoft 365 page instead.</source>
+        <translation>OneDrive păstrează online versiunile anterioare ale unui fișier. Pe site-ul OneDrive, selectați un fișier și alegeți Istoric versiuni (Version history) ca să le vedeți sau restaurați. Fișierele șterse sunt în coșul de reciclare. Pentru un cont de serviciu sau școală, deschideți OneDrive din pagina Microsoft 365 a organizației.</translation>
+    </message>
+    <message>
+        <source>The application cannot show these versions itself; this window lists only the copies kept on this computer.</source>
+        <translation>Aplicația nu poate afișa ea însăși aceste versiuni; această fereastră arată doar copiile păstrate pe acest computer.</translation>
+    </message>
+    <message>
+        <source>Online Version History</source>
+        <translation>Istoric versiuni online</translation>
+    </message>
+    <message>
+        <source>The browser could not be opened for {url}.</source>
+        <translation>Browserul nu a putut fi deschis pentru {url}.</translation>
+    </message>
+    <message>
+        <source>Kept copy</source>
+        <translation>Copia păstrată</translation>
+    </message>
+    <message>
+        <source>Current file</source>
+        <translation>Fișierul actual</translation>
+    </message>
+    <message>
+        <source>Restore</source>
+        <translation>Restaurează</translation>
+    </message>
+    <message>
+        <source>This account only downloads: the next synchronization replaces it again with the online version.</source>
+        <translation>Acest cont doar descarcă: următoarea sincronizare îl înlocuiește din nou cu versiunea online.</translation>
+    </message>
+    <message>
+        <source>The next synchronization sends it online, in place of the online version.</source>
+        <translation>Următoarea sincronizare îl trimite online, în locul versiunii online.</translation>
+    </message>
+    <message>
+        <source>Put this kept copy back as {target}?
+
+A file already there is kept as a new backup first, so nothing is lost. {next_run}</source>
+        <translation>Puneți această copie înapoi ca {target}?
+
+Un fișier aflat deja acolo este păstrat mai întâi ca o copie de rezervă nouă, deci nu se pierde nimic. {next_run}</translation>
+    </message>
+    <message>
+        <source>Cannot Restore</source>
+        <translation>Nu se poate restaura</translation>
+    </message>
+    <message>
+        <source>{file} was not restored: {error}</source>
+        <translation>{file} nu a fost restaurat: {error}</translation>
+    </message>
+    <message>
+        <source>{file} was restored.</source>
+        <translation>{file} a fost restaurat.</translation>
+    </message>
+    <message>
+        <source>The file that was there is now the newest backup.</source>
+        <translation>Fișierul care era acolo este acum cea mai nouă copie de rezervă.</translation>
+    </message>
+    <message>
+        <source>Move to Trash</source>
+        <translation>Mută în coșul de gunoi</translation>
+    </message>
+    <message numerus="yes">
+        <source>Move %n kept file(s) to the trash?
+
+They can be recovered from the trash until it is emptied.</source>
+        <translation>
+            <numerusform>Mutați %n fișier păstrat în coșul de gunoi?
+
+Poate fi recuperat din coș până când acesta este golit.</numerusform>
+            <numerusform>Mutați %n fișiere păstrate în coșul de gunoi?
+
+Pot fi recuperate din coș până când acesta este golit.</numerusform>
+            <numerusform>Mutați %n de fișiere păstrate în coșul de gunoi?
+
+Pot fi recuperate din coș până când acesta este golit.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Cannot Move to Trash</source>
+        <translation>Nu se poate muta în coșul de gunoi</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n file(s) were moved to the trash.</source>
+        <translation>
+            <numerusform>%n fișier a fost mutat în coșul de gunoi.</numerusform>
+            <numerusform>%n fișiere au fost mutate în coșul de gunoi.</numerusform>
+            <numerusform>%n de fișiere au fost mutate în coșul de gunoi.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>The others were left in place: {error}</source>
+        <translation>Celelalte au rămas pe loc: {error}</translation>
+    </message>
+    <message>
+        <source>This account is synchronizing. Restore or move files to the trash when the run has finished.</source>
+        <translation>Acest cont se sincronizează. Restaurați sau mutați fișiere în coșul de gunoi după ce rularea s-a terminat.</translation>
+    </message>
+    <message>
+        <source>OneDrive&apos;s own copies stay in the synchronized folder, and removing one removes it online too: decide about them in File &gt; Conflicts or in the file manager.</source>
+        <translation>Copiile proprii ale OneDrive rămân în folderul sincronizat, iar eliminarea uneia o elimină și online: decideți despre ele în Fișier &gt; Conflicte sau în managerul de fișiere.</translation>
+    </message>
+</context>
+<context>
+    <name>CompareDialog</name>
+    <message>
+        <source>Content of {name}</source>
+        <translation>Conținutul fișierului {name}</translation>
+    </message>
+    <message>
+        <source>Compare {name}</source>
+        <translation>Compară {name}</translation>
+    </message>
+    <message>
+        <source>Reading…</source>
+        <translation>Se citește…</translation>
+    </message>
+    <message>
+        <source>Previous Difference</source>
+        <translation>Diferența anterioară</translation>
+    </message>
+    <message>
+        <source>Next Difference</source>
+        <translation>Diferența următoare</translation>
+    </message>
+    <message>
+        <source>Open {title}</source>
+        <translation>Deschide {title}</translation>
+    </message>
+    <message>
+        <source>Open with Default Application</source>
+        <translation>Deschide cu aplicația implicită</translation>
+    </message>
+    <message>
+        <source>{title} could not be read: {error}</source>
+        <translation>{title} nu a putut fi citit: {error}</translation>
+    </message>
+    <message>
+        <source>The files are identical.</source>
+        <translation>Fișierele sunt identice.</translation>
+    </message>
+    <message>
+        <source>The lines are the same; only line endings differ.</source>
+        <translation>Rândurile sunt aceleași; diferă doar terminațiile de rând.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n difference(s).</source>
+        <translation>
+            <numerusform>%n diferență.</numerusform>
+            <numerusform>%n diferențe.</numerusform>
+            <numerusform>%n de diferențe.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Changed line</source>
+        <translation>Rând modificat</translation>
+    </message>
+    <message>
+        <source>Only in {title}</source>
+        <translation>Doar în {title}</translation>
+    </message>
+    <message>
+        <source>The files differ.</source>
+        <translation>Fișierele diferă.</translation>
+    </message>
+    <message>
+        <source>Only text files are compared line by line. Open the files to look at them.</source>
+        <translation>Doar fișierele text sunt comparate rând cu rând. Deschideți fișierele ca să le vedeți.</translation>
+    </message>
+    <message>
+        <source>The picture could not be drawn.</source>
+        <translation>Imaginea nu a putut fi afișată.</translation>
+    </message>
+    <message>
+        <source>{width} x {height} pixels</source>
+        <translation>{width} x {height} pixeli</translation>
+    </message>
+    <message>
+        <source>Text</source>
+        <translation>Text</translation>
+    </message>
+    <message>
+        <source>Picture</source>
+        <translation>Imagine</translation>
+    </message>
+    <message>
+        <source>Too large to show</source>
+        <translation>Prea mare pentru afișare</translation>
+    </message>
+    <message>
+        <source>Not text or a picture</source>
+        <translation>Nici text, nici imagine</translation>
+    </message>
+    <message>
+        <source>{kind}, {size}: {path}</source>
+        <translation>{kind}, {size}: {path}</translation>
+    </message>
+    <message>
+        <source>This file is larger than the application shows as text. Open it with its application to look at it.</source>
+        <translation>Acest fișier e mai mare decât afișează aplicația ca text. Deschideți-l cu aplicația lui ca să-l vedeți.</translation>
+    </message>
+    <message>
+        <source>This file is not text or a picture the application can show. Open it with its application to look at it.</source>
+        <translation>Acest fișier nu e text sau o imagine pe care aplicația o poate afișa. Deschideți-l cu aplicația lui ca să-l vedeți.</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation>Deschide</translation>
+    </message>
+    <message>
+        <source>No application could open {path}.</source>
+        <translation>Nicio aplicație nu a putut deschide {path}.</translation>
+    </message>
+</context>
+<context>
     <name>CompatibilityDialog</name>
     <message>
         <source>The items could not be checked: {reason}</source>
@@ -215,6 +529,10 @@
         <translation>Păstrează-le pe amândouă</translation>
     </message>
     <message>
+        <source>Compare Versions…</source>
+        <translation>Compară versiunile…</translation>
+    </message>
+    <message>
         <source>Decision</source>
         <translation>Decizie</translation>
     </message>
@@ -245,6 +563,10 @@
     <message>
         <source>Kept both</source>
         <translation>S-au păstrat amândouă</translation>
+    </message>
+    <message>
+        <source>Where the versions are is not known.</source>
+        <translation>Nu se știe unde sunt versiunile.</translation>
     </message>
 </context>
 <context>
@@ -841,6 +1163,10 @@ Două conturi nu trebuie să sincronizeze niciodată aceleași fișiere. Elimina
     <message>
         <source>Co&amp;nflicts…</source>
         <translation>Co&amp;nflicte…</translation>
+    </message>
+    <message>
+        <source>&amp;Backups…</source>
+        <translation>Copii de re&amp;zervă…</translation>
     </message>
     <message>
         <source>&amp;Export Logs…</source>

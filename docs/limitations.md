@@ -83,9 +83,14 @@ it when adding the account; existing accounts must be added again to use it.
   online files, but both can still add or replace files at their destination.
 - Google Drive backups of replaced or deleted files are kept under
   `~/.local/share/cloudsync-gui/backups/`; they are not removed with the
-  account. For OneDrive, the client keeps a `safeBackup` copy of a local file
-  in some conflicts; otherwise use the service's recycle bin and version
-  history. **None of these replaces an independent backup.**
+  account; **File → Backups…** lists them and can restore them or move them
+  to the desktop's trash. For OneDrive, the client keeps a `safeBackup` copy
+  of a local file in some conflicts; the same window lists these copies but
+  leaves them to the conflicts window. Otherwise use the service's recycle bin
+  and version history, which the application does not show; **Online Version
+  History…** in the same window explains where they are and opens the
+  service's website. **None of these
+  replaces an independent backup.**
 
 ### Service and engine behavior
 

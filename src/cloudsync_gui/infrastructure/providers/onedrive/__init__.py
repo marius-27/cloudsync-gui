@@ -47,6 +47,7 @@ from cloudsync_gui.infrastructure.providers.onedrive.versions import (
     MINIMUM_SUPPORTED_VERSION,
     is_supported,
 )
+from cloudsync_gui.infrastructure.providers.onedrive.web import VERSION_HISTORY_URL
 
 __all__ = [
     "FORBIDDEN_OPTIONS",
@@ -55,6 +56,7 @@ __all__ = [
     "ONEDRIVE_EXECUTABLE",
     "REDIRECT_URI",
     "TOKEN_FILE_NAME",
+    "VERSION_HISTORY_URL",
     "ClientDetection",
     "ConfigWriteResult",
     "OneDriveAccountCleanup",

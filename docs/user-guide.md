@@ -119,9 +119,13 @@ finds every incompatible item.
 ## Conflicts, activity and settings
 
 If the application reports conflicts, open **File → Conflicts…**, inspect the
-versions and choose how to resolve them. **File → Conflict Policy…** controls
-how supported conflicts are handled. Read the dialog for the affected account
-and backup location before making a choice.
+versions and choose how to resolve them. **Compare Versions…** (or a
+double-click on a conflict) shows this computer's version next to the online
+one in the compare window described under *Compare files*; when only one
+version's location is known, that version alone is shown.
+**File → Conflict Policy…** controls how supported conflicts are handled. Read
+the dialog for the affected account and backup location before making a
+choice.
 
 The **Activity** page shows recent recorded events, with a service filter and
 **Refresh**. **File → Export Logs…** writes an export intended to omit known
@@ -158,6 +162,60 @@ the synchronized local folder and online files remain. The dialog offers access
 revocation where supported or directs you to the service's account page where
 it cannot revoke access itself. Removing an account does not automatically
 remove its previously kept file backups.
+
+### See, restore and remove kept files
+
+**File → Backups…** lists, account by account, the files the application kept
+aside: local files a synchronization replaced or deleted, and versions left
+out of a conflict decision. Each row shows the file's place in the folder,
+when it was kept, its size and when it was last changed. The list is read in
+the background; **Refresh** reads it again.
+
+- **Compare…** (or a double-click) shows the kept copy next to the file now
+  in its place, or only the copy's content when that place is empty. See
+  *Compare files* below.
+- **Open Folder** shows the folder holding the selected file in the file
+  manager.
+- **Restore…** puts the selected file back in its place, after confirmation.
+  A file already there is first kept as a new backup, so nothing is lost. The
+  restored file counts as a change on this computer: a two-way or upload-only
+  account sends it online on the next run, while a download-only account
+  replaces it again with the online version.
+- **Move to Trash…** sends the selected files (several with Ctrl or Shift) to
+  the desktop's trash, from where they can still be recovered until it is
+  emptied. Nothing is deleted outright.
+- **Online Version History…** explains where Google Drive or OneDrive keeps
+  earlier versions of your files online and how to restore them there, and
+  can open the service's website. The application cannot list those versions
+  itself.
+
+Restoring and moving to the trash are not available while the account is
+synchronizing. For OneDrive accounts, the copies the client keeps next to the
+file (`…-safeBackup-0001…`) are listed too, but only **Compare…** and
+**Open Folder** work for them: decide about them in **File → Conflicts…** or
+in the file manager, since they are synchronized like any other file.
+**Compare…** shows such a copy next to the file it was made from.
+
+### Compare files
+
+The compare window only reads files; it never changes them. Files are read in
+the background, so large ones do not block the application.
+
+- **Text** (UTF-8, up to 5 MiB) is shown line by line. When two files are
+  compared, they stand side by side: changed lines are yellow and marked `≠`,
+  lines only in the kept copy are red and marked `-`, and lines only in the
+  current file are green and marked `+`. The summary counts the differences;
+  **Previous Difference** and **Next Difference** move between them. If only
+  line endings differ, the summary says so.
+- **Pictures** (PNG, JPEG, BMP, WebP and other formats Qt reads) are shown,
+  next to each other when two are compared. SVG and XPM are shown as text.
+- **Other files** (PDF, office documents, archives, larger text) are not
+  shown. The window gives their kind and size and says whether the two files
+  are identical, by comparing their content as a whole. **Open with Default
+  Application** opens a file in the application your desktop uses for it.
+
+Google Docs, Sheets and Slides are exported to local files and compared as
+those files; their online version history stays on the Google Drive website.
 
 ## More information
 
