@@ -72,6 +72,7 @@ from cloudsync_gui.infrastructure.background import in_thread
 from cloudsync_gui.infrastructure.conflict_files import LocalConflictResolver
 from cloudsync_gui.infrastructure.credentials import KeyringCredentialStore
 from cloudsync_gui.infrastructure.desktop_entry import register_desktop_entry
+from cloudsync_gui.infrastructure.file_reading import read_content
 from cloudsync_gui.infrastructure.folders import (
     account_folder_problem,
     check_sync_folder,
@@ -80,6 +81,7 @@ from cloudsync_gui.infrastructure.folders import (
     standard_folder_rules,
 )
 from cloudsync_gui.infrastructure.kept_backups import (
+    current_file,
     find_safe_backups,
     list_kept_backups,
     restore_kept_backup,
@@ -1172,6 +1174,10 @@ def main() -> int:
             trash=lambda backups: trash_kept_backups(backups, root),
             is_running=lambda profile: sync.status(profile.account).is_active,
             background=in_thread,
+            read_content=read_content,
+            find_current=lambda profile, backup: current_file(
+                backup, profile.account.sync_target.local_path
+            ),
         )
         dialog.exec()
         dialog.deleteLater()

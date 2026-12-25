@@ -184,6 +184,10 @@
         <translation>Ultima modificare</translation>
     </message>
     <message>
+        <source>Compare…</source>
+        <translation>Compară…</translation>
+    </message>
+    <message>
         <source>Open Folder</source>
         <translation>Deschide folderul</translation>
     </message>
@@ -238,6 +242,14 @@
     <message>
         <source>The file manager could not be opened for {folder}.</source>
         <translation>Managerul de fișiere nu a putut fi deschis pentru {folder}.</translation>
+    </message>
+    <message>
+        <source>Kept copy</source>
+        <translation>Copia păstrată</translation>
+    </message>
+    <message>
+        <source>Current file</source>
+        <translation>Fișierul actual</translation>
     </message>
     <message>
         <source>Restore</source>

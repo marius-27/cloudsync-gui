@@ -34,6 +34,11 @@ from PySide6.QtWidgets import (
 )
 
 from cloudsync_gui.domain.models import AccountProfile, KeptBackup, SyncDirection
+from cloudsync_gui.presentation.dialogs.compare_dialog import (
+    CompareDialog,
+    ReadContent,
+    Side,
+)
 from cloudsync_gui.presentation.labels import data_size
 
 ListBackups = Callable[[AccountProfile], list[KeptBackup]]
@@ -54,6 +59,9 @@ OpenFolder = Callable[[Path], bool]
 RestoreBackup = Callable[[AccountProfile, KeptBackup], KeptBackup | None]
 """Put a kept file back; returns the file it replaced, now kept, if any.
 May raise OSError."""
+
+FindCurrent = Callable[[AccountProfile, KeptBackup], Path | None]
+"""The file now where a kept one came from, if there is one."""
 
 TrashBackups = Callable[[list[KeptBackup]], int]
 """Move kept files to the trash; returns how many. May raise OSError, with
@@ -83,6 +91,8 @@ class BackupsDialog(QDialog):
         trash: TrashBackups | None = None,
         is_running: Callable[[AccountProfile], bool] = lambda _: False,
         background: Background = _at_once,
+        read_content: ReadContent | None = None,
+        find_current: FindCurrent = lambda _profile, _backup: None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(self.tr("Backups"))
@@ -94,6 +104,8 @@ class BackupsDialog(QDialog):
         self._trash = trash
         self._is_running = is_running
         self._background = background
+        self._read_content = read_content
+        self._find_current = find_current
         self._backups: list[KeptBackup] = []
         self._loads = 0
         """Counts the loads started; only the latest one's result is shown."""
@@ -133,11 +145,19 @@ class BackupsDialog(QDialog):
             ]
         )
         self.backup_list.itemSelectionChanged.connect(self._update_buttons)
-        self.backup_list.itemDoubleClicked.connect(self.open_selected_folder)
+        self.backup_list.itemDoubleClicked.connect(
+            self.compare_selected
+            if read_content is not None
+            else self.open_selected_folder
+        )
 
         self.message = QLabel()
         self.message.setWordWrap(True)
 
+        self.compare_button = QPushButton(self.tr("Compare…"))
+        self.compare_button.setAutoDefault(False)
+        self.compare_button.setVisible(read_content is not None)
+        self.compare_button.clicked.connect(self.compare_selected)
         self.open_folder_button = QPushButton(self.tr("Open Folder"))
         self.open_folder_button.setAutoDefault(False)
         self.open_folder_button.clicked.connect(self.open_selected_folder)
@@ -157,6 +177,7 @@ class BackupsDialog(QDialog):
         action_row.addWidget(self.trash_button)
         action_row.addStretch()
         action_row.addWidget(self.open_folder_button)
+        action_row.addWidget(self.compare_button)
         action_row.addWidget(self.restore_button)
 
         close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
@@ -275,6 +296,24 @@ class BackupsDialog(QDialog):
             return
         QMessageBox.warning(self, self.tr("Open Folder"), problem.format(folder=folder))
 
+    def compare_selected(self) -> None:
+        """Show the selected file next to the one now in its place.
+
+        Without a file there, only the kept file's content is shown.
+        """
+        profile, backup = self.current_account(), self.selected()
+        if self._read_content is None or profile is None or backup is None:
+            return
+        sides = [Side(self.tr("Kept copy"), backup.file)]
+        current = self._find_current(profile, backup)
+        if current is not None:
+            sides.append(Side(self.tr("Current file"), current))
+        viewer = CompareDialog(
+            sides, self._read_content, self, background=self._background
+        )
+        viewer.exec()
+        viewer.deleteLater()
+
     def restore_selected(self) -> None:
         """Put the selected file back in the account's folder, if confirmed."""
         profile, backup = self.current_account(), self.selected()
@@ -378,6 +417,7 @@ class BackupsDialog(QDialog):
     def _update_buttons(self) -> None:
         chosen = self.selected_backups()
         self.open_folder_button.setEnabled(len(chosen) == 1)
+        self.compare_button.setEnabled(len(chosen) == 1)
         profile = self.current_account()
         running = profile is not None and self._is_running(profile)
         by_onedrive = any(backup.beside_original for backup in chosen)

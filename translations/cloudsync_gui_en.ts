@@ -179,6 +179,10 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Compare…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Open Folder</source>
         <translation type="unfinished"></translation>
     </message>
@@ -231,6 +235,14 @@
     </message>
     <message>
         <source>The file manager could not be opened for {folder}.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Kept copy</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Current file</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

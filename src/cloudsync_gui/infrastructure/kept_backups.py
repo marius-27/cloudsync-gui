@@ -41,6 +41,10 @@ _SAFE_BACKUP_NAME = re.compile(r".+-.+-safeBackup-\d{4}(?:\.[^.]*)?", re.DOTALL)
 """``<stem>-<device>-safeBackup-<nnnn><ext>``, as the OneDrive client
 v2.5.12 names the copies it keeps (``safeBackup`` in src/util.d)."""
 
+_SAFE_BACKUP_PARTS = re.compile(
+    r"(?P<before>.+-.+)-safeBackup-\d{4}(?P<extension>\.[^.]*)?", re.DOTALL
+)
+
 _RUN_FORMAT = "%Y-%m-%d_%H-%M-%S"
 _RUN_NAME_LENGTH = len("2026-12-25_17-29-58")
 
@@ -123,6 +127,41 @@ def find_safe_backups(local_folder: Path, account_id: AccountId) -> list[KeptBac
                 )
             )
     return found
+
+
+def current_file(backup: KeptBackup, local_folder: Path) -> Path | None:
+    """The file now in the place ``backup`` was kept from, if there is one.
+
+    For a file the application kept, that is its place in the folder. For
+    one of OneDrive's own copies, it is the file the copy was made from:
+    the name without ``-<device>-safeBackup-<nnnn>``. A device name may hold
+    dashes, so the longest name that exists wins. Only a regular file
+    reached without links counts.
+    """
+    if backup.beside_original:
+        candidates = _original_names(backup.path)
+    else:
+        candidates = [backup.path]
+    for candidate in candidates:
+        if not candidate.parts or ".." in candidate.parts or candidate.is_absolute():
+            continue
+        path = local_folder.joinpath(*candidate.parts)
+        folders = [local_folder, *_folders_between(local_folder, path)]
+        if any(folder.is_symlink() for folder in folders):
+            continue
+        if path.is_file() and not path.is_symlink():
+            return path
+    return None
+
+
+def _original_names(copy: PurePosixPath) -> list[PurePosixPath]:
+    found = _SAFE_BACKUP_PARTS.fullmatch(copy.name)
+    if found is None:
+        return []
+    before, extension = found["before"], found["extension"] or ""
+    dashes = [i for i, character in enumerate(before) if character == "-"]
+    # "<stem>-<device>": the stem ends at one of the dashes, latest first.
+    return [copy.with_name(before[:i] + extension) for i in reversed(dashes) if i > 0]
 
 
 def _run_order(run: os.DirEntry[str]) -> tuple[float, int, str]:
