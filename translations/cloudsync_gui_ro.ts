@@ -321,6 +321,117 @@ Pot fi recuperate din coș până când acesta este golit.</numerusform>
     </message>
 </context>
 <context>
+    <name>CompareDialog</name>
+    <message>
+        <source>Content of {name}</source>
+        <translation>Conținutul fișierului {name}</translation>
+    </message>
+    <message>
+        <source>Compare {name}</source>
+        <translation>Compară {name}</translation>
+    </message>
+    <message>
+        <source>Reading…</source>
+        <translation>Se citește…</translation>
+    </message>
+    <message>
+        <source>Previous Difference</source>
+        <translation>Diferența anterioară</translation>
+    </message>
+    <message>
+        <source>Next Difference</source>
+        <translation>Diferența următoare</translation>
+    </message>
+    <message>
+        <source>Open {title}</source>
+        <translation>Deschide {title}</translation>
+    </message>
+    <message>
+        <source>Open with Default Application</source>
+        <translation>Deschide cu aplicația implicită</translation>
+    </message>
+    <message>
+        <source>{title} could not be read: {error}</source>
+        <translation>{title} nu a putut fi citit: {error}</translation>
+    </message>
+    <message>
+        <source>The files are identical.</source>
+        <translation>Fișierele sunt identice.</translation>
+    </message>
+    <message>
+        <source>The lines are the same; only line endings differ.</source>
+        <translation>Rândurile sunt aceleași; diferă doar terminațiile de rând.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n difference(s).</source>
+        <translation>
+            <numerusform>%n diferență.</numerusform>
+            <numerusform>%n diferențe.</numerusform>
+            <numerusform>%n de diferențe.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Changed line</source>
+        <translation>Rând modificat</translation>
+    </message>
+    <message>
+        <source>Only in {title}</source>
+        <translation>Doar în {title}</translation>
+    </message>
+    <message>
+        <source>The files differ.</source>
+        <translation>Fișierele diferă.</translation>
+    </message>
+    <message>
+        <source>Only text files are compared line by line. Open the files to look at them.</source>
+        <translation>Doar fișierele text sunt comparate rând cu rând. Deschideți fișierele ca să le vedeți.</translation>
+    </message>
+    <message>
+        <source>The picture could not be drawn.</source>
+        <translation>Imaginea nu a putut fi afișată.</translation>
+    </message>
+    <message>
+        <source>{width} x {height} pixels</source>
+        <translation>{width} x {height} pixeli</translation>
+    </message>
+    <message>
+        <source>Text</source>
+        <translation>Text</translation>
+    </message>
+    <message>
+        <source>Picture</source>
+        <translation>Imagine</translation>
+    </message>
+    <message>
+        <source>Too large to show</source>
+        <translation>Prea mare pentru afișare</translation>
+    </message>
+    <message>
+        <source>Not text or a picture</source>
+        <translation>Nici text, nici imagine</translation>
+    </message>
+    <message>
+        <source>{kind}, {size}: {path}</source>
+        <translation>{kind}, {size}: {path}</translation>
+    </message>
+    <message>
+        <source>This file is larger than the application shows as text. Open it with its application to look at it.</source>
+        <translation>Acest fișier e mai mare decât afișează aplicația ca text. Deschideți-l cu aplicația lui ca să-l vedeți.</translation>
+    </message>
+    <message>
+        <source>This file is not text or a picture the application can show. Open it with its application to look at it.</source>
+        <translation>Acest fișier nu e text sau o imagine pe care aplicația o poate afișa. Deschideți-l cu aplicația lui ca să-l vedeți.</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation>Deschide</translation>
+    </message>
+    <message>
+        <source>No application could open {path}.</source>
+        <translation>Nicio aplicație nu a putut deschide {path}.</translation>
+    </message>
+</context>
+<context>
     <name>CompatibilityDialog</name>
     <message>
         <source>The items could not be checked: {reason}</source>

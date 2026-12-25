@@ -309,6 +309,116 @@ They can be recovered from the trash until it is emptied.</numerusform>
     </message>
 </context>
 <context>
+    <name>CompareDialog</name>
+    <message>
+        <source>Content of {name}</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Compare {name}</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Reading…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Previous Difference</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Next Difference</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Open {title}</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Open with Default Application</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>{title} could not be read: {error}</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The files are identical.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The lines are the same; only line endings differ.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>%n difference(s).</source>
+        <translation>
+            <numerusform>%n difference.</numerusform>
+            <numerusform>%n differences.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Changed line</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Only in {title}</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The files differ.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Only text files are compared line by line. Open the files to look at them.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The picture could not be drawn.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>{width} x {height} pixels</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Text</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Picture</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Too large to show</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Not text or a picture</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>{kind}, {size}: {path}</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>This file is larger than the application shows as text. Open it with its application to look at it.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>This file is not text or a picture the application can show. Open it with its application to look at it.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>No application could open {path}.</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
     <name>CompatibilityDialog</name>
     <message>
         <source>The items could not be checked: {reason}</source>
