@@ -15,6 +15,12 @@ All notable changes to CloudSync GUI are documented here. The format follows
   backup; **Move to Trash…** sends files to the desktop's trash instead of
   deleting them. For OneDrive accounts, the client's own `safeBackup` copies
   are listed too.
+- **Compare a kept file with the current one** from **File → Backups…**
+  (**Compare…** or a double-click): text side by side with changed, removed
+  and added lines colored and marked, and buttons to move between the
+  differences; pictures next to each other; other files compared as a whole.
+  The window only reads files and can open them with their default
+  application.
 
 ## [1.1.0] - 2026-12-08
 

@@ -152,6 +152,13 @@ The app keeps configuration backups under `$XDG_STATE_HOME/cloudsync-gui/`
 by default); dialogs show relevant locations. These safeguards do not replace
 an independent backup, and different providers handle recovery differently.
 
+To remove an account, choose **File → Remove Account…**, select the account and
+read the confirmation. The account's local sign-in and settings are removed;
+the synchronized local folder and online files remain. The dialog offers access
+revocation where supported or directs you to the service's account page where
+it cannot revoke access itself. Removing an account does not automatically
+remove its previously kept file backups.
+
 ### See, restore and remove kept files
 
 **File → Backups…** lists, account by account, the files the application kept
@@ -160,8 +167,11 @@ out of a conflict decision. Each row shows the file's place in the folder,
 when it was kept, its size and when it was last changed. The list is read in
 the background; **Refresh** reads it again.
 
-- **Open Folder** (or a double-click) shows the folder holding the selected
-  file in the file manager.
+- **Compare…** (or a double-click) shows the kept copy next to the file now
+  in its place, or only the copy's content when that place is empty. See
+  *Compare files* below.
+- **Open Folder** shows the folder holding the selected file in the file
+  manager.
 - **Restore…** puts the selected file back in its place, after confirmation.
   A file already there is first kept as a new backup, so nothing is lost. The
   restored file counts as a change on this computer: a two-way or upload-only
@@ -173,16 +183,31 @@ the background; **Refresh** reads it again.
 
 Restoring and moving to the trash are not available while the account is
 synchronizing. For OneDrive accounts, the copies the client keeps next to the
-file (`…-safeBackup-0001…`) are listed too, but only **Open Folder** works for
-them: decide about them in **File → Conflicts…** or in the file manager, since
-they are synchronized like any other file.
+file (`…-safeBackup-0001…`) are listed too, but only **Compare…** and
+**Open Folder** work for them: decide about them in **File → Conflicts…** or
+in the file manager, since they are synchronized like any other file.
+**Compare…** shows such a copy next to the file it was made from.
 
-To remove an account, choose **File → Remove Account…**, select the account and
-read the confirmation. The account's local sign-in and settings are removed;
-the synchronized local folder and online files remain. The dialog offers access
-revocation where supported or directs you to the service's account page where
-it cannot revoke access itself. Removing an account does not automatically
-remove its previously kept file backups.
+### Compare files
+
+The compare window only reads files; it never changes them. Files are read in
+the background, so large ones do not block the application.
+
+- **Text** (UTF-8, up to 5 MiB) is shown line by line. When two files are
+  compared, they stand side by side: changed lines are yellow and marked `≠`,
+  lines only in the kept copy are red and marked `-`, and lines only in the
+  current file are green and marked `+`. The summary counts the differences;
+  **Previous Difference** and **Next Difference** move between them. If only
+  line endings differ, the summary says so.
+- **Pictures** (PNG, JPEG, BMP, WebP and other formats Qt reads) are shown,
+  next to each other when two are compared. SVG and XPM are shown as text.
+- **Other files** (PDF, office documents, archives, larger text) are not
+  shown. The window gives their kind and size and says whether the two files
+  are identical, by comparing their content as a whole. **Open with Default
+  Application** opens a file in the application your desktop uses for it.
+
+Google Docs, Sheets and Slides are exported to local files and compared as
+those files; their online version history stays on the Google Drive website.
 
 ## More information
 
