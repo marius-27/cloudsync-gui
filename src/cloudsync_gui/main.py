@@ -133,6 +133,9 @@ from cloudsync_gui.infrastructure.providers.google_drive import (
     detect_rclone,
     settings_for,
 )
+from cloudsync_gui.infrastructure.providers.google_drive import (
+    VERSION_HISTORY_URL as GOOGLE_VERSION_HISTORY_URL,
+)
 from cloudsync_gui.infrastructure.providers.onedrive import (
     MANAGE_ACCESS_URL as MICROSOFT_ACCESS_URL,
 )
@@ -143,6 +146,9 @@ from cloudsync_gui.infrastructure.providers.onedrive import (
     OneDriveConfigStore,
     OneDriveProvider,
     detect_onedrive_client,
+)
+from cloudsync_gui.infrastructure.providers.onedrive import (
+    VERSION_HISTORY_URL as MICROSOFT_VERSION_HISTORY_URL,
 )
 from cloudsync_gui.infrastructure.providers.onedrive.provider import (
     STOP_GRACE_PERIOD,
@@ -1180,6 +1186,10 @@ def main() -> int:
             find_current=lambda profile, backup: current_file(
                 backup, profile.account.sync_target.local_path
             ),
+            version_history_urls={
+                ProviderType.GOOGLE_DRIVE: GOOGLE_VERSION_HISTORY_URL,
+                ProviderType.ONEDRIVE: MICROSOFT_VERSION_HISTORY_URL,
+            },
         )
         dialog.exec()
         dialog.deleteLater()

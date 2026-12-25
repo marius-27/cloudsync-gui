@@ -13,6 +13,7 @@ from cloudsync_gui.domain.models import (
     AccountProfile,
     CloudAccount,
     KeptBackup,
+    ProviderType,
     SyncDirection,
 )
 from cloudsync_gui.infrastructure.file_reading import read_content
@@ -743,3 +744,127 @@ def test_without_a_way_to_read_there_is_no_compare(
     assert item is not None
     dialog.backup_list.itemDoubleClicked.emit(item, 0)
     assert opened == [tmp_path / "docs"]
+
+
+HISTORY = {
+    ProviderType.GOOGLE_DRIVE: "https://drive.example/versions",
+    ProviderType.ONEDRIVE: "https://onedrive.example/",
+}
+
+
+class Informed:
+    """Answers the online history explanation with ``button``."""
+
+    def __init__(
+        self, monkeypatch: pytest.MonkeyPatch, button: QMessageBox.StandardButton
+    ) -> None:
+        self.texts: list[str] = []
+        self.warnings: list[str] = []
+
+        def information(_parent: object, _title: str, text: str, *_: object) -> object:
+            self.texts.append(text)
+            return button
+
+        monkeypatch.setattr(QMessageBox, "information", information)
+        monkeypatch.setattr(
+            QMessageBox,
+            "warning",
+            lambda _parent, _title, text, *_: self.warnings.append(text),
+        )
+
+
+@pytest.mark.parametrize(
+    ("which", "words"),
+    [(0, "Manage versions"), (1, "Version history")],
+)
+def test_online_history_explains_and_opens_the_service(
+    qtbot: QtBot,
+    google_account: CloudAccount,
+    onedrive_account: CloudAccount,
+    monkeypatch: pytest.MonkeyPatch,
+    which: int,
+    words: str,
+) -> None:
+    accounts = [profile(google_account), profile(onedrive_account)]
+    informed = Informed(monkeypatch, QMessageBox.StandardButton.Open)
+    opened: list[str] = []
+
+    def open_url(url: str) -> bool:
+        opened.append(url)
+        return True
+
+    dialog = BackupsDialog(
+        accounts, lambda _: [], version_history_urls=HISTORY, open_url=open_url
+    )
+    qtbot.addWidget(dialog)
+    dialog.account_choice.setCurrentIndex(which)
+    assert dialog.online_history_button.isEnabled()
+
+    dialog.online_history_button.click()
+
+    (text,) = informed.texts
+    assert words in text
+    assert "lists only the copies kept on this computer" in text
+    assert opened == [HISTORY[accounts[which].provider]]
+
+
+def test_closing_the_explanation_opens_nothing(
+    qtbot: QtBot, google_account: CloudAccount, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    Informed(monkeypatch, QMessageBox.StandardButton.Close)
+    opened: list[str] = []
+
+    def open_url(url: str) -> bool:
+        opened.append(url)
+        return True
+
+    dialog = BackupsDialog(
+        [profile(google_account)],
+        lambda _: [],
+        version_history_urls=HISTORY,
+        open_url=open_url,
+    )
+    qtbot.addWidget(dialog)
+    dialog.show_online_history()
+    assert opened == []
+
+
+def test_a_browser_that_does_not_open_is_explained(
+    qtbot: QtBot, google_account: CloudAccount, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    informed = Informed(monkeypatch, QMessageBox.StandardButton.Open)
+    dialog = BackupsDialog(
+        [profile(google_account)],
+        lambda _: [],
+        version_history_urls=HISTORY,
+        open_url=lambda _: False,
+    )
+    qtbot.addWidget(dialog)
+    dialog.show_online_history()
+    assert informed.warnings == [
+        "The browser could not be opened for https://drive.example/versions."
+    ]
+
+
+def test_online_history_only_where_a_page_is_known(
+    qtbot: QtBot,
+    google_account: CloudAccount,
+    onedrive_account: CloudAccount,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    informed = Informed(monkeypatch, QMessageBox.StandardButton.Open)
+    dialog = BackupsDialog(
+        [profile(google_account), profile(onedrive_account)],
+        lambda _: [],
+        version_history_urls={ProviderType.GOOGLE_DRIVE: "https://drive.example/"},
+    )
+    qtbot.addWidget(dialog)
+    assert dialog.online_history_button.isEnabled()
+    dialog.account_choice.setCurrentIndex(1)
+    assert not dialog.online_history_button.isEnabled()
+    dialog.show_online_history()
+    assert informed.texts == []
+
+    without = BackupsDialog([profile(google_account)], lambda _: [])
+    qtbot.addWidget(without)
+    assert without.online_history_button.isHidden()

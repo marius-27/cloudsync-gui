@@ -184,6 +184,10 @@ the background; **Refresh** reads it again.
 - **Move to Trash…** sends the selected files (several with Ctrl or Shift) to
   the desktop's trash, from where they can still be recovered until it is
   emptied. Nothing is deleted outright.
+- **Online Version History…** explains where Google Drive or OneDrive keeps
+  earlier versions of your files online and how to restore them there, and
+  can open the service's website. The application cannot list those versions
+  itself.
 
 Restoring and moving to the trash are not available while the account is
 synchronizing. For OneDrive accounts, the copies the client keeps next to the

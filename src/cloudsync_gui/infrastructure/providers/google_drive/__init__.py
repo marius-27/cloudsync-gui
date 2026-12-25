@@ -73,6 +73,9 @@ from cloudsync_gui.infrastructure.providers.google_drive.provider import (
 from cloudsync_gui.infrastructure.providers.google_drive.storage import (
     parse_about_json,
 )
+from cloudsync_gui.infrastructure.providers.google_drive.web import (
+    VERSION_HISTORY_URL,
+)
 
 __all__ = [
     "ACCESS_CHECK_FILE",
@@ -93,6 +96,7 @@ __all__ = [
     "REVOKE_URL",
     "STOP_GRACE_PERIOD",
     "TWO_WAY_STOP_GRACE_PERIOD",
+    "VERSION_HISTORY_URL",
     "BisyncPolicy",
     "ConflictResolution",
     "DriveScope",

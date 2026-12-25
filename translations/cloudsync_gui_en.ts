@@ -163,6 +163,10 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Online Version History…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>File</source>
         <translation type="unfinished"></translation>
     </message>
@@ -235,6 +239,26 @@
     </message>
     <message>
         <source>The file manager could not be opened for {folder}.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Google Drive keeps earlier versions of a file online. On the Google Drive website, right-click a file and choose File information &gt; Manage versions to see, download or restore them; they are usually kept for 30 days or 100 versions, unless you choose to keep one forever. For Google Docs, Sheets and Slides, use File &gt; Version history inside the document. Deleted files are in the trash.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>OneDrive keeps earlier versions of a file online. On the OneDrive website, select a file and choose Version history to see or restore them. Deleted files are in the recycle bin. For a work or school account, open OneDrive from your organization&apos;s Microsoft 365 page instead.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The application cannot show these versions itself; this window lists only the copies kept on this computer.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Online Version History</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The browser could not be opened for {url}.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
