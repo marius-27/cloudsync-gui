@@ -21,6 +21,8 @@ All notable changes to CloudSync GUI are documented here. The format follows
   differences; pictures next to each other; other files compared as a whole.
   The window only reads files and can open them with their default
   application.
+- **Compare the two versions of a conflict** before deciding, from
+  **File → Conflicts…** (**Compare Versions…** or a double-click).
 
 ## [1.1.0] - 2026-12-08
 

@@ -119,9 +119,13 @@ finds every incompatible item.
 ## Conflicts, activity and settings
 
 If the application reports conflicts, open **File → Conflicts…**, inspect the
-versions and choose how to resolve them. **File → Conflict Policy…** controls
-how supported conflicts are handled. Read the dialog for the affected account
-and backup location before making a choice.
+versions and choose how to resolve them. **Compare Versions…** (or a
+double-click on a conflict) shows this computer's version next to the online
+one in the compare window described under *Compare files*; when only one
+version's location is known, that version alone is shown.
+**File → Conflict Policy…** controls how supported conflicts are handled. Read
+the dialog for the affected account and backup location before making a
+choice.
 
 The **Activity** page shows recent recorded events, with a service filter and
 **Refresh**. **File → Export Logs…** writes an export intended to omit known
