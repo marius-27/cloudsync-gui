@@ -6,6 +6,11 @@ All notable changes to CloudSync GUI are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- The source archive and the Arch package build again with uv_build 0.14,
+  which Arch Linux now ships.
+
 ## [1.2.0] - 2026-12-25
 
 ### Added
