@@ -1,8 +1,10 @@
 """Listing conflicts and choosing what to keep (FR-08)."""
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
+import pytest
 from PySide6.QtWidgets import QLabel
 from pytestqt.qtbot import QtBot
 
@@ -12,7 +14,12 @@ from cloudsync_gui.domain.models import (
     ConflictChoice,
     SyncConflict,
 )
-from cloudsync_gui.presentation.dialogs import ConflictsDialog, OpenConflict
+from cloudsync_gui.infrastructure.file_reading import read_content
+from cloudsync_gui.presentation.dialogs import (
+    CompareDialog,
+    ConflictsDialog,
+    OpenConflict,
+)
 from cloudsync_gui.presentation.views import MainWindow
 
 FOUND = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
@@ -117,3 +124,99 @@ def test_the_backup_folder_is_named_and_every_choice_offered(
     with qtbot.waitSignal(dialog.resolve_requested) as blocker:
         dialog.keep_local_button.click()
     assert blocker.args == [owner, open_one, ConflictChoice.KEEP_LOCAL]
+
+
+@pytest.fixture
+def shown(monkeypatch: pytest.MonkeyPatch) -> list[CompareDialog]:
+    """The compare windows opened, recorded instead of shown."""
+    windows: list[CompareDialog] = []
+
+    def exec_(viewer: CompareDialog) -> int:
+        windows.append(viewer)
+        return 0
+
+    monkeypatch.setattr(CompareDialog, "exec", exec_)
+    return windows
+
+
+def in_folder(account: CloudAccount, folder: Path) -> CloudAccount:
+    return replace(account, sync_target=replace(account.sync_target, local_path=folder))
+
+
+def test_compare_both_versions(
+    qtbot: QtBot,
+    google_account: CloudAccount,
+    tmp_path: Path,
+    shown: list[CompareDialog],
+) -> None:
+    account = in_folder(google_account, tmp_path)
+    (tmp_path / "plan.txt.conflict1").write_text("mine\n", encoding="utf-8")
+    (tmp_path / "plan.txt.conflict2").write_text("theirs\n", encoding="utf-8")
+    both = replace(
+        conflict(account, "plan.txt", "plan.txt.conflict1"),
+        online_copy=PurePosixPath("plan.txt.conflict2"),
+    )
+    dialog = ConflictsDialog(
+        [OpenConflict(profile(account), both, (BOTH,))], [], read_content=read_content
+    )
+    qtbot.addWidget(dialog)
+    assert dialog.compare_button.isEnabled()
+
+    dialog.compare_button.click()
+
+    (viewer,) = shown
+    header = viewer.diff_list.headerItem()
+    assert [header.text(1), header.text(4)] == [
+        "This computer's version",
+        "Online version",
+    ]
+    assert viewer.summary.text() == "1 difference(s)."
+
+
+def test_one_known_version_is_shown_alone(
+    qtbot: QtBot,
+    google_account: CloudAccount,
+    tmp_path: Path,
+    shown: list[CompareDialog],
+) -> None:
+    account = in_folder(google_account, tmp_path)
+    (tmp_path / "plan.txt.conflict1").write_text("mine\n", encoding="utf-8")
+    only_local = conflict(account, "plan.txt", "plan.txt.conflict1")
+    dialog = ConflictsDialog(
+        [OpenConflict(profile(account), only_local, (BOTH,))],
+        [],
+        read_content=read_content,
+    )
+    qtbot.addWidget(dialog)
+    item = dialog.open_list.topLevelItem(0)
+    assert item is not None
+    dialog.open_list.itemDoubleClicked.emit(item, 0)
+    (viewer,) = shown
+    assert viewer.text_view.toPlainText() == "mine\n"
+
+
+def test_unknown_versions_cannot_be_compared(
+    qtbot: QtBot, google_account: CloudAccount, shown: list[CompareDialog]
+) -> None:
+    unknown = conflict(google_account, "plan.txt", None)
+    dialog = ConflictsDialog(
+        [OpenConflict(profile(google_account), unknown, ())],
+        [],
+        read_content=read_content,
+    )
+    qtbot.addWidget(dialog)
+    assert not dialog.compare_button.isEnabled()
+    assert dialog.compare_button.toolTip() == "Where the versions are is not known."
+    dialog.compare_selected()
+    assert shown == []
+
+
+def test_without_a_way_to_read_there_is_no_compare(
+    qtbot: QtBot, google_account: CloudAccount
+) -> None:
+    owner = profile(google_account)
+    dialog = ConflictsDialog(
+        [OpenConflict(owner, conflict(google_account, "a", "a.conflict1"), ())], []
+    )
+    qtbot.addWidget(dialog)
+    assert dialog.compare_button.isHidden()

@@ -505,6 +505,10 @@ Pot fi recuperate din coș până când acesta este golit.</numerusform>
         <translation>Păstrează-le pe amândouă</translation>
     </message>
     <message>
+        <source>Compare Versions…</source>
+        <translation>Compară versiunile…</translation>
+    </message>
+    <message>
         <source>Decision</source>
         <translation>Decizie</translation>
     </message>
@@ -535,6 +539,10 @@ Pot fi recuperate din coș până când acesta este golit.</numerusform>
     <message>
         <source>Kept both</source>
         <translation>S-au păstrat amândouă</translation>
+    </message>
+    <message>
+        <source>Where the versions are is not known.</source>
+        <translation>Nu se știe unde sunt versiunile.</translation>
     </message>
 </context>
 <context>
