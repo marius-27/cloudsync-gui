@@ -51,6 +51,7 @@ from cloudsync_gui.domain.models import (
     ConflictChoice,
     ConflictPolicy,
     GoogleExportFormat,
+    KeptBackup,
     Language,
     NotificationPreferences,
     OAuthClient,
@@ -77,6 +78,12 @@ from cloudsync_gui.infrastructure.folders import (
     holds_files,
     overlapping_accounts,
     standard_folder_rules,
+)
+from cloudsync_gui.infrastructure.kept_backups import (
+    find_safe_backups,
+    list_kept_backups,
+    restore_kept_backup,
+    trash_kept_backups,
 )
 from cloudsync_gui.infrastructure.local_folders import list_local_folders
 from cloudsync_gui.infrastructure.local_usage import measure_local
@@ -148,6 +155,7 @@ from cloudsync_gui.infrastructure.timers import qt_schedule
 from cloudsync_gui.infrastructure.watching import WatchdogChangeMonitor
 from cloudsync_gui.presentation.application import configure_application
 from cloudsync_gui.presentation.dialogs import (
+    BackupsDialog,
     CompatibilityDialog,
     ConflictsDialog,
     DeletionPastLimitDialog,
@@ -1142,6 +1150,32 @@ def main() -> int:
         dialog.exec()
         dialog.deleteLater()
 
+    def show_backups() -> None:
+        """List the files kept aside for each account (D37)."""
+        root = conflict_resolver.backup_root
+
+        def list_backups(profile: AccountProfile) -> list[KeptBackup]:
+            found = list_kept_backups(root, profile.id)
+            if profile.provider is ProviderType.ONEDRIVE:
+                local_folder = profile.account.sync_target.local_path
+                found += find_safe_backups(local_folder, profile.id)
+            return found
+
+        dialog = BackupsDialog(
+            list_accounts(),
+            list_backups,
+            parent=window,
+            backup_root=root,
+            restore=lambda profile, backup: restore_kept_backup(
+                backup, profile.account.sync_target.local_path, root
+            ),
+            trash=lambda backups: trash_kept_backups(backups, root),
+            is_running=lambda profile: sync.status(profile.account).is_active,
+            background=in_thread,
+        )
+        dialog.exec()
+        dialog.deleteLater()
+
     def check_compatibility(profile: AccountProfile) -> None:
         """Show which of the account's items cannot be synchronized (D31)."""
         dialog = CompatibilityDialog(profile, parent=window)
@@ -1288,6 +1322,7 @@ def main() -> int:
     window.google_export_change_requested.connect(change_google_export)
     window.compatibility_check_requested.connect(check_compatibility)
     window.conflicts_requested.connect(show_conflicts)
+    window.backups_requested.connect(show_backups)
     window.conflict_policy_change_requested.connect(change_conflict_policy)
     show_open_conflicts()
     window.reauthentication_requested.connect(

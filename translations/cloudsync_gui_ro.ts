@@ -154,6 +154,173 @@
     </message>
 </context>
 <context>
+    <name>BackupsDialog</name>
+    <message>
+        <source>Backups</source>
+        <translation>Copii de rezervă</translation>
+    </message>
+    <message>
+        <source>Files the application moved aside instead of overwriting or deleting them: local files a synchronization replaced or deleted, and versions left out of a conflict decision. They are kept until you remove them{folder}. For OneDrive, the copies its client keeps next to the file are listed too.</source>
+        <translation>Fișiere pe care aplicația le-a mutat deoparte în loc să le suprascrie sau să le șteargă: fișiere locale înlocuite sau șterse de o sincronizare și versiuni lăsate deoparte la rezolvarea unui conflict. Sunt păstrate până când le eliminați{folder}. Pentru OneDrive sunt afișate și copiile pe care clientul său le păstrează lângă fișier.</translation>
+    </message>
+    <message>
+        <source>Account:</source>
+        <translation>Cont:</translation>
+    </message>
+    <message>
+        <source>File</source>
+        <translation>Fișier</translation>
+    </message>
+    <message>
+        <source>Kept</source>
+        <translation>Păstrat</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>Mărime</translation>
+    </message>
+    <message>
+        <source>Last changed</source>
+        <translation>Ultima modificare</translation>
+    </message>
+    <message>
+        <source>Open Folder</source>
+        <translation>Deschide folderul</translation>
+    </message>
+    <message>
+        <source>Restore…</source>
+        <translation>Restaurează…</translation>
+    </message>
+    <message>
+        <source>Move to Trash…</source>
+        <translation>Mută în coșul de gunoi…</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>Reîmprospătează</translation>
+    </message>
+    <message>
+        <source>There are no accounts.</source>
+        <translation>Nu există conturi.</translation>
+    </message>
+    <message>
+        <source>Looking for kept files…</source>
+        <translation>Se caută fișierele păstrate…</translation>
+    </message>
+    <message>
+        <source>The backups could not be read: {error}</source>
+        <translation>Copiile de rezervă nu au putut fi citite: {error}</translation>
+    </message>
+    <message>
+        <source>not known</source>
+        <translation>necunoscut</translation>
+    </message>
+    <message>
+        <source>next to the file, by OneDrive</source>
+        <translation>lângă fișier, de OneDrive</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n file(s) kept.</source>
+        <translation>
+            <numerusform>%n fișier păstrat.</numerusform>
+            <numerusform>%n fișiere păstrate.</numerusform>
+            <numerusform>%n de fișiere păstrate.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>No files were kept for this account.</source>
+        <translation>Nu s-a păstrat niciun fișier pentru acest cont.</translation>
+    </message>
+    <message>
+        <source>The folder {folder} no longer exists.</source>
+        <translation>Folderul {folder} nu mai există.</translation>
+    </message>
+    <message>
+        <source>The file manager could not be opened for {folder}.</source>
+        <translation>Managerul de fișiere nu a putut fi deschis pentru {folder}.</translation>
+    </message>
+    <message>
+        <source>Restore</source>
+        <translation>Restaurează</translation>
+    </message>
+    <message>
+        <source>This account only downloads: the next synchronization replaces it again with the online version.</source>
+        <translation>Acest cont doar descarcă: următoarea sincronizare îl înlocuiește din nou cu versiunea online.</translation>
+    </message>
+    <message>
+        <source>The next synchronization sends it online, in place of the online version.</source>
+        <translation>Următoarea sincronizare îl trimite online, în locul versiunii online.</translation>
+    </message>
+    <message>
+        <source>Put this kept copy back as {target}?
+
+A file already there is kept as a new backup first, so nothing is lost. {next_run}</source>
+        <translation>Puneți această copie înapoi ca {target}?
+
+Un fișier aflat deja acolo este păstrat mai întâi ca o copie de rezervă nouă, deci nu se pierde nimic. {next_run}</translation>
+    </message>
+    <message>
+        <source>Cannot Restore</source>
+        <translation>Nu se poate restaura</translation>
+    </message>
+    <message>
+        <source>{file} was not restored: {error}</source>
+        <translation>{file} nu a fost restaurat: {error}</translation>
+    </message>
+    <message>
+        <source>{file} was restored.</source>
+        <translation>{file} a fost restaurat.</translation>
+    </message>
+    <message>
+        <source>The file that was there is now the newest backup.</source>
+        <translation>Fișierul care era acolo este acum cea mai nouă copie de rezervă.</translation>
+    </message>
+    <message>
+        <source>Move to Trash</source>
+        <translation>Mută în coșul de gunoi</translation>
+    </message>
+    <message numerus="yes">
+        <source>Move %n kept file(s) to the trash?
+
+They can be recovered from the trash until it is emptied.</source>
+        <translation>
+            <numerusform>Mutați %n fișier păstrat în coșul de gunoi?
+
+Poate fi recuperat din coș până când acesta este golit.</numerusform>
+            <numerusform>Mutați %n fișiere păstrate în coșul de gunoi?
+
+Pot fi recuperate din coș până când acesta este golit.</numerusform>
+            <numerusform>Mutați %n de fișiere păstrate în coșul de gunoi?
+
+Pot fi recuperate din coș până când acesta este golit.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Cannot Move to Trash</source>
+        <translation>Nu se poate muta în coșul de gunoi</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n file(s) were moved to the trash.</source>
+        <translation>
+            <numerusform>%n fișier a fost mutat în coșul de gunoi.</numerusform>
+            <numerusform>%n fișiere au fost mutate în coșul de gunoi.</numerusform>
+            <numerusform>%n de fișiere au fost mutate în coșul de gunoi.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>The others were left in place: {error}</source>
+        <translation>Celelalte au rămas pe loc: {error}</translation>
+    </message>
+    <message>
+        <source>This account is synchronizing. Restore or move files to the trash when the run has finished.</source>
+        <translation>Acest cont se sincronizează. Restaurați sau mutați fișiere în coșul de gunoi după ce rularea s-a terminat.</translation>
+    </message>
+    <message>
+        <source>OneDrive&apos;s own copies stay in the synchronized folder, and removing one removes it online too: decide about them in File &gt; Conflicts or in the file manager.</source>
+        <translation>Copiile proprii ale OneDrive rămân în folderul sincronizat, iar eliminarea uneia o elimină și online: decideți despre ele în Fișier &gt; Conflicte sau în managerul de fișiere.</translation>
+    </message>
+</context>
+<context>
     <name>CompatibilityDialog</name>
     <message>
         <source>The items could not be checked: {reason}</source>
@@ -841,6 +1008,10 @@ Două conturi nu trebuie să sincronizeze niciodată aceleași fișiere. Elimina
     <message>
         <source>Co&amp;nflicts…</source>
         <translation>Co&amp;nflicte…</translation>
+    </message>
+    <message>
+        <source>&amp;Backups…</source>
+        <translation>Copii de re&amp;zervă…</translation>
     </message>
     <message>
         <source>&amp;Export Logs…</source>

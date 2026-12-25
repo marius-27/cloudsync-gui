@@ -149,6 +149,166 @@
     </message>
 </context>
 <context>
+    <name>BackupsDialog</name>
+    <message>
+        <source>Backups</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Files the application moved aside instead of overwriting or deleting them: local files a synchronization replaced or deleted, and versions left out of a conflict decision. They are kept until you remove them{folder}. For OneDrive, the copies its client keeps next to the file are listed too.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Account:</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>File</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Kept</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Last changed</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Open Folder</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Restore…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Move to Trash…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>There are no accounts.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Looking for kept files…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The backups could not be read: {error}</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>not known</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>next to the file, by OneDrive</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>%n file(s) kept.</source>
+        <translation>
+            <numerusform>%n file kept.</numerusform>
+            <numerusform>%n files kept.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>No files were kept for this account.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The folder {folder} no longer exists.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The file manager could not be opened for {folder}.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Restore</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>This account only downloads: the next synchronization replaces it again with the online version.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The next synchronization sends it online, in place of the online version.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Put this kept copy back as {target}?
+
+A file already there is kept as a new backup first, so nothing is lost. {next_run}</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cannot Restore</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>{file} was not restored: {error}</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>{file} was restored.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The file that was there is now the newest backup.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Move to Trash</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>Move %n kept file(s) to the trash?
+
+They can be recovered from the trash until it is emptied.</source>
+        <translation>
+            <numerusform>Move %n kept file to the trash?
+
+It can be recovered from the trash until it is emptied.</numerusform>
+            <numerusform>Move %n kept files to the trash?
+
+They can be recovered from the trash until it is emptied.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Cannot Move to Trash</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>%n file(s) were moved to the trash.</source>
+        <translation>
+            <numerusform>%n file was moved to the trash.</numerusform>
+            <numerusform>%n files were moved to the trash.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>The others were left in place: {error}</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>This account is synchronizing. Restore or move files to the trash when the run has finished.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>OneDrive&apos;s own copies stay in the synchronized folder, and removing one removes it online too: decide about them in File &gt; Conflicts or in the file manager.</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
     <name>CompatibilityDialog</name>
     <message>
         <source>The items could not be checked: {reason}</source>
@@ -821,6 +981,10 @@ Two accounts must never synchronize the same files. Remove one of them and add i
     </message>
     <message>
         <source>Co&amp;nflicts…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Backups…</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

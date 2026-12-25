@@ -1,6 +1,7 @@
 """Modal dialogs."""
 
 from cloudsync_gui.presentation.dialogs.account_wizard import AccountWizard
+from cloudsync_gui.presentation.dialogs.backups_dialog import BackupsDialog
 from cloudsync_gui.presentation.dialogs.compatibility_dialog import (
     CompatibilityDialog,
 )
@@ -35,6 +36,7 @@ from cloudsync_gui.presentation.dialogs.sign_in_dialog import SignInDialog
 
 __all__ = [
     "AccountWizard",
+    "BackupsDialog",
     "CompatibilityDialog",
     "ConflictsDialog",
     "DeletionLimitDialog",

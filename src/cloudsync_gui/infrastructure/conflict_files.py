@@ -127,7 +127,7 @@ class LocalConflictResolver(ConflictResolver):
                 moves.append((inside(left_out), backups.joinpath(*left_out.parts)))
             if kept is not None and kept != path:
                 moves.append((inside(kept), inside(path)))
-        _move_all(moves)
+        move_all(moves)
 
 
 def _check_version(root: Path, version: PurePosixPath) -> None:
@@ -160,8 +160,11 @@ def _move(source: Path, target: Path) -> None:
         source.unlink()
 
 
-def _move_all(moves: list[tuple[Path, Path]]) -> None:
-    """Make each move in turn; undo the earlier ones if one fails."""
+def move_all(moves: list[tuple[Path, Path]]) -> None:
+    """Make each move in turn; undo the earlier ones if one fails.
+
+    A move never replaces an existing file, and works across file systems.
+    """
     done: list[tuple[Path, Path]] = []
     try:
         for source, target in moves:
