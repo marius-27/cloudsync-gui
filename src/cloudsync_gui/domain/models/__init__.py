@@ -38,6 +38,7 @@ from cloudsync_gui.domain.models.direction_change import (
     needs_confirmation,
 )
 from cloudsync_gui.domain.models.engine import EngineInfo
+from cloudsync_gui.domain.models.file_content import ContentKind, FileContent
 from cloudsync_gui.domain.models.folders import (
     REMOVABLE_MEDIA_FOLDERS,
     SYSTEM_FOLDERS,
@@ -132,10 +133,12 @@ __all__ = [
     "CompatibilityReport",
     "ConflictChoice",
     "ConflictPolicy",
+    "ContentKind",
     "CredentialKey",
     "CredentialKind",
     "DirectionChangeRisk",
     "EngineInfo",
+    "FileContent",
     "FolderChecker",
     "FolderIssue",
     "FolderListing",
